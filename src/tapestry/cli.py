@@ -15,6 +15,8 @@
     tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, and still true?
     tapestry redraw (CONVERSATION... | --all) [--mind DB] [--yes]
                                        take back what was drawn from conversations, to draw them again
+    tapestry knodule list | publish TOPIC FILE --publisher NAME [--follows FILE] | mount FILE [--topic T]
+                     | remove NAME   [--mind DB] [--yes]   share a topic as a knodule, or mount one
 """
 
 from __future__ import annotations
@@ -94,6 +96,15 @@ def main(argv: list[str] | None = None) -> int:
     sm.add_argument("-n", type=int, default=10, help="how many highlights to rate")
     sm.add_argument("--days", type=float, default=7.0, help="how far back to look, and to report")
     sm.add_argument("--report", action="store_true", help="only report precision so far")
+    kn = sub.add_parser("knodule", help="publish a topic as a knodule, or mount, update or remove one")
+    kn.add_argument("verb", choices=["list", "publish", "mount", "remove"])
+    kn.add_argument("what", nargs="*", help="publish: TOPIC FILE; mount: FILE; remove: NAME")
+    kn.add_argument("--publisher", default="", help="publish: who it says published it")
+    kn.add_argument("--name", default="", help="publish: its name, if not the topic's")
+    kn.add_argument("--follows", default="", help="publish: the file of the version this one follows")
+    kn.add_argument("--topic", default="", help="mount: the topic to mount it in, if not its own name")
+    kn.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    kn.add_argument("--yes", action="store_true", help="don't ask first")
     imp = sub.add_parser("import-mnemonic")
     imp.add_argument("args", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)
@@ -253,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
                 sample.rate(items, input, log)
         print(sample.report(log, days=args.days))
         return 0
+    if args.cmd == "knodule":
+        return _knodule(args)
     if args.cmd == "import-mnemonic":
         from tapestry.importers import mnemonic
         return mnemonic.main(args.args)
@@ -351,6 +364,82 @@ def _detach(args) -> int:
     if not args.no_browser:
         webbrowser.open(url)
     return 0
+
+
+def _knodule(args) -> int:
+    """Publish, mount or remove a knodule (docs/interfaces/COMMANDS.md, docs/capabilities/SHARE.md).
+    Each says what it would do and asks before doing it."""
+    from tapestry import embed, share
+    from tapestry.hosts import claude_code as cc
+    from tapestry.knodule import Invalid, Knodule
+    from tapestry.mind import Mind
+    need = {"list": 0, "publish": 2, "mount": 1, "remove": 1}[args.verb]
+    if len(args.what) != need:
+        print(f"tapestry knodule {args.verb}: expected {need} argument(s)", file=sys.stderr)
+        return 2
+    ask = lambda q: args.yes or input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
+    mind = Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG) if args.mind else cc.open_mind()
+    try:
+        if args.verb == "list":
+            for k in share.mounted(mind) or []:
+                print(f"{k['name']} v{k['version']} in {k['topic']}: {k['memories']} memories, published by "
+                      f"{k['publisher']} (as it says). {k['description']}")
+            if not share.mounted(mind):
+                print("No knodules are mounted.")
+            return 0
+        if args.verb == "publish":
+            topic, out = args.what
+            k, left_out = share.publishing(mind, topic, publisher=args.publisher, name=args.name or None,
+                                           follows=Knodule.load(args.follows) if args.follows else None)
+            print(f"{k.name} v{k.version}, published by {k.publisher}: {k.description}")
+            print(f"Every memory that would go ({len(k.memories)}), including any also filed in other topics:")
+            for m in k.memories:
+                print(f"  - {m['content']}")
+            if left_out:
+                print(f"{left_out} memories mounted from other knodules are left out.")
+            if not ask(f"Publish these to {out}?"):
+                print("Nothing was published.")
+                return 0
+            k.dump(out)
+            print(f"Published to {out}.")
+            return 0
+        if args.verb == "mount":
+            k = Knodule.load(args.what[0])
+            plan = share.mounting(mind, k, topic=args.topic or None)
+            if plan.nothing:
+                print(f"{k.name} v{k.version} is mounted already; nothing changed.")
+                return 0
+            print(f"{k.name} v{k.version} in {plan.topic}, published by {k.publisher} (as it says; not verified):"
+                  f" {k.description}")
+            print(f"{len(plan.new)} memories would be added, {len(plan.repeated) + len(plan.adopted)} confirmed and "
+                  f"{len(plan.replaced)} replaced" + (f"; {plan.skipped} you forgot stay forgotten" if plan.skipped else "")
+                  + (f"; {len(plan.kept)} it withdraws stay as your own" if plan.kept else "") + ".")
+            if plan.forgotten:
+                print("It withdraws these, which nothing else supports, so they would be forgotten:")
+                for m in plan.forgotten:
+                    print(f"  - {mind.content(m)}")
+            if not ask("Mount it?"):
+                print("Nothing was mounted.")
+                return 0
+            share.mount(mind, k, plan, by="owner")
+            print(f"Mounted {k.name} v{k.version} in {plan.topic}.")
+            return 0
+        plan = share.removing(mind, args.what[0])
+        print(f"Removing {plan.name} from {plan.topic} would forget {len(plan.forgotten)} memories nothing else"
+              f" supports, and keep {len(plan.kept)} you have your own evidence for. Forgetting can't be undone.")
+        for m in plan.forgotten:
+            print(f"  - {mind.content(m)}")
+        if not ask("Remove it?"):
+            print("Nothing was removed.")
+            return 0
+        share.remove(mind, plan)
+        print(f"Removed {plan.name}.")
+        return 0
+    except (Invalid, KeyError, ValueError) as e:
+        print(f"tapestry knodule {args.verb}: {e.args[0] if e.args else e}; nothing was changed", file=sys.stderr)
+        return 1
+    finally:
+        mind.close()
 
 
 def _redraw(args) -> int:

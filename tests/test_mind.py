@@ -303,6 +303,27 @@ def test_a_memory_reached_through_an_association_says_so_and_names_what_brought_
     assert hits[vault].brought_by == deploy and hits[vault].via == "association"
 
 
+def test_an_association_to_a_superseded_memory_acts_as_one_to_its_replacement(mind):
+    # docs/primitives/ASSOCIATION.md: correcting a memory never strands what led to it.
+    deploy = mind.remember("Atlas deploys to Fly.io from the main branch.", source="user")
+    old = mind.remember("The production database password lives in 1Password under Ops.",
+                        source="user", associate=[deploy])
+    new = mind.remember("The production database password lives in Vault under infra/db.",
+                        source="user", supersedes=old)
+    hits = {h.id: h for h in mind.recall("How does atlas deploy?")}
+    assert old not in hits
+    assert hits[new].brought_by == deploy and hits[new].via == "association"
+
+
+def test_an_association_from_a_superseded_memory_acts_as_one_from_its_replacement(mind):
+    vault = mind.remember("The production database password lives in 1Password under Ops.", source="user")
+    old = mind.remember("Atlas deploys to Fly.io from the main branch.", source="user", associate=[vault])
+    new = mind.remember("Atlas deploys to Render from the release branch.", source="user", supersedes=old)
+    hits = {h.id: h for h in mind.recall("How does atlas deploy to Render?")}
+    assert hits[new].brought_by is None
+    assert hits[vault].brought_by == new
+
+
 def test_an_association_never_makes_a_memory_visible(mind):
     # docs/primitives/ASSOCIATION.md: recall follows one only when both ends are searched.
     deploy = mind.remember("Atlas deploys to Fly.io from the main branch.", source="user")

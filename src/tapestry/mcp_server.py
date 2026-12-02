@@ -27,11 +27,36 @@ class Remote:
 
     def call(self, name: str, args: dict) -> str:
         from tapestry import remote
+        local, path = name == "tapestry_knodule", None
         try:
-            return remote.call(self.server, "tool", {"session": self.session, "place": self.place,
+            if local:
+                args, path = _knodule_inline(args)
+            text = remote.call(self.server, "tool", {"session": self.session, "place": self.place,
                                                      "name": name, "arguments": args})["text"]
         except remote.Unreachable as e:
             return json.dumps({"error": f"{e}; nothing was searched or saved"})
+        except (OSError, ValueError) as e:
+            return json.dumps({"error": f"{e}; nothing was changed"})
+        if local and path:
+            out = json.loads(text)
+            if isinstance(out.get("knodule"), dict):
+                from tapestry.knodule import Knodule
+                Knodule.parse(out.pop("knodule")).dump(path)
+                text = json.dumps({**out, "path": path})
+        return text
+
+
+def _knodule_inline(args: dict) -> tuple[dict, str | None]:
+    """A knodule's files are on this machine and its mind is on the server, so what is read goes
+    inline, and where a published one is written stays here."""
+    args, path = dict(args), None
+    for key, inline in (("follows", "follows_knodule"),) + ((("path", "knodule"),) if args.get("action") == "mount" else ()):
+        if (args.get(key) or "").strip():
+            with open(args.pop(key)) as f:
+                args[inline] = json.load(f)
+    if args.get("action") == "publish":
+        path = (args.pop("path", None) or "").strip() or None
+    return args, path
 
 
 class Server:

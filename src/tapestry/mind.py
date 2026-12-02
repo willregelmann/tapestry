@@ -9,8 +9,10 @@ Rules this module enforces:
   the older stays in history, never served as current.
 - Every memory is born with evidence naming its source.
 - Remembering the same thing twice is idempotent.
-- Every association is born with a fact (docs/primitives/ASSOCIATION.md): the only
-  way one is made is in remember(), and use only changes how strong it is.
+- Every association is born with a fact (docs/primitives/ASSOCIATION.md): one is made only in
+  remember(), by hand as a change, or with a knodule's facts as they are mounted, and use only
+  changes how strong it is. One to or from a superseded memory acts as one to or from its
+  replacement.
 - Recall sees the general topic plus the topics it's given, and a topic it isn't
   given affects nothing, associations into it included.
 - Forgetting is complete: the memory, its evidence, its associations, its place in
@@ -190,7 +192,7 @@ CREATE VIEW IF NOT EXISTS scopes AS SELECT 1 WHERE 0;
 
 _TABLES = frozenset(re.findall(r"CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)", _SCHEMA))
 
-SOURCES = ("user", "user_confirmed", "tool", "web", "agent", "inference", "host_memory")
+SOURCES = ("user", "user_confirmed", "tool", "web", "agent", "inference", "host_memory", "knodule")
 GENERAL = "general"
 
 _WORD = re.compile(r"[a-z0-9]+")
@@ -235,6 +237,7 @@ class Recalled:
     belief: belief.Belief | None = None   # how much it is believed; a different question from match
     conflicts: tuple[int, ...] = ()       # current memories a model found in conflict with it
     brought_by: int | None = None         # the memory whose association brought it to mind
+    knodule: str | None = None            # the knodule it came from, as "name vN"
 
     @property
     def match(self) -> str:
@@ -550,11 +553,7 @@ class Mind:
         links = list(dict.fromkeys(associate))
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            # Never reuse the id of a forgotten or taken-back memory: "why #N" must not find a stranger.
-            nid = self.db.execute("SELECT max(coalesce((SELECT max(id) FROM memories), 0),"
-                                  " coalesce((SELECT max(id) FROM forgotten), 0),"
-                                  " coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='taken_through'), 0))"
-                                  " + 1").fetchone()[0]
+            nid = self._next_id()
             mid = self.db.execute(
                 "INSERT INTO memories(id, content, key, created_at, embedding, embedding_model, volatility)"
                 " VALUES (?,?,?,?,?,?,?)",
@@ -573,6 +572,19 @@ class Mind:
             if supersedes is not None:
                 self._supersede(supersedes, mid, superseded_by_judgment_of or source, at, episode)
         return mid
+
+    def _next_id(self) -> int:
+        # Never reuse the id of a forgotten or taken-back memory: "why #N" must not find a stranger.
+        return self.db.execute("SELECT max(coalesce((SELECT max(id) FROM memories), 0),"
+                               " coalesce((SELECT max(id) FROM forgotten), 0),"
+                               " coalesce((SELECT CAST(value AS INTEGER) FROM meta WHERE key='taken_through'), 0))"
+                               " + 1").fetchone()[0]
+
+    def _took(self, ids: list[int]) -> None:
+        """Remember that memories up to these were taken back, so their ids are never reused."""
+        if ids:
+            self.db.execute("INSERT INTO meta VALUES ('taken_through', ?) ON CONFLICT(key) DO UPDATE SET"
+                            " value = max(CAST(value AS INTEGER), excluded.value)", (str(max(ids)),))
 
     def strengthen(self, in_mind: Iterable[int], *, at: float | None = None) -> int:
         """Strengthen the associations among memories that were in mind together at a moment
@@ -757,9 +769,7 @@ class Mind:
             self.db.execute(f"DELETE FROM drawn_from WHERE turn_key IN"
                             f" (SELECT key FROM turns WHERE episode IN ({marks}))", plan.episodes)
             self._take(plan.taken, plan.restored, words=False)
-            if plan.taken:
-                self.db.execute("INSERT INTO meta VALUES ('taken_through', ?) ON CONFLICT(key) DO UPDATE SET"
-                                " value = max(CAST(value AS INTEGER), excluded.value)", (str(max(plan.taken)),))
+            self._took(plan.taken)
             self.db.execute(f"UPDATE episodes SET drawn_through=0 WHERE id IN ({marks})", plan.episodes)
         self.scrub()
         return plan
@@ -789,6 +799,8 @@ class Mind:
         self.db.execute(f"DELETE FROM memory_topics WHERE memory_id IN ({marks})", gone)
         self.db.execute(f"DELETE FROM recalled WHERE memory_id IN ({marks})", gone)
         self.db.execute(f"DELETE FROM drawn_from WHERE memory_id IN ({marks})", gone)
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='knodule_memories'").fetchone():
+            self.db.execute(f"DELETE FROM knodule_memories WHERE memory_id IN ({marks})", gone)
         if words:
             # The words it came from leave every episode, and other memories drawn from the
             # same turns no longer point at words that are gone.
@@ -968,6 +980,7 @@ class Mind:
                 if p not in shown:
                     shown[p] = (0.0, "conflict", None)
                     partners[p] = [q for q in self.conflicts(p) if q in by_id]
+        came_from = self.from_knodules(list(shown))
         out = []
         for mid, (s, via, by) in shown.items():
             r, c = by_id[mid]
@@ -975,8 +988,17 @@ class Mind:
                                 topics=tuple(sorted(r[5].split(chr(31)))) if r[5] else (),
                                 score=s, cosine=c, via=via, created_at=r[2],
                                 belief=self.belief(mid, now), conflicts=tuple(partners[mid]),
-                                brought_by=by))
+                                brought_by=by, knodule=came_from.get(mid)))
         return out
+
+    def from_knodules(self, ids: list[int]) -> dict[int, str]:
+        """Which knodule each of these memories is mounted from, as "name vN"
+        (docs/capabilities/SHARE.md: a knodule's memories always say which knodule they came from)."""
+        if not ids or not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='knodule_memories'").fetchone():
+            return {}
+        return {mid: f"{name} v{version}" for mid, name, version in self.db.execute(
+            f"SELECT km.memory_id, k.name, k.version FROM knodule_memories km JOIN knodules k ON k.name = km.knodule"
+            f" WHERE km.memory_id IN ({','.join('?' * len(ids))})", ids)}
 
     def _brought_to_mind(self, found: list[int], by_id: dict, now: float, *, limit: int) -> dict:
         """What the associations of `found` lead to among the memories this lookup can see,
@@ -985,24 +1007,53 @@ class Mind:
         if not found:
             return {}
         seen = set(by_id)
-        inflow: dict[int, float] = {}
-        edges = []
-        for src, dst, s, used in self.db.execute(
+        # An association to or from a superseded memory acts as one to or from the memory current
+        # in its place (docs/primitives/ASSOCIATION.md), so a correction keeps what its predecessor
+        # was connected to.
+        current, before = self._replacements()
+        here = lambda m: current.get(m, m)
+        ends = sorted({p for m in found for p in [m, *before.get(m, ())]})
+        marks = ",".join("?" * len(ends))
+        rows = self.db.execute(
+            f"SELECT src, dst, strength, last_used_at FROM associations WHERE src IN ({marks})", ends).fetchall()
+        targets = {here(d) for _, d, _, _ in rows} & seen
+        into = sorted({p for m in targets for p in [m, *before.get(m, ())]})
+        if into:
+            rows += self.db.execute(
                 f"SELECT src, dst, strength, last_used_at FROM associations"
-                f" WHERE dst IN (SELECT dst FROM associations WHERE src IN ({','.join('?' * len(found))}))",
-                found):
-            if src not in seen or dst not in seen:
+                f" WHERE dst IN ({','.join('?' * len(into))})", into).fetchall()
+        # Where an old memory and its replacement both lead to the same place, that is one link.
+        links: dict[tuple[int, int], float] = {}
+        for src, dst, s, used in rows:
+            src, dst = here(src), here(dst)
+            if src == dst or src not in seen or dst not in seen:
                 continue
-            s = _faded(s, used, now)
+            links[src, dst] = max(links.get((src, dst), 0.0), _faded(s, used, now))
+        inflow: dict[int, float] = {}
+        for (_, dst), s in links.items():
             inflow[dst] = inflow.get(dst, 0.0) + s
-            if src in found and dst not in found:
-                edges.append((src, dst, s))
         reached: dict[int, tuple[float, str, int]] = {}
-        for src, dst, s in edges:
+        for (src, dst), s in links.items():
+            if src not in found or dst in found:
+                continue
             s = s * min(1.0, INFLOW_CAP / inflow[dst])
             if s >= FOLLOW and (dst not in reached or reached[dst][0] < s):
                 reached[dst] = (s, "association", src)
         return dict(sorted(reached.items(), key=lambda kv: -kv[1][0])[:limit])
+
+    def _replacements(self) -> tuple[dict[int, int], dict[int, list[int]]]:
+        """Each superseded memory's current replacement, and each memory's predecessors."""
+        nxt = dict(self.db.execute("SELECT id, superseded_by FROM memories WHERE superseded_by IS NOT NULL"))
+        current: dict[int, int] = {}
+        for m in nxt:
+            c, hops = m, 0
+            while c in nxt and hops <= len(nxt):
+                c, hops = nxt[c], hops + 1
+            current[m] = c
+        before: dict[int, list[int]] = {}
+        for m, c in current.items():
+            before.setdefault(c, []).append(m)
+        return current, before
 
     def _keyword(self, query: str, visible: str, params: list, limit: int) -> list[int]:
         terms = [t for t in _WORD.findall(query.lower()) if t not in _STOP and len(t) > 1]

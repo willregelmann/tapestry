@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from tapestry import belief, change, episode, jobs, recall, render, unrecorded, working
+from tapestry import belief, change, episode, jobs, recall, render, share, unrecorded, working
 from tapestry.mind import GENERAL, Mind, RecallFailed, Recalled
 
 # A deliberate lookup in the viewer finds as many as the agent's own tool may ask for.
@@ -56,8 +56,12 @@ class Viewer:
 
     def status(self) -> dict:
         with self._lock:
+            mounts = {k["topic"]: f"{k['name']} v{k['version']}, published by {k['publisher']} (as it says)"
+                      for k in share.mounted(self.mind)}
             topics = [{"name": GENERAL, "description": "What matters in every context. Always searched.",
-                       "memories": self.mind.general_size()}, *self.mind.topics()]
+                       "memories": self.mind.general_size()},
+                      *({**t, **({"knodule": mounts[t["name"]]} if t["name"] in mounts else {})}
+                        for t in self.mind.topics())]
             return {"mind": self.name, "path": str(self.mind.path) if not self.minds else "",
                     "minds": self.minds, "can_change": self._act is not None, "topics": topics,
                     "notices": self._notices(self.mind)}
@@ -110,7 +114,7 @@ class Viewer:
             except KeyError:
                 return None
             now = time.time()
-            return {**self._labelled(m, now),
+            return {**self._labelled(m, now), "knodule": self.mind.from_knodules([memory_id]).get(memory_id),
                     "evidence": [{**e, "when": render.learned(e["ts"]), "ago": belief.ago(e["ts"], now)}
                                  for e in self.mind.evidence(memory_id)],
                     "supersedes": [self._brief(i, now) for i in self.mind.supersedes(memory_id)],

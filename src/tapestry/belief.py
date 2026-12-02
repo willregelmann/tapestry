@@ -28,6 +28,7 @@ RELIABILITY = {
     "agent": 0.65,            # what the agent itself said or concluded
     "inference": 0.65,
     "host_memory": 0.60,      # the host's own notebook: the agent's note, low weight
+    "knodule": 0.70,          # a knodule's publisher: another agent's word, and never more
 }
 
 # Half-life of "still true now", by how quickly that kind of thing changes.
@@ -129,7 +130,8 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
 
 _ORIGIN = {"user": "the user said it", "user_confirmed": "the user confirmed it",
            "tool": "a tool reported it", "web": "from the web", "agent": "the agent said it",
-           "inference": "the agent inferred it", "host_memory": "the agent's own note"}
+           "inference": "the agent inferred it", "host_memory": "the agent's own note",
+           "knodule": "a knodule said it"}
 
 
 def ago(ts: float, now: float) -> str:

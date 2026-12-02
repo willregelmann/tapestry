@@ -33,7 +33,8 @@ def line(r: Recalled, *, with_id: bool = True) -> str:
     # Reached through an association, not matched to the moment, and it says which memory brought it.
     match = (f"brought to mind by #{r.brought_by}" if with_id else "brought to mind by another memory") \
         if r.brought_by is not None else f"match: {r.match}"
-    return (f"[{ident}{topics}{match} · cos {r.cosine:.2f} · {belief_label}{conflict}"
+    knodule = f" · from knodule {r.knodule}" if r.knodule else ""
+    return (f"[{ident}{topics}{match} · cos {r.cosine:.2f} · {belief_label}{conflict}{knodule}"
             f" · learned {learned(r.created_at)}] {r.content}")
 
 

@@ -88,6 +88,9 @@ def _apply(mind: "Mind", act: str, d: dict, by: str, now: float) -> list[int]:
                 db.execute("SELECT 1 FROM working_memories WHERE topic_id=?", (row[0],)).fetchone()
             if held or under or kept:
                 raise Stale(f"the topic {d['name']!r} holds something now")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='knodules'").fetchone() and \
+                    db.execute("SELECT 1 FROM knodules WHERE topic_id=?", (row[0],)).fetchone():
+                raise Stale(f"a knodule is mounted in {d['name']!r}; remove it first")
             db.execute("DELETE FROM topics WHERE id=?", (row[0],))
         else:
             db.execute("UPDATE topics SET description=? WHERE id=?", (d["to"], row[0]))

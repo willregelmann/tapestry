@@ -366,7 +366,7 @@ function renderTopics() {
   fill($("#topics"), rows.length ? rows.map(([t, depth]) => h("div", {
       class: `topic${covered(t.name) ? " on" : ""}${t.memories ? "" : " empty-topic"}`,
       style: depth ? `margin-left:${depth * 14}px` : null,
-      title: `${t.name}: ${t.description || "No description"}`,
+      title: `${t.name}: ${t.description || "No description"}${t.knodule ? ` (knodule ${t.knodule})` : ""}`,
       onclick: (e) => {
         if (e.target.tagName === "INPUT") return;
         if (e.metaKey || e.ctrlKey || e.shiftKey) { e.preventDefault(); toggle(t.name); } else pick([t.name]);
@@ -685,6 +685,7 @@ async function select(id) {
     h("div", { class: "label" }, h("span", {}, "Belief"), h("span", {}, beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null)),
     h("div", { class: "label" }, h("span", {}, "Learned"), h("span", {}, m.learned)),
     m.volatility ? h("div", { class: "label" }, h("span", {}, "Changes"), h("span", {}, m.volatility)) : null,
+    m.knodule ? h("div", { class: "label" }, h("span", {}, "Knodule"), h("span", {}, m.knodule)) : null,
     ...section("Superseded by", m.superseded_by ? [ref(m.superseded_by)] : []),
     ...section("Supersedes", m.supersedes.map((x) => ref(x))),
     ...section("Conflicts with", m.conflicts.map((x) => ref(x))),
