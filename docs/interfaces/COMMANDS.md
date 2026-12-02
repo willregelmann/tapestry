@@ -1,6 +1,6 @@
 # Commands
 
-Where an owner manages their [minds](../primitives/MIND.md), outside any conversation. The owner is on the other side: a person, not an agent. Everything a mind learns reaches it in conversation, through the agent's [tools](TOOLS.md), or from conversations in the [background](JOBS.md), and the owner looks at and changes what it remembers through the [viewer](VIEWER.md). Commands are for the minds themselves: which exist, which agents hold [keys](../primitives/KEY.md) to them, which one a session attaches to, and redoing what the background drew.
+Where an owner manages their [minds](../primitives/MIND.md), outside any conversation. The owner is on the other side: a person, not an agent. Everything a mind learns reaches it in conversation, through the agent's [tools](TOOLS.md), or from conversations in the [background](JOBS.md), and the owner looks at and changes what it remembers through the [viewer](VIEWER.md). Commands are for the minds themselves: which exist, which agents hold [keys](../primitives/KEY.md) to them, which one a session attaches to, which [knodules](../primitives/KNODULE.md) they mount, and redoing what the background drew.
 
 ## What an owner can do
 
@@ -17,12 +17,15 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Status | Shows whether a mind is behind, and whether [background work](JOBS.md) is behind |
 | Redraw | Takes back what was drawn from chosen [conversations](../primitives/EPISODE.md), or every one still kept, so the background draws them again. Shows what would go and asks first |
 | Destroy | Deletes a mind completely, on the owner's explicit confirmation |
+| Publish | [Shares](../capabilities/SHARE.md) a topic of a mind as a knodule, or a new version of one, after showing every memory that would go |
+| Mount | Mounts a knodule, or a newer version of it, into a topic of a mind, showing its name, description, publisher and size, and what a newer version would take away |
+| Remove | Removes a knodule from a mind, showing what would be forgotten and asking first |
 
 ## Invariants
 
 - **No session is ever attached to a mind its owner didn't choose.** Attaching is explicit, and a session can always tell which mind it is attached to.
 - A host with no choice made gets one default mind, so ordinary use never needs a command.
-- Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind and redrawing its conversations, say what will go and ask the owner first.
+- Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind, redrawing its conversations, and mounting a newer knodule or removing one, say what will go and ask the owner first.
 - Redrawing never runs alongside background work on the same mind, so no conversation is taken back halfway through being drawn.
 - Revoking a key never takes anything from a mind. Only destroying does.
 - A pairing request lapses unless it's approved within a strictly limited time.

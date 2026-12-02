@@ -48,4 +48,5 @@ flowchart LR
 - Creating, describing and moving a topic, and filing a memory elsewhere, are each a [change](CHANGE.md): recorded, and able to be undone.
 - A topic's [working memory](WORKING_MEMORY.md) is shown when the topic is searched, and is the one thing of a topic's that is shown without being looked for.
 - Topics are soft partitions within one mind, and never a way into another mind.
+- A topic can have a [knodule](KNODULE.md) mounted in it, which adds the knodule's topics under it and its memories to it as if filed there. Searching, opening, hints and filing work the same.
 - A memory kept out of a topic is protected only by being kept out of every topic that is searched, and a topic under one that is searched is searched. Anything sensitive belongs in a narrow topic, not also filed somewhere broad, and not under a broad one.

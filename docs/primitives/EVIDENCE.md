@@ -12,6 +12,7 @@ The mind's notebook. Each entry records that something observed, confirmed, cont
   - a tool or file
   - a source the agent read, named by where it is found and when it was read
   - another agent
+  - a [knodule](KNODULE.md), naming its publisher and version
   - the agent's own inference
 - Every entry written from a session also names the [key](KEY.md) it attached through, and every entry the owner made directly says so, so which agent and which machine it came from is always known, and one agent's inference is never read as another's report.
 - Sources aren't equal. What the owner or the user says outweighs what the agent infers, and a direct answer to a direct question outweighs everything.
