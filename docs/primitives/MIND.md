@@ -20,13 +20,13 @@ erDiagram
 
 ## Invariants
 
-- A mind belongs to exactly one account, and every memory, episode, association, piece of evidence and working memory belongs to exactly one mind. The one exception is a knodule's memories and associations, which belong to the knodule, and which the minds that mount it read and never write.
+- A mind belongs to exactly one account. What it records, the memories it learns, its episodes, evidence, associations and working memory, is its own, and nothing it records changes another mind.
 - **A mind is one identity, however many sessions it has.** Sessions on different machines and in different hosts can attach to the same mind, and what each records becomes part of the same record. Which mind a session attaches to is chosen when it starts, and never changes during it.
 - Several minds can exist side by side for one owner. Each is a separate identity: they share nothing unless something is deliberately shared.
 - **A mind lives in one place.** Every machine reaches that one mind, and none keeps a copy of its own that could drift from it.
 - A mind is behind only while a machine holds turns it couldn't add, because it couldn't reach the mind. That machine says so in every session it serves until they're added, and adds them as soon as it reaches the mind again.
 - Identity is what the mind knows about itself. Its own name, who it works with and how it works are [memories](MEMORY.md) like any others. Nothing tells a mind who it is that its memories don't say, and what it has learned over time is only more memories.
-- **Minds are private.** No session reads or writes a mind it isn't attached to, and nothing outside the owner's account reaches a mind at all.
+- **Minds are private.** No session reads or writes a mind it isn't attached to, and no one outside the owner's account reads or writes it.
 - When whoever runs Tapestry reads a mind, rather than its owner or an agent holding a key, it is recorded, and the owner can always see that record.
 - Sharing is deliberate and rare. Agents attached to the same mind aren't sharing: they are sessions of one identity. Something passes from one mind to others only through a knodule, and a mind that mounts one records what it says as evidence *from its publisher*. It never takes on the publisher's belief or its confidence.
 - A model asked to judge something sees one mind at a time, and never more of it than the question needs.

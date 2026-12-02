@@ -18,5 +18,5 @@ Deciding which memories a new fact builds on takes judgment, so whoever writes t
 - Apart from a change made by hand, an association strengthens only when both its memories were in mind at a moment that taught something new. Being recalled together isn't enough on its own.
 - Associations weaken without use. Nothing is severed outright: a weak association becomes hard to follow but isn't gone.
 - The total strength flowing into any one memory is bounded, so no memory can come to dominate recall just by being popular.
-- A [knodule](KNODULE.md)'s associations come with it. Use in a mind that mounts it strengthens and weakens them for that mind alone, and that mind's own associations can lead into and out of the knodule's memories.
-- **An association never makes a memory visible.** Associations exist only within a single mind, with the knodules it mounts, and can cross topics, but recall follows one only when both ends are in a topic being searched.
+- An association that leads to a superseded memory leads on to the memory current in its place.
+- **An association never makes a memory visible.** Associations never lead from one mind into another. They can cross topics, but recall follows one only when both ends are in a topic being searched.
