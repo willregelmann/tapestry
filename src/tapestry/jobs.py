@@ -13,6 +13,7 @@ import fcntl
 import os
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 from tapestry import consolidate, episode
@@ -103,7 +104,9 @@ def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
                     done.append(f"{name}: {work()}")
                 except Exception as e:
                     behind.add(f"{what} failed ({type(e).__name__}: {e})")
-                    done.append(f"{name} failed: {type(e).__name__}: {e}")
+                    # The session is told only the message; the log keeps where it was raised,
+                    # since a detached job can't be watched and may not fail the same way twice.
+                    done.append(f"{name} failed: {type(e).__name__}: {e}\n{traceback.format_exc()}")
         finally:
             mind.close()
         return "; ".join(done)

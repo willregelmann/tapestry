@@ -201,6 +201,20 @@ def test_a_drawing_that_fails_is_told_to_the_next_session_and_the_turns_wait(tmp
     assert [e.id for e in episode.waiting(mind)] == ["s1"]
 
 
+def test_the_job_log_says_where_a_failed_drawing_was_raised(tmp_path, mind):
+    ended(mind)
+
+    class Broken(Scripted):
+        def draw(self, **kw):
+            return self.answer_that_breaks()
+
+        def answer_that_breaks(self):
+            raise TypeError("'>' not supported between instances of 'float' and 'NoneType'")
+    out = jobs.run(tmp_path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"),
+                   unrecorded.Ledger(tmp_path / "behind.jsonl"), judge=None, drawer=Broken())
+    assert "answer_that_breaks" in out
+
+
 def test_conversations_leave_the_machine_only_for_a_model_the_owner_chose_to_draw_with(tmp_path, monkeypatch):
     # docs/interfaces/JOBS.md: the only thing jobs reach outside is a model the owner chose.
     monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
