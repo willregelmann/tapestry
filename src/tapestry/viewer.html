@@ -49,7 +49,8 @@ h2:first-child { margin-top: 2px; }
 .topic:hover input, .topic input:focus-visible, .topic.on input { opacity: 1; }
 .topic:not(.on) .name { color: var(--muted); font-weight: 400; }
 .topic .name { font-weight: 500; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.topic .name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic .name .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic .name .badge { flex-shrink: 0; }
 .topic .count { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
 /* How much of the mind a topic holds, at a glance: a rule under the row, as long as its share. */
 .topic .size { grid-column: 2 / 4; height: 2px; border-radius: 1px; background: var(--line); margin-top: 1px; }
@@ -374,7 +375,8 @@ function renderTopics() {
     h("input", { type: "checkbox", "aria-label": `Include ${t.name}`, checked: covered(t.name) ? "" : null,
                  disabled: covered(t.name) && !state.picked.has(t.name) ? "" : null, onchange: () => toggle(t.name) }),
     h("span", { class: "name" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }),
-      h("span", {}, q || !depth ? t.name : t.name.slice(above(t.name).length + 1))),
+      h("span", { class: "tname" }, q || !depth ? t.name : t.name.slice(above(t.name).length + 1)),
+      t.knodule ? h("span", { class: "badge", title: `Knodule ${t.knodule}` }, "knodule") : null),
     h("span", { class: "count" }, t.memories.toLocaleString()),
     // Square root, so a topic of a few memories still shows beside one of a thousand.
     h("span", { class: "size" }, h("i", { style: `width:${t.memories ? Math.max(2, 100 * Math.sqrt(t.memories / most)) : 0}%;background:${topicColor(t.name)}` })),

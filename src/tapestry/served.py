@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Callable, Union
 
-from tapestry import guide, recall, render, working
+from tapestry import guide, recall, render, share, working
 from tapestry.mind import Mind, RecallFailed
 
 PLACE_QUERY = "Where things stand in {place}: what was decided, what is unfinished, and who I am working with."
@@ -88,7 +88,7 @@ def session_start(mind: Mind, *, session: str | None, place: str | None, opened:
     """What a session starts with: notices, the guide, the topic directory, the working memory
     in view and recall's highlights for the session's place. Raises only when the mind itself
     can't be read; a recall that fails is said in the text."""
-    topics = mind.topics()
+    topics = share.marked(mind, mind.topics())
     try:
         kept = render.working(working.in_view(mind, opened), time.time())
     except Exception as e:

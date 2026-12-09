@@ -265,3 +265,15 @@ def test_the_viewer_shows_where_a_knodule_is_mounted_and_which_memories_came_fro
     assert topics["garden"]["knodule"].startswith("garden v1, published by Will")
     assert "knodule" not in topics["garden/pests"]
     assert v.memory(mid)["knodule"] == "garden v1"
+
+
+def test_the_agents_topic_lists_say_where_a_knodule_is_mounted(publisher, mind, tmp_path):
+    from tapestry import served, tools
+    publisher.remember("Tomatoes go in the south bed after the last frost.", source="user", topics=["garden"])
+    _mounted(mind, _published(publisher, tmp_path / "g.json"))
+    mind.topic("atlas", "The atlas project.")
+    mind.remember("Atlas runs its tests with pytest.", source="user", topics=["atlas"])
+    started = served.session_start(mind, session=None, place=None, opened=[], attached="mine", record=False)
+    assert "- garden (knodule garden v1):" in started and "- atlas:" in started
+    listed = {t["name"]: t for t in json.loads(tools.Session(mind, []).call("tapestry_topics", {}))["topics"]}
+    assert listed["garden"]["knodule"] == "garden v1" and "knodule" not in listed["atlas"]

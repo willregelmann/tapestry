@@ -128,7 +128,8 @@ def directory(topics: list[dict], open_: list[str]) -> str:
     def row(t: dict) -> str:
         under = sum(c["name"].startswith(t["name"] + "/") for c in topics)
         held = f"{t['memories']} memories" + (f", {under} topic{'' if under == 1 else 's'} under it" if under else "")
-        return (f"- {t['name']}{' (open)' if t['name'] in open_ else ''}: "
+        mounted = f" (knodule {t['knodule']})" if t.get("knodule") else ""
+        return (f"- {t['name']}{' (open)' if t['name'] in open_ else ''}{mounted}: "
                 f"{t['description'] or 'no description'} ({held})")
     empty = sum(1 for t in top if t not in listed)
     rest = (f"\n{empty} more {'topic holds' if empty == 1 else 'topics hold'} nothing yet; "
