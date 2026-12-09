@@ -460,6 +460,7 @@ const graph = (() => {
   new ResizeObserver(resize).observe(canvas);
 
   function set(memories, links) {
+    const shown = new Set(nodes.map((n) => n.id));
     for (const n of nodes) remembered.set(n.id, { x: n.x, y: n.y });
     const inflow = new Map();
     for (const l of links) inflow.set(l.to, (inflow.get(l.to) || 0) + l.strength);
@@ -475,7 +476,7 @@ const graph = (() => {
       if (m.superseded_by && byId.has(m.superseded_by)) extra.push({ s: byId.get(m.id), t: byId.get(m.superseded_by), kind: "super" });
       for (const c of m.conflicts || []) if (c > m.id && byId.has(c)) extra.push({ s: byId.get(m.id), t: byId.get(c), kind: "conflict" });
     }
-    if (!remembered.size || nodes.some((n) => !remembered.has(n.id))) { fit(true); refit = true; }
+    if (nodes.length !== shown.size || nodes.some((n) => !shown.has(n.id))) { fit(true); refit = true; }
     heat(1);
   }
 
@@ -491,34 +492,74 @@ const graph = (() => {
     draw();
   }
 
+  // Every memory pushes every other away, falling off with distance, so that groups of associated
+  // memories stand apart from one another; only pushing near neighbours away packs a large web
+  // into one even disc. Far groups push as one body (Barnes-Hut), so a tick stays near n log n.
+  function quadtree() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+    const cell = (x, y, s) => ({ x, y, s, count: 0, cx: 0, cy: 0, node: null, kids: null });
+    const root = cell(x0, y0, Math.max(x1 - x0, y1 - y0) + 1);
+    const add = (q, n, depth) => {
+      q.count++; q.cx += (n.x - q.cx) / q.count; q.cy += (n.y - q.cy) / q.count;
+      if (q.count === 1) { q.node = n; return; }
+      if (depth > 30) return;
+      if (!q.kids) { q.kids = []; if (q.node) { const o = q.node; q.node = null; add(child(q, o), o, depth + 1); } }
+      add(child(q, n), n, depth + 1);
+    };
+    const child = (q, n) => {
+      const h = q.s / 2, i = (n.x >= q.x + h ? 1 : 0) + (n.y >= q.y + h ? 2 : 0);
+      return q.kids[i] || (q.kids[i] = cell(q.x + (i & 1 ? h : 0), q.y + (i & 2 ? h : 0), h));
+    };
+    for (const n of nodes) add(root, n, 0);
+    return root;
+  }
+
   function tick() {
-    const cell = 70, grid = new Map(), rep = 900;
+    const push = 30, theta2 = 0.81, root = quadtree();
+    for (const n of nodes) {
+      const stack = [root];
+      while (stack.length) {
+        const q = stack.pop();
+        if (!q || q.node === n) continue;
+        let x = n.x - q.cx, y = n.y - q.cy, d2 = x * x + y * y;
+        if (q.kids && q.s * q.s >= theta2 * d2) { stack.push(...q.kids); continue; }
+        if (d2 < 0.01) { x = Math.random() - 0.5; y = Math.random() - 0.5; d2 = 0.5; }
+        // Capped as if no two were nearer than this: memories pulled almost onto each other by
+        // their associations would otherwise throw one another far out of the web.
+        const d = Math.sqrt(d2), f = push * q.count * alpha / Math.max(d, 8);
+        n.vx += x / d * f; n.vy += y / d * f;
+      }
+    }
+    for (const e of [...edges, ...extra]) {
+      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1;
+      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.04 + 0.1 * e.w) * alpha;
+      const f = (d - want) * k / d;
+      e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f;
+    }
+    for (const n of nodes) {
+      n.vx -= n.x * 0.03 * alpha; n.vy -= n.y * 0.03 * alpha;
+      if (n.fixed) { n.vx = n.vy = 0; continue; }
+      n.vx *= 0.62; n.vy *= 0.62; n.x += n.vx; n.y += n.vy;
+    }
+    separate();
+  }
+
+  function separate() {
+    const cell = 2 * Math.max(...nodes.map((n) => n.r)) + 2, grid = new Map();
     for (const n of nodes) { const k = `${Math.floor(n.x / cell)},${Math.floor(n.y / cell)}`; (grid.get(k) || grid.set(k, []).get(k)).push(n); }
     for (const n of nodes) {
       const gx = Math.floor(n.x / cell), gy = Math.floor(n.y / cell);
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
         for (const o of grid.get(`${gx + dx},${gy + dy}`) || []) {
-          if (o === n) continue;
-          let x = n.x - o.x, y = n.y - o.y, d2 = x * x + y * y;
-          if (d2 > cell * cell) continue;
-          if (d2 < 0.01) { x = Math.random() - 0.5; y = Math.random() - 0.5; d2 = 0.5; }
-          // Capped as if no two were nearer than this: memories pulled almost onto each other by
-          // their associations would otherwise throw one another far out of the web.
-          const d = Math.sqrt(d2), f = (rep / Math.max(d2, 64)) * alpha * 0.5;
-          n.vx += x * f / d; n.vy += y * f / d;
+          if (o.id <= n.id) continue;
+          const x = o.x - n.x, y = o.y - n.y, d = Math.hypot(x, y) || 0.01, want = n.r + o.r + 2;
+          if (d >= want) continue;
+          if (n.fixed && o.fixed) continue;
+          const m = (want - d) / d * 0.7, mn = n.fixed ? 0 : o.fixed ? m : m / 2;
+          n.x -= x * mn; n.y -= y * mn; o.x += x * (m - mn); o.y += y * (m - mn);
         }
       }
-    }
-    for (const e of [...edges, ...extra]) {
-      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1;
-      const want = e.kind ? 60 : 50 + 60 * (1 - e.w), k = (e.kind ? 0.05 : 0.04 + 0.1 * e.w) * alpha;
-      const f = (d - want) * k / d;
-      e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f;
-    }
-    for (const n of nodes) {
-      n.vx -= n.x * 0.012 * alpha; n.vy -= n.y * 0.012 * alpha;
-      if (n.fixed) { n.vx = n.vy = 0; continue; }
-      n.vx *= 0.62; n.vy *= 0.62; n.x += n.vx; n.y += n.vy;
     }
   }
 
