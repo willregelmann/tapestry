@@ -18,9 +18,11 @@ requests run with the store refusing writes. Background work runs here, where th
 (docs/interfaces/JOBS.md), one run at a time, after a session ends.
 
 The owner reaches every mind here through the viewer (docs/interfaces/VIEWER.md), at `/`, signed
-in with an owner token from `tapestry server owner add` until accounts exist. An owner token
-opens only the viewer, and a key only what its agent does:
+in with their GitHub account (`tapestry.signin`). A session opens only the viewer, and a key only
+what its agent does:
 
+    GET  /signin, /signin/github    sign in with GitHub, which ends in a session cookie
+    POST /signout                   end the session
     GET  /api/status, /api/memories, /api/memory/N, /api/changes, /api/recall   ?mind=NAME
     POST /api/act      {mind, name, arguments}: one of viewer.ACTS, made as the owner
 """
@@ -28,6 +30,7 @@ opens only the viewer, and a key only what its agent does:
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 import secrets
@@ -39,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from tapestry import jobs, served, tools, unrecorded, viewer
+from tapestry import jobs, served, signin, tools, unrecorded, viewer
 from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
@@ -51,7 +54,8 @@ def _hash(token: str) -> str:
 
 
 class Registry:
-    """The server's minds and keys, kept in its home as minds.json and keys.json."""
+    """The server's minds, keys and the owner's sessions, kept in its home as minds.json, keys.json
+    and sessions.json."""
 
     def __init__(self, home: Path) -> None:
         self.home = home
@@ -86,21 +90,27 @@ class Registry:
             self._write("minds.json", minds)
         return where
 
-    def owners(self) -> list[dict]:
-        return list(self._read("owner.json"))
-
-    def add_owner(self) -> tuple[dict, str]:
-        """A new token the owner signs in to the viewer with, shown this once and never kept."""
-        token = "tapo_" + secrets.token_urlsafe(32)
+    def add_session(self, owner: dict, lifetime: float) -> str:
+        """A session for the owner who just signed in. Its token goes to their browser and is never
+        kept here; sessions past their end are dropped as each new one starts."""
+        token = secrets.token_urlsafe(32)
+        now = time.time()
         with self._lock:
-            owners = self.owners()
-            o = {"id": f"o{len(owners) + 1}", "hash": _hash(token), "created_at": time.time(), "revoked_at": None}
-            self._write("owner.json", owners + [o])
-        return o, token
+            live = [x for x in self._read("sessions.json") if x["ends_at"] > now]
+            self._write("sessions.json", live + [{"hash": _hash(token), "owner": owner["id"],
+                                                   "started_at": now, "ends_at": now + lifetime}])
+        return token
 
-    def owner_for(self, token: str) -> dict | None:
+    def session_for(self, token: str) -> dict | None:
+        """The owner a live session belongs to. Read from disk each time, like a key."""
+        h, now = _hash(token), time.time()
+        s = next((x for x in self._read("sessions.json") if secrets.compare_digest(x["hash"], h)), None)
+        return {"id": s["owner"]} if s and s["ends_at"] > now else None
+
+    def end_session(self, token: str) -> None:
         h = _hash(token)
-        return next((o for o in self.owners() if secrets.compare_digest(o["hash"], h) and not o["revoked_at"]), None)
+        with self._lock:
+            self._write("sessions.json", [x for x in self._read("sessions.json") if x["hash"] != h])
 
     def keys(self) -> list[dict]:
         return list(self._read("keys.json"))
@@ -119,15 +129,13 @@ class Registry:
         return key, token
 
     def revoke(self, key_id: str) -> dict:
-        """Revoke a key, or an owner token (an id starting with o)."""
-        name = "owner.json" if key_id.startswith("o") else "keys.json"
         with self._lock:
-            keys = list(self._read(name))
+            keys = self.keys()
             for k in keys:
                 if k["id"] == key_id:
                     if not k["revoked_at"]:
                         k["revoked_at"] = time.time()
-                        self._write(name, keys)
+                        self._write("keys.json", keys)
                     return k
         raise KeyError(f"no key {key_id!r}")
 
@@ -148,8 +156,9 @@ class Served:
 
 class Server:
     def __init__(self, home: Path, *, encode: Callable | None = None, model_tag: str | None = None,
-                 background: bool = True) -> None:
+                 background: bool = True, signin: signin.SignIn | None = None) -> None:
         self.home = home
+        self.signin = signin
         self.registry = Registry(home)
         self._encode, self._model_tag = encode, model_tag
         self._minds: dict[str, Served] = {}
@@ -223,10 +232,10 @@ class Server:
                 reading.close()
             return self._viewers.setdefault((name, owner["id"]), v)
 
-    def view(self, token: str | None, method: str, path: str, q: dict, body: dict) -> tuple[int, dict]:
-        owner = self.registry.owner_for(token) if token else None
+    def view(self, session: str | None, method: str, path: str, q: dict, body: dict) -> tuple[int, dict]:
+        owner = self.registry.session_for(session) if session else None
         if owner is None:
-            return 401, {"error": "sign in with an owner token; `tapestry server owner add` makes one"}
+            return 401, {"error": "sign in with GitHub"}
         try:
             v = self.viewer(q.get("mind") or body.get("mind"), owner)
         except LookupError as e:
@@ -327,37 +336,69 @@ class Server:
 
 def http_server(app: Server, host: str = "127.0.0.1", port: int = 8650) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
+        # The request line's query is left out: a sign-in's code and state travel in it.
+        def log_request(self, code="-", size="-"):
+            logger.info("%s %s %s", self.command, urlsplit(self.path).path, code)
+
         def log_message(self, fmt, *args):
             logger.info("%s %s", self.address_string(), fmt % args)
 
-        def _reply(self, code: int, body: dict | bytes, kind: str = "application/json") -> None:
+        def _reply(self, code: int, body: dict | bytes, kind: str = "application/json",
+                   extra: list[tuple[str, str]] = ()) -> None:
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
-            for k, v in viewer.headers().items():
+            for k, v in [*viewer.headers().items(), *extra]:
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
 
         def _token(self) -> str | None:
             auth = self.headers.get("Authorization") or ""
-            return auth[7:] if auth.startswith("Bearer ") else self.headers.get("X-Tapestry-Token")
+            return auth[7:] if auth.startswith("Bearer ") else None
+
+        def _session(self) -> str | None:
+            return signin.cookies(self.headers.get("Cookie")).get(signin.SESSION_COOKIE)
+
+        def _signin(self, path: str, q: dict) -> None:
+            if app.signin is None:
+                return self._reply(503, {"error": "sign-in isn't set up on this server: it needs TAPESTRY_BASE_URL,"
+                                         " TAPESTRY_GITHUB_CLIENT_ID, TAPESTRY_GITHUB_CLIENT_SECRET and"
+                                         " TAPESTRY_OWNER_GITHUB_ID"})
+            if path == "/signin":
+                where, state = app.signin.start()
+                return self._reply(302, b"", "text/plain", [("Location", where), ("Set-Cookie", state)])
+            gone = ("Set-Cookie", signin.cookie(signin.STATE_COOKIE, "", 0))
+            try:
+                owner = app.signin.finish(q.get("code", ""), q.get("state", ""),
+                                          signin.cookies(self.headers.get("Cookie")).get(signin.STATE_COOKIE))
+            except signin.Refused as e:
+                logger.info("sign-in refused: %s", e)
+                page = (f"<!doctype html><title>Tapestry</title><p>{html.escape(str(e))}</p>"
+                        f'<p><a href="/signin">Sign in with GitHub</a></p>').encode()
+                return self._reply(403, page, "text/html; charset=utf-8", [gone])
+            session = app.registry.add_session(owner, signin.SESSION_LIFETIME)
+            self._reply(302, b"", "text/plain", [("Location", "/"), gone,
+                        ("Set-Cookie", signin.cookie(signin.SESSION_COOKIE, session, signin.SESSION_LIFETIME))])
 
         def _view(self, method: str, body: dict) -> None:
             url = urlsplit(self.path)
             q = {k: v[-1] for k, v in parse_qs(url.query).items()}
             try:
-                code, out = app.view(self._token(), method, url.path, q, body)
+                code, out = app.view(self._session(), method, url.path, q, body)
             except Exception as e:
                 logger.exception("viewer request %s failed", url.path)
                 code, out = 500, {"error": f"the mind couldn't be read ({type(e).__name__}: {e}); nothing was changed"}
             self._reply(code, out)
 
         def do_GET(self):
-            path = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            path = url.path
             if path == "/v1/health":
                 return self._reply(200, {"ok": True})
+            if path in ("/signin", "/signin/github"):
+                return self._signin(path, {k: v[-1] for k, v in parse_qs(url.query).items()})
             if path == "/":
                 return self._reply(200, viewer.page(), "text/html; charset=utf-8")
             if path.startswith("/api/"):
@@ -372,12 +413,20 @@ def http_server(app: Server, host: str = "127.0.0.1", port: int = 8650) -> Threa
                     raise ValueError("a request's body is a JSON object")
             except ValueError as e:
                 return self._reply(400, {"error": f"{e}; nothing was changed"})
+            if path == "/signout" or path.startswith("/api/"):
+                if app.signin and not app.signin.same_site(self.headers.get("Origin")):
+                    return self._reply(403, {"error": "only this server's own pages change a mind; nothing was changed"})
+            if path == "/signout":
+                if session := self._session():
+                    app.registry.end_session(session)
+                return self._reply(200, {"signed_out": True}, extra=[
+                    ("Set-Cookie", signin.cookie(signin.SESSION_COOKIE, "", 0))])
             if path.startswith("/api/"):
                 return self._view("POST", body)
             if not path.startswith("/v1/"):
                 return self._reply(404, {"error": "not found"})
             try:
-                code, out = app.handle(self._token() if self.headers.get("Authorization") else None, path[4:], body)
+                code, out = app.handle(self._token(), path[4:], body)
             except Exception as e:
                 logger.exception("request %s failed", self.path)
                 code, out = 500, {"error": f"{type(e).__name__}: {e}; nothing was changed"}

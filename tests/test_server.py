@@ -7,10 +7,23 @@ import threading
 
 import pytest
 
-from tapestry import mcp_server, remote, server
+from tapestry import mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
+
+
+OWNER = 4417
+
+
+class FakeGitHub:
+    """GitHub, which says a code was issued for the account whose id the code spells."""
+
+    def authorize_url(self, state, redirect_uri):
+        return f"https://github.example/authorize?state={state}"
+
+    def user(self, code, redirect_uri):
+        return int(code)
 
 
 @pytest.fixture
@@ -27,6 +40,7 @@ def srv(tmp_path, monkeypatch):
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    app.signin = signin.SignIn(FakeGitHub(), OWNER, url)
     yield {"url": url, "reg": reg, "app": app, "home": home}
     httpd.shutdown()
     app.close()
@@ -185,13 +199,45 @@ def test_backups_older_than_the_limit_are_deleted_so_forgetting_reaches_them(tmp
 
 # -- the viewer on the server (docs/interfaces/VIEWER.md) ------------------------------------
 
-def view(srv, path, token, body=None):
+def http(srv, method, path, headers=None):
+    """One request, without following redirects. Returns (status, headers, body)."""
+    import http.client
+    import urllib.parse
+    c = http.client.HTTPConnection(urllib.parse.urlsplit(srv["url"]).netloc, timeout=10)
+    c.request(method, path, headers=headers or {})
+    r = c.getresponse()
+    return r.status, r.headers, r.read()
+
+
+def set_cookies(headers):
+    return {k: v for h in headers.get_all("Set-Cookie") or [] for k, v in signin.cookies(h).items()}
+
+
+def sign_in(srv, github_id=OWNER):
+    """Sign in through GitHub as the page does. Returns (status, the session cookie or None)."""
+    import urllib.parse
+    _, h, _ = http(srv, "GET", "/signin")
+    state = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["state"][0]
+    code, h, _ = http(srv, "GET", f"/signin/github?code={github_id}&state={state}",
+                      {"Cookie": f"{signin.STATE_COOKIE}={set_cookies(h)[signin.STATE_COOKIE]}"})
+    return code, set_cookies(h).get(signin.SESSION_COOKIE) or None
+
+
+def owner_session(srv):
+    code, session = sign_in(srv)
+    assert code == 302 and session
+    return {"id": f"github:{OWNER}"}, session
+
+
+def view(srv, path, session, body=None, origin=None):
     """One viewer request as the page makes it. Returns (status, reply)."""
     import urllib.error
     import urllib.request
+    headers = {"Cookie": f"{signin.SESSION_COOKIE}={session}", "Content-Type": "application/json"}
+    if origin:
+        headers["Origin"] = origin
     req = urllib.request.Request(srv["url"] + path, method="POST" if body is not None else "GET",
-                                 data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"X-Tapestry-Token": token, "Content-Type": "application/json"})
+                                 data=json.dumps(body).encode() if body is not None else None, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, json.loads(r.read())
@@ -212,19 +258,50 @@ def snapshot(m):
                                      " AND name NOT LIKE '%fts%' AND name NOT LIKE 'vec%'")}
 
 
-def test_only_an_owner_token_opens_the_viewer_and_it_opens_nothing_else(tmp_path, monkeypatch, srv, repo):
-    """docs/interfaces/VIEWER.md: it shows only minds the owner owns, only to the owner."""
+def test_only_the_owners_github_account_opens_the_viewer_and_it_opens_nothing_else(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/VIEWER.md: it shows only minds the owner owns, only to the owner.
+    docs/primitives/ACCOUNT.md: a person signs in with an identity they already have somewhere else."""
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
-    owner, token = srv["reg"].add_owner()
+    assert sign_in(srv, github_id=OWNER + 1) == (403, None)
+    _, session = owner_session(srv)
     assert view(srv, "/api/status?mind=will", laptop.token)[0] == 401
-    assert view(srv, "/api/status?mind=will", "tapo_wrong")[0] == 401
-    code, status = view(srv, "/api/status?mind=ash", token)
+    assert view(srv, "/api/status?mind=will", "not-a-session")[0] == 401
+    code, status = view(srv, "/api/status?mind=ash", session)
     assert code == 200 and status["mind"] == "ash" and set(status["minds"]) == {"will", "ash"} and status["can_change"]
     with pytest.raises(remote.Unreachable, match="401"):
-        remote.call({"url": srv["url"], "token": token}, "whoami", {})
-    assert token not in (srv["home"] / "owner.json").read_text()
-    srv["reg"].revoke(owner["id"])
-    assert view(srv, "/api/status?mind=will", token)[0] == 401
+        remote.call({"url": srv["url"], "token": session}, "whoami", {})
+    assert session not in (srv["home"] / "sessions.json").read_text()
+
+
+def test_a_sign_in_that_didnt_start_on_this_server_lets_no_one_in(srv):
+    code, h, _ = http(srv, "GET", f"/signin/github?code={OWNER}&state=forged",
+                      {"Cookie": f"{signin.STATE_COOKIE}=another"})
+    assert code == 403 and signin.SESSION_COOKIE not in set_cookies(h)
+    assert http(srv, "GET", f"/signin/github?code={OWNER}&state=forged")[0] == 403
+
+
+def test_signing_out_ends_the_session(srv):
+    _, session = owner_session(srv)
+    code, h, _ = http(srv, "POST", "/signout", {"Cookie": f"{signin.SESSION_COOKIE}={session}"})
+    assert code == 200 and set_cookies(h)[signin.SESSION_COOKIE] == ""
+    assert view(srv, "/api/status?mind=will", session)[0] == 401
+
+
+def test_another_sites_page_cant_change_a_mind_with_the_owners_session(srv):
+    _, session = owner_session(srv)
+    m = srv["app"].served("will").mind
+    before = snapshot(m)
+    code, _ = view(srv, "/api/act", session, {"mind": "will", "name": "tapestry_note",
+                                               "arguments": {"content": "Atlas deploys to Heroku."}},
+                   origin="https://elsewhere.example")
+    assert code == 403 and snapshot(m) == before
+
+
+def test_a_sign_ins_code_never_reaches_the_servers_log(srv, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger="tapestry.server")
+    http(srv, "GET", "/signin/github?code=secret-code-123&state=s")
+    assert "secret-code-123" not in caplog.text and "/signin/github" in caplog.text
 
 
 def test_looking_through_the_viewer_on_the_server_is_never_use(tmp_path, monkeypatch, srv, repo):
@@ -233,7 +310,7 @@ def test_looking_through_the_viewer_on_the_server_is_never_use(tmp_path, monkeyp
     hook("SessionStart", session_id="s1", cwd=str(repo))
     a = tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user")["saved"]
     tool(repo, "s1", "tapestry_note", content="Atlas runs its tests with pytest.", source="user", builds_on=[a])
-    _, token = srv["reg"].add_owner()
+    _, token = owner_session(srv)
     m = srv["app"].served("will").mind
     before = snapshot(m)
     for path in ("/api/status", "/api/memories?topics=atlas", f"/api/memory/{a}", "/api/changes",
@@ -248,7 +325,7 @@ def test_a_change_in_the_viewer_is_recorded_as_the_same_act_through_an_agent_but
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
     laptop()
     by_agent = tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user", topics=[])["saved"]
-    owner, token = srv["reg"].add_owner()
+    owner, token = owner_session(srv)
     # What the owner writes is the owner's word, whatever the request claims.
     by_owner = act(srv, token, "tapestry_note", content="Atlas has 40 tests.", source="agent", topics=[])["saved"]
     m = srv["app"].served("will").mind
@@ -267,7 +344,7 @@ def test_a_change_in_the_viewer_is_recorded_as_the_same_act_through_an_agent_but
 
 
 def test_forgetting_in_the_viewer_waits_for_the_owner_to_confirm(tmp_path, monkeypatch, srv):
-    _, token = srv["reg"].add_owner()
+    _, token = owner_session(srv)
     mid = act(srv, token, "tapestry_note", content="Will's locker code is 4417.", topics=[])["saved"]
     asked = act(srv, token, "tapestry_forget", memory=mid)
     assert asked["forgotten"] is False and "4417" in asked["says"]
@@ -278,7 +355,7 @@ def test_forgetting_in_the_viewer_waits_for_the_owner_to_confirm(tmp_path, monke
 
 def test_a_change_the_viewer_cant_make_says_so_and_leaves_the_mind_as_it_was(tmp_path, srv):
     from tapestry import viewer
-    _, token = srv["reg"].add_owner()
+    _, token = owner_session(srv)
     old = act(srv, token, "tapestry_note", content="Atlas deploys to Fly.io.", topics=[])["saved"]
     act(srv, token, "tapestry_note", content="Atlas deploys to Render.", topics=[], supersedes=old)
     m = srv["app"].served("will").mind
