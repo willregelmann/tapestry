@@ -45,6 +45,18 @@ def test_the_moment_carries_the_turns_that_led_up_to_it(tmp_path):
     assert sample.pick(m, 1, now=NOW)[0]["earlier"] == [("user", "Sam is visiting."), ("agent", "Nice.")]
 
 
+def test_the_moment_carries_the_turns_after_the_reply(tmp_path):
+    m = Mind(tmp_path / "m.db", encode=toy_encode, model_tag="toy")
+    ep = m.episode("s1", None)
+    tea = m.remember("Sam likes tea.", source="user", at=NOW - 3600)
+    turns = [("user", "What should I bring?"), ("agent", "Flowers."), ("user", "Anything to drink?"), ("agent", "Tea.")]
+    for i, (who, text) in enumerate(turns):
+        ep.add_turn(f"s1:{i}", who, text, NOW - 60 + i)
+    ep.add_recalled([tea], ts=NOW - 60)
+    item = sample.pick(m, 1, now=NOW)[0]
+    assert item["reply"] == "Flowers." and item["later"] == [("user", "Anything to drink?"), ("agent", "Tea.")]
+
+
 def test_a_window_that_ended_days_ago_leaves_out_what_was_recalled_since(tmp_path):
     m, tea = a_mind(tmp_path)
     assert sample.pick(m, 10, days=30, ago=1, now=NOW)[0]["memory"] != tea
@@ -86,7 +98,7 @@ def test_the_report_says_how_many_came_from_elsewhere_and_how_many_were_used(tmp
     log.write_text("".join(json.dumps({"rated_at": NOW - 10, "relevant": True, "true": True,
                                        "in_context": c, "used": u}) + "\n" for c, u in rows))
     out = sample.report(log, now=NOW)
-    assert "From another project or person: 1/3." in out and "Used in the agent's reply: 1/2." in out
+    assert "From another project or person: 1/3." in out and "Used by the agent: 1/2." in out
 
 
 def test_a_skipped_highlight_is_not_kept(tmp_path):

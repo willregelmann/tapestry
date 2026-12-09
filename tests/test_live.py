@@ -22,6 +22,8 @@ def rated(tmp_path):
     ep.add_turn("s1:-1", "user", "Sam is visiting on Friday.", NOW - 120)
     ep.add_turn("s1:0", "user", "What should I bring Sam?", NOW - 60)
     ep.add_turn("s1:1", "agent", "Some good tea.", NOW - 50)
+    ep.add_turn("s1:2", "user", "And for Friday?", NOW - 40)
+    ep.add_turn("s1:3", "agent", "Deploys are Tuesdays, so Friday is free.", NOW - 30)
     ep.add_recalled([tea, deploy], ts=NOW - 60)
     samples = tmp_path / "samples.jsonl"
     samples.write_text("".join(json.dumps(
@@ -75,3 +77,9 @@ def test_a_judge_sees_the_turns_that_led_up_to_the_moment(rated):
     db, samples, _, _ = rated
     items, _ = live.rated(Mind.reading(db, encode=toy_encode, model_tag="toy"), samples)
     assert "Sam is visiting on Friday." in live.situation(items[0])
+
+
+def test_a_judge_sees_the_turns_after_the_reply(rated):
+    db, samples, _, _ = rated
+    items, _ = live.rated(Mind.reading(db, encode=toy_encode, model_tag="toy"), samples)
+    assert "Friday is free." in live.situation(items[0])

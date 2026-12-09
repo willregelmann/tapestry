@@ -2,10 +2,10 @@
 
 Highlight precision is the share of highlights shown before a turn that the owner rates both
 relevant to that moment and still true. The owner also says whether each was about what the
-conversation was about, and whether the agent's reply used it. Rating is measurement, not
-evidence: the mind is only ever read here, and the ratings are kept beside it, never in it. A
-rating names the moment and the memory, never their words, so the words go when the episode
-or the memory does.
+conversation was about, and whether the agent used it, in its reply or the turns after.
+Rating is measurement, not evidence: the mind is only ever read here, and the ratings are kept
+beside it, never in it. A rating names the moment and the memory, never their words, so the
+words go when the episode or the memory does.
 """
 
 from __future__ import annotations
@@ -40,12 +40,15 @@ def pick(mind: Mind, n: int, *, days: float = 7.0, ago: float = 0.0, now: float 
     return out
 
 
-EARLIER = 4   # turns before the moment shown with it, so a short reply such as "against dev too" reads
+# Turns shown around the moment: before it, so a short turn such as "against dev too" reads; and
+# after the reply, since a memory stays in the agent's context and may be used a turn or two later.
+EARLIER = 4
+LATER = 4
 
 
 def moment(mind: Mind, episode: str, ts: float) -> dict:
     """Where a conversation was, the turns that led up to the moment something was recalled, what
-    the user said then, and the agent's reply, while the episode still keeps them."""
+    the user said then, the agent's reply and the turns after it, while the episode still keeps them."""
     place = mind.db.execute("SELECT place FROM episodes WHERE id=?", (episode,)).fetchone()
     # The user's words nearest the moment: hosts record a turn after recalling for it, so
     # the words can be stamped just after the recall as well as before.
@@ -56,18 +59,19 @@ def moment(mind: Mind, episode: str, ts: float) -> dict:
         "SELECT source, text FROM turns WHERE episode=? AND seq<? ORDER BY seq DESC LIMIT ?",
         (episode, said[0], EARLIER)).fetchall()
     after = said and mind.db.execute(
-        "SELECT source, text FROM turns WHERE episode=? AND seq>? ORDER BY seq LIMIT 1",
-        (episode, said[0])).fetchone()
+        "SELECT source, text FROM turns WHERE episode=? AND seq>? ORDER BY seq LIMIT ?",
+        (episode, said[0], 1 + LATER)).fetchall()
+    replied = bool(after) and after[0][0] == "agent"
     return {"place": place[0] if place else None, "earlier": list(reversed(earlier or [])),
-            "moment": said[1] if said else None,
-            "reply": after[1] if after and after[0] == "agent" else None}
+            "moment": said[1] if said else None, "reply": after[0][1] if replied else None,
+            "later": after[1:] if replied else []}
 
 
 # What the owner is asked of each highlight, in order. `used` is asked only while the agent's
 # reply is still kept.
 QUESTIONS = (("relevant", "Relevant to that moment?"),
              ("in_context", "About what this conversation is about, not another project or person?"),
-             ("used", "Did the agent's reply use it?"),
+             ("used", "Did the agent use it, in its reply or the turns after?"),
              ("true", "Still true?"))
 
 
@@ -82,7 +86,8 @@ def rate(items: list[dict], ask: Callable[[str], str], log: Path) -> list[dict]:
               + "".join(f"\n  ({who}: {' '.join(text.split())[:160]})" for who, text in it["earlier"])
               + f"\n  The user said: {(it['moment'] or gone)[:300]}\n"
               f"  was shown #{it['memory']}: {it['content'][:400]}\n  ({it['belief']})\n"
-              f"  The agent replied: {(it['reply'] or gone)[:400]}")
+              f"  The agent replied: {(it['reply'] or gone)[:400]}"
+              + "".join(f"\n  ({who}: {' '.join(text.split())[:160]})" for who, text in it["later"]))
         try:
             answers = {key: _yes_no(ask, f"  {question} [y/n, s to skip, q to quit] ")
                        if key != "used" or it["reply"] else None for key, question in QUESTIONS}
@@ -131,5 +136,5 @@ def report(log: Path, *, days: float = 7.0, now: float | None = None) -> str:
     return (f"Highlight precision, last {days:g} days: {good}/{len(rated)} relevant and still true"
             f" ({good / len(rated):.0%}); relevant {relevant}/{len(rated)}, still true {true}/{len(rated)}."
             + (f" From another project or person: {elsewhere}/{len(asked)}." if asked else "")
-            + (f" Used in the agent's reply: {used}/{len(replied)}." if replied else "")
+            + (f" Used by the agent: {used}/{len(replied)}." if replied else "")
             + (" A small sample: read it as a direction, not a rate." if len(rated) < 20 else ""))

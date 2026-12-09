@@ -5,10 +5,11 @@
 
 `tapestry sample` asks the owner four things about highlights recalled in their own sessions.
 Three can be judged from the conversation alone: whether the highlight was relevant to that
-moment, whether it was about what the conversation was about, and whether the agent's reply used
-it. Whether it is still true needs the owner. Each judge is asked those three questions about the
-highlights the owner rated, in the same words, and is scored against the owner's answers, so
-that a cheap judge can be trusted to rate many more highlights than the owner ever will.
+moment, whether it was about what the conversation was about, and whether the agent used it, in
+its reply or the turns after. Whether it is still true needs the owner. Each judge is asked those
+three questions about the highlights the owner rated, in the same words, and is scored against
+the owner's answers, so that a cheap judge can be trusted to rate many more highlights than the
+owner ever will.
 
 The words are read from the mind when this runs, never from the ratings, so a highlight whose
 episode has gone, or whose memory was forgotten, drops out. Judging sends the user's words, the
@@ -51,9 +52,9 @@ QUESTIONS = {
     "in_context": ("Is the memory about what this conversation is about, not another project or person?",
                    {"true": "The memory is about the project, person or subject the conversation is about",
                     "false": "The memory is about a different project, person or subject"}),
-    "used": ("Did the agent's reply make use of the memory?",
-             {"true": "The reply relies on, repeats or acts on what the memory says",
-              "false": "The reply would read the same without the memory"}),
+    "used": ("Did the agent make use of the memory, in its reply or the turns after?",
+             {"true": "The agent's reply or a later turn of the agent's relies on, repeats or acts on what the memory says",
+              "false": "The agent's turns would read the same without the memory"}),
 }
 
 Arm = Callable[[list[dict]], tuple[list[dict[str, float]], float, float]]
@@ -81,13 +82,15 @@ def asked(item: dict) -> list[str]:
 
 
 def situation(item: dict) -> str:
+    def turns(pairs: list) -> str:
+        return "".join(f"{'User' if who == 'user' else 'Agent'}: {text[:CLIP // 2]}\n" for who, text in pairs)
     reply = (item["reply"] or "")[:CLIP]
-    earlier = "".join(f"{'User' if who == 'user' else 'Agent'}: {text[:CLIP // 2]}\n" for who, text in item["earlier"])
     return (f"The conversation was in: {item['place'] or 'no particular project'}.\n"
-            + (f"Earlier in the conversation:\n{earlier}\n" if earlier else "")
+            + (f"Earlier in the conversation:\n{turns(item['earlier'])}\n" if item["earlier"] else "")
             + f"Then the user said: {item['moment'][:CLIP]}\n"
             f"Before replying, the agent was shown this memory: {item['content']}\n"
-            + (f"The agent replied: {reply}\n" if reply else ""))
+            + (f"The agent replied: {reply}\n" if reply else "")
+            + (f"\nAfter that:\n{turns(item['later'])}" if item["later"] else ""))
 
 
 def jev(key_file: Path) -> Arm:
@@ -112,9 +115,9 @@ def haiku(model: str, batch: int = 10) -> Arm:
         "answers": {"type": "array", "items": {"type": "object", "required": ["number", *QUESTIONS],
                     "properties": {"number": {"type": "integer"},
                                    **{q: {"type": ["boolean", "null"]} for q in QUESTIONS}}}}}})
-    system = ("Each numbered situation shows a moment in a conversation and a memory the agent was shown. "
-              "For each, answer these questions about the memory, true or false; answer null to a "
-              "question about the reply when there is no reply.\n"
+    system = ("Each <situation> shows a moment in a conversation and a memory the agent was shown. "
+              "For each, answer these questions about the memory, true or false. Answer used with null "
+              "only when the situation has no reply from the agent.\n"
               + "\n".join(f"- {q}: {text} True when: {c['true']}. False when: {c['false']}."
                           for q, (text, c) in QUESTIONS.items()))
 
@@ -122,7 +125,9 @@ def haiku(model: str, batch: int = 10) -> Arm:
         out, cost, start = [], 0.0, time.monotonic()
         for i in range(0, len(items), batch):
             chunk = items[i:i + batch]
-            prompt = "\n\n".join(f"{n}.\n{situation(it)}" for n, it in enumerate(chunk, 1))
+            # Turns hold numbered lists of their own, so each situation is fenced by its number.
+            prompt = "\n\n".join(f'<situation number="{n}">\n{situation(it)}</situation>'
+                                   for n, it in enumerate(chunk, 1))
             res = json.loads(_claude(["--output-format", "json", "--json-schema", schema], prompt, model, system))
             if res.get("is_error"):
                 raise RuntimeError(str(res.get("result"))[:300])
