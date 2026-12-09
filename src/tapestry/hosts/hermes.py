@@ -368,12 +368,10 @@ class TapestryProvider(_Base):
         behind = jobs.behind_notice(self._store.behind.take()) if self._store else ""
         try:
             with self._lock:
-                # A Hermes session has no place, so it starts from where things stand overall.
+                # A Hermes session has no place, so its hints are about the mind as a whole.
                 text = served.session_start(
-                    self._reader, session=self._session_id or None, place=None, opened=self._open,
-                    attached=f"at {self._db_path}",
-                    notices=[behind, jobs.waiting_notice(self._reader, _config_home())],
-                    record=self._record_recalled if self._write_mode else False)
+                    self._reader, place=None, opened=self._open, attached=f"at {self._db_path}",
+                    notices=[behind, jobs.waiting_notice(self._reader, _config_home())])
         except Exception as e:  # never a session that looks as if it remembers nothing
             logger.warning("tapestry session start failed (surfacing): %s", e)
             return ((behind + "\n\n") if behind else "") + guide.GUIDE + "\n\n" + self._unavailable_marker(

@@ -269,11 +269,11 @@ class Server:
         if writes:
             served.ensure_place(s.mind, place, body.get("place_description"))
         text = served.session_start(
-            s.mind, session=session, place=place, opened=self.open.get(session, place),
+            s.mind, place=place, opened=self.open.get(session, place),
             attached=f"{s.name!r} on a Tapestry server, through key {key['id']}"
                      f" ({key['agent']} on {key['machine']})",
             notices=[jobs.behind_notice(self.behind.take()), jobs.waiting_notice(s.mind, self.home)],
-            record=writes and body.get("record") is not False, read_only=not writes)
+            read_only=not writes)
         return {"text": text}
 
     def _before_turn(self, s: Served, key: dict, body: dict, writes: bool) -> dict:

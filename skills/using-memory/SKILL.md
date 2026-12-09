@@ -9,7 +9,7 @@ Tapestry is your long-term memory. It keeps facts, not conversations: what is tr
 
 ## What happens without you
 
-- **Highlights are automatic.** At the start of a session you're shown a few memories about where things stand in its place. Before each prompt you're shown only the few memories that clearly bear on it, with their labels, and hints at where more may be: how many further matches there are and where, and unopened topics whose descriptions suggest they bear on it.
+- **Highlights are automatic.** At the start of a session you're shown hints at where memory holds something about its place, and no memories yet. Before each prompt you're shown only the few memories that clearly bear on it, with their labels, and hints at where more may be: how many further matches there are and where, and unopened topics whose descriptions suggest they bear on it.
 - **Remembering is automatic.** The conversation is kept for a while as an episode. After it ends, a model the owner chose draws the lasting facts it taught, files each where it matters, and links it to what it builds on. Then the conversation is let go. A conversation that taught nothing leaves nothing behind, and that's fine.
 
 So most of the time you do nothing. Your job is the judgment the automatic parts can't make.

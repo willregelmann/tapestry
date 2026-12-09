@@ -40,10 +40,10 @@ def before_turn(mind: Mind, moment: str, topics: list[str]) -> Automatic:
 
 
 def session_start(mind: Mind, place_query: str, topics: list[str]) -> Automatic:
-    """A session start has no moment to match, only its place, so its highlights are the few
-    memories that best show where things stand there, each still labelled with how well it fits."""
+    """Nothing has been asked at a session start, so nothing can clearly bear on the moment: no
+    highlights, only hints at where memory holds something about the session's place."""
     hits = mind.recall(place_query, topics=topics, k=DEPTH)
-    return _automatic(mind, place_query, topics, hits, [h for h in hits if h.brought_by is None][:HIGHLIGHTS])
+    return _automatic(mind, place_query, topics, hits, [])
 
 
 def _automatic(mind: Mind, moment: str, topics: list[str], hits: list[Recalled],

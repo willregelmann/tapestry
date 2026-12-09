@@ -259,12 +259,13 @@ def test_notes_are_shared_across_sessions(tmp_path):
         b.shutdown()
 
 
-def test_a_session_starts_knowing_where_things_stand(tmp_path):
-    # docs/capabilities/RECALL.md: a session never starts as a stranger by default.
+def test_a_session_starts_with_hints_about_the_mind_and_no_highlights(tmp_path):
+    # docs/capabilities/RECALL.md: a Hermes session has no place, so its hints are about the mind as a whole.
     p = _session(tmp_path, "s-one")
     try:
-        _note(p, "Sam is midway through moving the house automations to Home Assistant; what is unfinished is the garage door.")
-        assert "garage door" in p.system_prompt_block()
+        _note(p, "Where things stand in my work: the garage door automation is unfinished.")
+        block = p.system_prompt_block()
+        assert "1 memory matches in the general topic" in block and "garage door" not in block
     finally:
         p.shutdown()
 
