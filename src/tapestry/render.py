@@ -82,7 +82,7 @@ def automatic(a: Automatic, budget: int = PROMPT_BUDGET) -> str:
     if a.more:
         where = ", ".join(t or "the general topic" for t in a.more)
         n = sum(a.more.values())
-        hints.append(f"{n} more {'memory matches' if n == 1 else 'memories match'} in {where}")
+        hints.append(f"{n} {'more ' if a.highlights else ''}{'memory matches' if n == 1 else 'memories match'} in {where}")
     if a.topics:
         hints.append(f"unopened topics that may bear on this: {', '.join(a.topics)}")
     hint = f"Hints: {'; '.join(hints)}." if hints else ""

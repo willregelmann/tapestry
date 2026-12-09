@@ -83,10 +83,10 @@ def ensure_place(mind: Mind, place: str | None, description: str | None) -> None
         mind.topic(place, description or f"The {place} project")
 
 
-def session_start(mind: Mind, *, session: str | None, place: str | None, opened: list[str],
-                  attached: str, notices: list[str] = (), record: Record = True, read_only: bool = False) -> str:
+def session_start(mind: Mind, *, place: str | None, opened: list[str], attached: str,
+                  notices: list[str] = (), read_only: bool = False) -> str:
     """What a session starts with: notices, the guide, the topic directory, the working memory
-    in view and recall's highlights for the session's place. Raises only when the mind itself
+    in view and recall's hints for the session's place. Raises only when the mind itself
     can't be read; a recall that fails is said in the text."""
     topics = share.marked(mind, mind.topics())
     try:
@@ -94,11 +94,9 @@ def session_start(mind: Mind, *, session: str | None, place: str | None, opened:
     except Exception as e:
         kept = "\n\n" + unavailable(f"working memory couldn't be read ({type(e).__name__}: {e})")
     try:
-        auto = recall.session_start(
-            mind, PLACE_QUERY.format(place=f"the {place} project" if place else "my work"), opened)
-        _recorded(mind, session, place, record, [h.id for h in auto.highlights])
-        shown = render.automatic(auto)
-        recalled = ("\n\nWhat you remember about where things stand:\n" + shown) if shown else ""
+        query = PLACE_QUERY.format(place=f"the {place} project" if place else "my work")
+        shown = render.automatic(recall.session_start(mind, query, opened))
+        recalled = (f"\n\nAbout {f'the {place} project' if place else 'your work'} in memory:\n" + shown) if shown else ""
     except RecallFailed as e:
         recalled = "\n\n" + unavailable(f"recall for the session's place failed ({e})")
     gap = "\n".join(n for n in (*notices, *([READ_ONLY] if read_only else [])) if n)

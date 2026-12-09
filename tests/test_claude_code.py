@@ -212,17 +212,16 @@ def test_a_later_session_in_the_project_recalls_what_an_earlier_one_taught(repo,
     assert "Fly.io" not in json.dumps(out)
 
 
-def test_a_session_starts_knowing_where_things_stand_in_its_place(repo):
-    # docs/capabilities/RECALL.md: a session never starts as a stranger by default.
+def test_a_session_starts_with_hints_about_its_place_and_no_highlights(repo):
+    # docs/capabilities/RECALL.md: a session never starts as a stranger, and a session start shows no highlights.
     m = cc.open_mind(str(repo))
-    m.remember("Atlas is midway through moving its deploys from Heroku to Fly.io.", source="user",
-               topics=["atlas"], volatility="project")
-    m.remember("Birch has no tests yet.", source="user", topics=["birch"])
+    m.remember("Where things stand in the atlas project: deploys are moving from Heroku to Fly.io.",
+               source="user", topics=["atlas"], volatility="project")
     m.close()
     ctx = hook("SessionStart", cwd=str(repo), session_id="s1")["hookSpecificOutput"]["additionalContext"]
-    assert "where things stand" in ctx and "Heroku to Fly.io" in ctx and "Birch" not in ctx
+    assert "1 memory matches in atlas" in ctx and "Heroku to Fly.io" not in ctx
     m = cc.open_mind(str(repo))
-    assert m.episode("s1").recalled_between(0, float("inf"))   # what was in mind is part of the episode
+    assert m.episode("s1").recalled_between(0, float("inf")) == []
     m.close()
 
 

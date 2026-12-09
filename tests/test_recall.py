@@ -68,11 +68,12 @@ def test_a_memory_an_opened_topic_already_shows_is_no_reason_to_hint_another(min
     assert recall.before_turn(mind, "boat engine spark plugs before summer", ["boat"]).topics == []
 
 
-def test_a_session_start_shows_a_few_highlights_about_its_place(mind):
+def test_a_session_start_shows_no_highlights_only_hints_about_its_place(mind):
+    # docs/capabilities/RECALL.md: nothing has been asked yet, so nothing clearly bears on the moment.
     for i in range(6):
-        mind.remember(f"Atlas decision {i}: deploy from the release branch.", source="user", topics=["atlas"])
+        mind.remember(f"Where things stand in the atlas project: decision {i}.", source="user", topics=["atlas"])
     a = recall.session_start(mind, "Where things stand in the atlas project", ["atlas"])
-    assert 0 < len(a.highlights) <= recall.HIGHLIGHTS
+    assert a.highlights == [] and a.more["atlas"] > 0
 
 
 def test_the_topic_list_at_session_start_leaves_out_topics_that_hold_nothing(mind):

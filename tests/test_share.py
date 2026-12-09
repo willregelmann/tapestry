@@ -273,7 +273,7 @@ def test_the_agents_topic_lists_say_where_a_knodule_is_mounted(publisher, mind, 
     _mounted(mind, _published(publisher, tmp_path / "g.json"))
     mind.topic("atlas", "The atlas project.")
     mind.remember("Atlas runs its tests with pytest.", source="user", topics=["atlas"])
-    started = served.session_start(mind, session=None, place=None, opened=[], attached="mine", record=False)
+    started = served.session_start(mind, place=None, opened=[], attached="mine")
     assert "- garden (knodule garden v1):" in started and "- atlas:" in started
     listed = {t["name"]: t for t in json.loads(tools.Session(mind, []).call("tapestry_topics", {}))["topics"]}
     assert listed["garden"]["knodule"] == "garden v1" and "knodule" not in listed["atlas"]

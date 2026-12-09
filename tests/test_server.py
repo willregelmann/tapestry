@@ -81,8 +81,7 @@ def test_a_machine_recalls_what_another_machine_noted_in_the_same_mind(tmp_path,
     hook("SessionStart", session_id="s1", cwd=str(repo))
     assert "saved" in tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user")
     desktop()
-    start = hook("SessionStart", session_id="s2", cwd=str(repo))
-    assert "Atlas deploys to Fly.io." in start
+    hook("SessionStart", session_id="s2", cwd=str(repo))
     assert "Atlas deploys to Fly.io." in hook("UserPromptSubmit", session_id="s2", cwd=str(repo),
                                               prompt="Atlas deploys to Fly.io?")
 
@@ -123,8 +122,9 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
     writer()
     tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user", topics=[])
     reader()
-    start = hook("SessionStart", session_id="s2", cwd=str(repo))
-    assert "READS MEMORY ONLY" in start and "Atlas deploys to Fly.io." in start
+    assert "READS MEMORY ONLY" in hook("SessionStart", session_id="s2", cwd=str(repo))
+    assert "Atlas deploys to Fly.io." in hook("UserPromptSubmit", session_id="s2", cwd=str(repo),
+                                              prompt="Atlas deploys to Fly.io?")
     refused = tool(repo, "s2", "tapestry_note", content="Atlas has 40 tests.", source="user")
     assert "reads only" in refused["error"]
     with pytest.raises(remote.Unreachable, match="403"):

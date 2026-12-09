@@ -210,7 +210,7 @@ def on_session_start(inp: dict) -> dict:
         mind = open_mind(cwd)
         try:
             text = served.session_start(
-                mind, session=session, place=project_topic(cwd), opened=opened,
+                mind, place=project_topic(cwd), opened=opened,
                 attached=f"{owner()!r} ({mind_path()})",
                 notices=[*gaps, jobs.behind_notice(behind().take()), jobs.waiting_notice(mind, home())])
         finally:
