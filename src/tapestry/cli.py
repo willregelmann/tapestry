@@ -12,7 +12,7 @@
     tapestry connect URL --token TOKEN  reach this machine's mind on a Tapestry server
     tapestry disconnect                use the mind on this machine again
     tapestry server run [--port N]     serve minds and the viewer (server mind add | key add | owner add | ...)
-    tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, and still true?
+    tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, in context, used, still true?
     tapestry redraw (CONVERSATION... | --all) [--mind DB] [--yes]
                                        take back what was drawn from conversations, to draw them again
     tapestry knodule list | publish TOPIC FILE --publisher NAME [--follows FILE] | mount FILE [--topic T]
@@ -90,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     ka.add_argument("--agent", default="")
     ka.add_argument("--machine", default="")
     ka.add_argument("--read-only", action="store_true")
-    sm = sub.add_parser("sample", help="rate a few recent highlights: relevant, and still true?")
+    sm = sub.add_parser("sample", help="rate a few recent highlights: relevant, in context, used, and still true?")
     sm.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
     sm.add_argument("--state", default="", help="where that mind's ratings are kept")
     sm.add_argument("-n", type=int, default=10, help="how many highlights to rate")
