@@ -15,7 +15,8 @@ permissions:
 jobs:
   test:
     name: Tests (Python ${{ matrix.python }})
-    runs-on: ubuntu-26.04
+    # Arm, because the pinned embedding model is the arm64 quantization.
+    runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -28,6 +29,12 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --frozen --all-extras
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.tapestry/model
+          key: model-${{ hashFiles('src/tapestry/embed.py') }}
+      - name: Fetch the embedding model
+        run: uv run --frozen python -c "from tapestry.embed import fetch_model; fetch_model()"
       - run: uv run --frozen pytest -q
 
   plugin:

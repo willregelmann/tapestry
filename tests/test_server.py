@@ -402,9 +402,10 @@ def test_a_hermes_subagent_on_a_server_records_nothing_of_its_session(tmp_path, 
     assert not sub._sender.outbox.pending()
 
 
-def test_hermes_on_a_server_that_cant_be_reached_is_memory_unavailable_never_empty(tmp_path):
+def test_hermes_on_a_server_that_cant_be_reached_is_memory_unavailable_never_empty(tmp_path, monkeypatch):
     from tapestry.hosts import hermes
     home = tmp_path / "hermes"
+    monkeypatch.setenv("HERMES_HOME", str(home))
     (home / "tapestry").mkdir(parents=True)
     (home / "tapestry" / "remote.json").write_text(json.dumps({"url": "http://127.0.0.1:9", "token": "tap_x"}))
     p = hermes.TapestryProvider()
