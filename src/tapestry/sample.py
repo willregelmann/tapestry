@@ -22,14 +22,15 @@ from tapestry.mind import Mind
 DAY = 86400.0
 
 
-def pick(mind: Mind, n: int, *, days: float = 7.0, now: float | None = None,
+def pick(mind: Mind, n: int, *, days: float = 7.0, ago: float = 0.0, now: float | None = None,
          rng: random.Random | None = None) -> list[dict]:
-    """Up to `n` highlights recalled in the last `days`, chosen at random, each with the words
-    that were said at that moment while its episode still keeps them."""
+    """Up to `n` highlights recalled over `days` that ended `ago` days back, chosen at random, each
+    with the words that were said at that moment while its episode still keeps them."""
     now = time.time() if now is None else now
+    end = now - ago * DAY
     rows = mind.db.execute(
         "SELECT r.episode, r.memory_id, r.ts, m.content FROM recalled r JOIN memories m ON m.id = r.memory_id"
-        " WHERE r.ts >= ?", (now - days * DAY,)).fetchall()
+        " WHERE r.ts >= ? AND r.ts <= ?", (end - days * DAY, end)).fetchall()
     chosen = (rng or random.Random()).sample(rows, min(n, len(rows)))
     out = []
     for episode, mid, ts, content in sorted(chosen, key=lambda r: r[2]):

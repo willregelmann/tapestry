@@ -1,6 +1,7 @@
 """Judges against the owner: does Jev, or Haiku, rate real highlights the way the owner does?
 
     python -m bench.live [--mind DB] [--samples F] [--send jev,haiku] [--log]
+    python -m bench.live --unrated N [--ago DAYS] [--days DAYS] --send jev,haiku
 
 `tapestry sample` asks the owner four things about highlights recalled in their own sessions.
 Three can be judged from the conversation alone: whether the highlight was relevant to that
@@ -13,6 +14,10 @@ The words are read from the mind when this runs, never from the ratings, so a hi
 episode has gone, or whose memory was forgotten, drops out. Judging sends the user's words, the
 agent's reply and the memory to each judge named in --send, and nothing is sent without it. The
 log keeps counts, never words.
+
+--unrated shows what the judges say about highlights nobody rated, from a window the owner's
+sample doesn't reach (ending --ago days back), so the owner can see how each judge behaves
+without seeing its answers about the highlights they will rate.
 """
 
 from __future__ import annotations
@@ -71,8 +76,8 @@ def rated(mind: Mind, samples: Path) -> tuple[list[dict], int]:
 
 
 def asked(item: dict) -> list[str]:
-    """The questions that can be put about an item: `used` only when the owner could answer it."""
-    return [q for q in QUESTIONS if item[q] is not None]
+    """The questions that can be put about an item: `used` only while its reply is kept."""
+    return [q for q in QUESTIONS if q != "used" or item["reply"]]
 
 
 def situation(item: dict) -> str:
@@ -135,7 +140,7 @@ def score(items: list[dict], answers: list[dict[str, float]], cut: float) -> dic
     """Per question: how often the judge agrees with the owner, and how many yeses each gave."""
     out = {}
     for q in QUESTIONS:
-        pairs = [(it[q], a[q] >= cut) for it, a in zip(items, answers) if q in a]
+        pairs = [(it[q], a[q] >= cut) for it, a in zip(items, answers) if q in a and it[q] is not None]
         if pairs:
             out[q] = {"n": len(pairs), "agree": round(sum(o == j for o, j in pairs) / len(pairs), 3),
                       "owner_yes": sum(o for o, _ in pairs), "judge_yes": sum(j for _, j in pairs)}
@@ -151,8 +156,27 @@ def run(items: list[dict], arms: dict[str, Arm]) -> tuple[dict, list[tuple]]:
             result[label] = {"questions": score(items, answers, cut), "seconds": round(seconds, 1),
                              "cost_usd": round(cost, 4)}
         disagreements += [(name, q, it[q], round(a[q], 2), it) for it, a in zip(items, answers)
-                          for q in a if it[q] != (a[q] >= SHOWN_AT)]
+                          for q in a if it[q] is not None and it[q] != (a[q] >= SHOWN_AT)]
     return result, disagreements
+
+
+def show(items: list[dict], judged: dict[str, tuple[list[dict[str, float]], float, float]]) -> None:
+    """Each highlight with every judge's answers, then how often each judge said yes."""
+    for i, it in enumerate(items):
+        flat = lambda text: " ".join((text or "(not kept)").split())[:300]
+        print(f"\n[{i + 1}] {it['place'] or 'no place'} · #{it['memory']}: {flat(it['content'])}\n"
+              f"  user: {flat(it['moment'])}\n  reply: {flat(it['reply'])}")
+        for q in asked(it):
+            said = " · ".join(f"{name} {answers[i][q]:.2f}" if name == "jev" else
+                              f"{name} {'yes' if answers[i][q] else 'no'}" for name, (answers, _, _) in judged.items())
+            print(f"  {q}: {said}")
+    print()
+    for name, (answers, seconds, cost) in judged.items():
+        for cut in (CUTS if name == "jev" else (0.5,)):
+            rates = ", ".join(f"{q} {sum(a[q] >= cut for a in answers if q in a)}/{sum(q in a for a in answers)}"
+                              for q in QUESTIONS)
+            print(f"{name if name != 'jev' else f'jev@{cut}'} says yes: {rates}")
+        print(f"{name}: {seconds:.0f}s, ${cost:.4f}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,24 +188,39 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--jev-key-file", type=Path, default=cc.home() / "jev.key")
     ap.add_argument("--haiku-model", default="haiku")
     ap.add_argument("--log", action="store_true", help="append the counts to bench/results.jsonl")
+    ap.add_argument("--unrated", type=int, default=0, help="judge this many highlights nobody rated, and show them")
+    # `tapestry sample` looks back a week by default, so the unrated window ends before it begins.
+    ap.add_argument("--ago", type=float, default=8.0, help="with --unrated: the window ends this many days back")
+    ap.add_argument("--days", type=float, default=22.0, help="with --unrated: how many days the window spans")
     args = ap.parse_args(argv)
     send = [s for s in args.send.split(",") if s]
     if unknown := set(send) - {"jev", "haiku"}:
         ap.error(f"unknown judge: {', '.join(sorted(unknown))}")
+    if args.unrated and args.log:
+        ap.error("--log needs the owner's ratings; highlights nobody rated have nothing to score against")
     mind = Mind.reading(args.mind or cc.mind_path(), encode=lambda texts: None, model_tag="unused")
     try:
-        items, gone = rated(mind, args.samples or cc.home() / "state" / "samples.jsonl")
+        if args.unrated:
+            picked = sample.pick(mind, args.unrated, days=args.days, ago=args.ago)
+            items = [it for it in picked if it["moment"]]
+            gone = len(picked) - len(items)
+        else:
+            items, gone = rated(mind, args.samples or cc.home() / "state" / "samples.jsonl")
     finally:
         mind.close()
-    print(f"{len(items)} rated highlights to judge; {gone} dropped out because their words are gone.")
+    print(f"{len(items)} {'unrated' if args.unrated else 'rated'} highlights to judge; "
+          f"{gone} dropped out because their words are gone.")
     if not items:
-        print("Rate some with `tapestry sample` first.")
+        print("Nothing to judge." if args.unrated else "Rate some with `tapestry sample` first.")
         return 1
     if not send:
         print("Nothing sent. --send jev,haiku would send each one's user words, agent reply and memory "
               f"({sum(len(situation(it)) for it in items):,} characters in all) to each judge named.")
         return 0
     arms = {"jev": lambda: jev(args.jev_key_file), "haiku": lambda: haiku(args.haiku_model)}
+    if args.unrated:
+        show(items, {name: arms[name]()(items) for name in send})
+        return 0
     result, disagreements = run(items, {name: arms[name]() for name in send})
     print(json.dumps(result, indent=1))
     for name, q, owner, p, it in disagreements:

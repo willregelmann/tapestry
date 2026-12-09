@@ -35,6 +35,12 @@ def test_only_highlights_from_the_window_are_picked_with_their_moment(tmp_path):
     assert (items[0]["place"], items[0]["moment"], items[0]["reply"]) == ("home", "What should I bring Sam?", "Some good tea.")
 
 
+def test_a_window_that_ended_days_ago_leaves_out_what_was_recalled_since(tmp_path):
+    m, tea = a_mind(tmp_path)
+    assert sample.pick(m, 10, days=30, ago=1, now=NOW)[0]["memory"] != tea
+    assert [i["memory"] for i in sample.pick(m, 10, days=30, ago=0, now=NOW)].count(tea) == 1
+
+
 def test_rating_highlights_never_changes_the_mind_and_keeps_each_answer(tmp_path):
     m, tea = a_mind(tmp_path)
     before = snapshot(m)
