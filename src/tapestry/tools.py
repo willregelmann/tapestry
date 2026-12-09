@@ -602,7 +602,7 @@ class Session:
             if under and self._unknown([under]):
                 return {"error": f"no topic {under!r}; tapestry_topics lists the ones at the top"}
             made = made if isinstance(made, list) else [made] if made else []
-            return {"topics": self.mind.topics_under(under), "open": self.open,
+            return {"topics": share.marked(self.mind, self.mind.topics_under(under)), "open": self.open,
                     **({"under": under} if under else {}),
                     **({"changes": [m["change"] for m in made]} if made else {}),
                     **({"working": fresh} if action == "open" and fresh else {}),

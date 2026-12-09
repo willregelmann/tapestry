@@ -75,6 +75,12 @@ def mounted(mind: "Mind") -> list[dict]:
                 " FROM knodules k JOIN topics t ON t.id = k.topic_id ORDER BY k.name")]
 
 
+def marked(mind: "Mind", topics: list[dict]) -> list[dict]:
+    """These topics, each one a knodule is mounted in saying which, as "name vN"."""
+    at = {k["topic"]: f"{k['name']} v{k['version']}" for k in mounted(mind)}
+    return [{**t, "knodule": at[t["name"]]} if t["name"] in at else t for t in topics]
+
+
 def _key(name: str, identity: str) -> str:
     return f"knodule:{name}:{identity}"
 
