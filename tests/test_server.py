@@ -23,7 +23,7 @@ class FakeGitHub:
         return f"https://github.example/authorize?state={state}"
 
     def user(self, code, redirect_uri):
-        return int(code)
+        return int(code), f"user{code}"
 
 
 @pytest.fixture
@@ -33,17 +33,26 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")
     home = tmp_path / "server"
     reg = server.Registry(home)
-    reg.add_mind("will")
-    reg.add_mind("ash")
+    owner = reg.open_account(OWNER, "will")
+    reg.add_mind(owner["id"], "will")
+    reg.add_mind(owner["id"], "ash")
     app = server.Server(home, encode=toy_encode, model_tag="toy", background=False)
     httpd = server.http_server(app, "127.0.0.1", 0)
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}"
-    app.signin = signin.SignIn(FakeGitHub(), OWNER, url)
-    yield {"url": url, "reg": reg, "app": app, "home": home}
+    app.signin = signin.SignIn(FakeGitHub(), url)
+    yield {"url": url, "reg": reg, "app": app, "home": home, "owner": owner}
     httpd.shutdown()
     app.close()
+
+
+def mind_of(srv, name, account=None):
+    return srv["reg"].mind((account or srv["owner"])["id"], name)
+
+
+def served(srv, name):
+    return srv["app"].served(mind_of(srv, name))
 
 
 @pytest.fixture
@@ -55,7 +64,7 @@ def repo(tmp_path):
 
 def machine(tmp_path, monkeypatch, srv, name, *, mind="will", agent="claude-code", read_only=False):
     """A machine's own home, connected through its own key. Returns a function that makes it current."""
-    key, token = srv["reg"].add_key(mind=mind, agent=agent, machine=name, read_only=read_only)
+    key, token = srv["reg"].add_key(mind_of(srv, mind), agent=agent, machine=name, read_only=read_only)
     home = tmp_path / f"machine-{name}"
     remote.connect(home, srv["url"], token)
     def use():
@@ -106,7 +115,7 @@ def test_every_turn_and_entry_names_the_key_it_came_through(tmp_path, monkeypatc
     cc.ingest(str(transcript(tmp_path, ("user", "We deploy atlas to Fly.io now."))), str(repo), "s1")
     desktop()
     tool(repo, "s2", "tapestry_note", content="Atlas has 40 tests.", source="user")
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     assert m.db.execute("SELECT via FROM turns").fetchall() == [(laptop.key["id"],)]
     assert {r[0] for r in m.db.execute("SELECT via FROM evidence WHERE kind='observe'")} == {desktop.key["id"]}
 
@@ -118,7 +127,7 @@ def test_a_key_reaches_exactly_one_mind(tmp_path, monkeypatch, srv, repo):
     ash()
     found = tool(repo, "s2", "tapestry_recall", query="locker code")
     assert "4417" not in json.dumps(found)
-    assert srv["app"].served("ash").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
+    assert served(srv, "ash").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
 
 
 def test_a_revoked_key_is_refused_on_its_next_request_and_says_so(tmp_path, monkeypatch, srv, repo):
@@ -143,7 +152,7 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
     assert "reads only" in refused["error"]
     with pytest.raises(remote.Unreachable, match="403"):
         cc.ingest(str(transcript(tmp_path, ("user", "Remember this."))), str(repo), "s2")
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     assert m.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 1
     assert m.db.execute("SELECT count(*) FROM episodes WHERE id='s2'").fetchone()[0] == 0
 
@@ -169,25 +178,25 @@ def test_recall_through_the_server_is_what_the_same_mind_gives_on_this_machine(t
     local_home = tmp_path / "local"
     local_home.mkdir()
     monkeypatch.setenv("TAPESTRY_HOME", str(local_home))
-    path = srv["reg"].minds()["will"]
+    path = mind_of(srv, "will")["path"]
     monkeypatch.setattr(cc, "open_mind", lambda cwd=None: Mind(path, encode=toy_encode, model_tag="toy"))
     local_out = hook("UserPromptSubmit", session_id="s9", cwd=str(repo), prompt="Atlas runs its tests with pytest?")
     assert remote_out == local_out and "pytest" in remote_out
 
 
 def test_the_server_keeps_only_a_hash_of_each_token(tmp_path, srv):
-    key, token = srv["reg"].add_key(mind="will", agent="claude-code", machine="laptop")
-    assert token not in (srv["home"] / "keys.json").read_text()
+    key, token = srv["reg"].add_key(mind_of(srv, "will"), agent="claude-code", machine="laptop")
+    assert token.encode() not in (srv["home"] / "control.db").read_bytes()
     assert srv["reg"].key_for(token)["id"] == key["id"] and srv["reg"].key_for(token + "x") is None
 
 
 def test_backups_older_than_the_limit_are_deleted_so_forgetting_reaches_them(tmp_path, srv):
     import os
     from tapestry import backup
-    srv["app"].served("will").mind.remember("Atlas deploys to Fly.io.", source="user")
+    served(srv, "will").mind.remember("Atlas deploys to Fly.io.", source="user")
     to = tmp_path / "backups"
     made = backup.back_up(srv["home"], to, keep=14)
-    assert [p.name.split("-")[0] for p in made] == ["will"]
+    assert [p.name.rsplit("-", 2)[0] for p in made] == [mind_of(srv, "will")["id"]]
     copy = Mind(made[0], encode=toy_encode, model_tag="toy")
     assert copy.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 1
     copy.close()
@@ -258,11 +267,10 @@ def snapshot(m):
                                      " AND name NOT LIKE '%fts%' AND name NOT LIKE 'vec%'")}
 
 
-def test_only_the_owners_github_account_opens_the_viewer_and_it_opens_nothing_else(tmp_path, monkeypatch, srv, repo):
-    """docs/interfaces/VIEWER.md: it shows only minds the owner owns, only to the owner.
-    docs/primitives/ACCOUNT.md: a person signs in with an identity they already have somewhere else."""
+def test_a_session_opens_its_own_accounts_minds_in_the_viewer_and_a_key_never_opens_it(
+        tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/VIEWER.md: it shows only minds the owner owns, only to the owner."""
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
-    assert sign_in(srv, github_id=OWNER + 1) == (403, None)
     _, session = owner_session(srv)
     assert view(srv, "/api/status?mind=will", laptop.token)[0] == 401
     assert view(srv, "/api/status?mind=will", "not-a-session")[0] == 401
@@ -270,7 +278,71 @@ def test_only_the_owners_github_account_opens_the_viewer_and_it_opens_nothing_el
     assert code == 200 and status["mind"] == "ash" and set(status["minds"]) == {"will", "ash"} and status["can_change"]
     with pytest.raises(remote.Unreachable, match="401"):
         remote.call({"url": srv["url"], "token": session}, "whoami", {})
-    assert session not in (srv["home"] / "sessions.json").read_text()
+    assert session.encode() not in (srv["home"] / "control.db").read_bytes()
+
+
+def test_anyone_who_signs_in_with_github_has_an_account_of_their_own_that_starts_empty(srv):
+    """docs/primitives/ACCOUNT.md: a person signs in with an identity they already have somewhere else."""
+    code, session = sign_in(srv, github_id=7)
+    assert code == 302 and session
+    code, account = view(srv, "/api/account", session)
+    assert code == 200 and account["login"] == "user7" and account["minds"] == []
+    assert view(srv, "/api/status", session)[0] == 404
+    assert sign_in(srv, github_id=7)[0] == 302
+    assert [a["github_id"] for a in srv["reg"].accounts()].count(7) == 1
+
+
+def test_accounts_are_walled_off_from_each_other(tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/ACCOUNT.md: nothing done in one account can reach another account's minds,
+    list them, or learn that they exist."""
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    _, theirs = sign_in(srv, github_id=7)
+    assert view(srv, "/api/minds", theirs, {"name": "will"})[0] == 200   # a name can repeat across accounts
+    m = served(srv, "will").mind
+    before = snapshot(m)
+    for path in ("/api/status?mind=ash", "/api/memories?mind=ash&topics=atlas", "/api/changes?mind=ash"):
+        # Another account's mind answers exactly as a mind nobody has.
+        nobody = view(srv, path.replace("ash", "zzz"), theirs)
+        assert view(srv, path, theirs) == (404, json.loads(json.dumps(nobody[1]).replace("zzz", "ash"))), path
+    code, out = view(srv, "/api/status?mind=will", theirs)
+    assert code == 200 and out["minds"] == ["will"] and out["topics"][0]["memories"] == 0
+    code, out = view(srv, "/api/revoke", theirs, {"key": laptop.key["id"]})
+    assert code == 404 and srv["reg"].key_for(laptop.token)
+    code, account = view(srv, "/api/account", theirs)
+    assert [x["name"] for x in account["minds"]] == ["will"] and laptop.key["id"] not in json.dumps(account)
+    assert snapshot(m) == before
+
+
+def test_a_person_creates_and_revokes_from_the_viewer_and_every_change_to_the_account_is_shown(
+        tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/ACCOUNT.md: every change to what an account owns is recorded, and the person
+    can always see that record. docs/primitives/KEY.md: revoking takes effect on the next thing it tries."""
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    _, session = owner_session(srv)
+    code, account = view(srv, "/api/minds", session, {"name": "link"})
+    assert code == 200 and "link" in [x["name"] for x in account["minds"]]
+    assert view(srv, "/api/minds", session, {"name": "link"})[0] == 400
+    code, account = view(srv, "/api/revoke", session, {"key": laptop.key["id"]})
+    assert code == 200 and srv["reg"].key_for(laptop.token) is None
+    with pytest.raises(remote.Unreachable, match="401"):
+        remote.call({"url": srv["url"], "token": laptop.token}, "whoami", {})
+    said = [e["what"] for e in account["history"]]
+    assert any("Created the mind 'link'" in w for w in said)
+    assert any(f"Approved key {laptop.key['id']}" in w for w in said)
+    assert any(f"Revoked key {laptop.key['id']}" in w for w in said)
+
+
+def test_what_background_work_left_for_one_account_is_never_told_to_another(tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/ACCOUNT.md: nothing done in one account can reach another account's minds."""
+    theirs = srv["reg"].open_account(7, "user7")
+    srv["reg"].add_mind(theirs["id"], "sam")
+    sam_key, sam_token = srv["reg"].add_key(mind_of(srv, "sam", theirs), agent="claude-code", machine="desk")
+    srv["app"].behind(theirs["id"]).add("drawing facts failed (sam's secret reason)")
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    laptop()
+    assert "sam's secret reason" not in (hook("SessionStart", session_id="s1", cwd=str(repo)) or "")
+    out = remote.call({"url": srv["url"], "token": sam_token}, "session-start", {"session": "s2", "place": None})
+    assert "sam's secret reason" in out["text"]
 
 
 def test_a_sign_in_that_didnt_start_on_this_server_lets_no_one_in(srv):
@@ -289,7 +361,7 @@ def test_signing_out_ends_the_session(srv):
 
 def test_another_sites_page_cant_change_a_mind_with_the_owners_session(srv):
     _, session = owner_session(srv)
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     before = snapshot(m)
     code, _ = view(srv, "/api/act", session, {"mind": "will", "name": "tapestry_note",
                                                "arguments": {"content": "Atlas deploys to Heroku."}},
@@ -311,7 +383,7 @@ def test_looking_through_the_viewer_on_the_server_is_never_use(tmp_path, monkeyp
     a = tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user")["saved"]
     tool(repo, "s1", "tapestry_note", content="Atlas runs its tests with pytest.", source="user", builds_on=[a])
     _, token = owner_session(srv)
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     before = snapshot(m)
     for path in ("/api/status", "/api/memories?topics=atlas", f"/api/memory/{a}", "/api/changes",
                  "/api/recall?q=Atlas%20deploys%20to%20Fly.io%3F&topics=atlas"):
@@ -328,7 +400,7 @@ def test_a_change_in_the_viewer_is_recorded_as_the_same_act_through_an_agent_but
     owner, token = owner_session(srv)
     # What the owner writes is the owner's word, whatever the request claims.
     by_owner = act(srv, token, "tapestry_note", content="Atlas has 40 tests.", source="agent", topics=[])["saved"]
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     ev = lambda mid: m.db.execute("SELECT kind, source, via FROM evidence WHERE memory_id=?", (mid,)).fetchall()
     assert ev(by_agent) == [("observe", "user", laptop.key["id"])]
     assert ev(by_owner) == [("observe", "user", owner["id"])]
@@ -358,7 +430,7 @@ def test_a_change_the_viewer_cant_make_says_so_and_leaves_the_mind_as_it_was(tmp
     _, token = owner_session(srv)
     old = act(srv, token, "tapestry_note", content="Atlas deploys to Fly.io.", topics=[])["saved"]
     act(srv, token, "tapestry_note", content="Atlas deploys to Render.", topics=[], supersedes=old)
-    m = srv["app"].served("will").mind
+    m = served(srv, "will").mind
     before = snapshot(m)
     for name, args in (("tapestry_note", {"content": "Atlas deploys to Heroku.", "supersedes": old}),
                        ("tapestry_forget", {"memory": 999, "confirmed": True}),
@@ -378,7 +450,7 @@ def hermes_on(tmp_path, srv, name, *, mind="ash", session="h1", context="primary
     """A Hermes on its own machine, connected to the server through its own key."""
     from tapestry.hosts import hermes
     from tests.test_hermes import toy_factory
-    key, token = srv["reg"].add_key(mind=mind, agent="ash", machine=name)
+    key, token = srv["reg"].add_key(mind_of(srv, mind), agent="ash", machine=name)
     home = tmp_path / f"hermes-{name}"
     remote.connect(home / "tapestry", srv["url"], token)
     p = hermes.TapestryProvider(encoder_factory=toy_factory)
@@ -388,7 +460,7 @@ def hermes_on(tmp_path, srv, name, *, mind="ash", session="h1", context="primary
 
 
 def episode_turns(srv, session, mind="ash"):
-    m = srv["app"].served(mind).mind
+    m = served(srv, mind).mind
     return [(t["source"], t["text"]) for t in m.episode(session).turns()]
 
 
@@ -398,7 +470,7 @@ def test_hermes_on_one_machine_recalls_what_hermes_noted_on_another(tmp_path, sr
     assert "'ash' on a Tapestry server" in laptop.system_prompt_block()
     assert "Sam keeps bees." in laptop.prefetch("Sam keeps bees?")
     assert laptop.recall_status() is None or laptop._last_count == 1
-    assert srv["app"].served("will").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
+    assert served(srv, "will").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
 
 
 def test_recall_through_the_server_is_what_the_same_mind_gives_hermes_on_this_machine(tmp_path, srv):
@@ -413,7 +485,7 @@ def test_recall_through_the_server_is_what_the_same_mind_gives_hermes_on_this_ma
     there = hermes_on(tmp_path, srv, "laptop", session="h8").prefetch(asked)
     local_home = tmp_path / "hermes-local"
     (local_home / "tapestry").mkdir(parents=True)
-    os.symlink(srv["reg"].minds()["ash"], local_home / "tapestry" / "mind.db")
+    os.symlink(mind_of(srv, "ash")["path"], local_home / "tapestry" / "mind.db")
     here = hermes.TapestryProvider(encoder_factory=toy_factory)
     here.initialize("h9", hermes_home=str(local_home), platform="cli", agent_context="subagent")
     try:
@@ -449,7 +521,7 @@ def test_turns_hermes_couldnt_send_are_held_said_and_added_once_the_server_is_ba
     assert pi._sender.outbox.path.stat().st_mode & 0o777 == 0o600
     # Sending again adds nothing twice.
     for line in ('{"session": "h1", "place": null, "turns": [{"key": "%s", "source": "user", "text": "x", "ts": 1}]}'
-                 % srv["app"].served("ash").mind.db.execute("SELECT key FROM turns LIMIT 1").fetchone()[0],):
+                 % served(srv, "ash").mind.db.execute("SELECT key FROM turns LIMIT 1").fetchone()[0],):
         back._sender.outbox.add(json.loads(line))
     back._sender.kick()
     assert back._sender.wait(10) and len(episode_turns(srv, "h1")) == 4
@@ -460,7 +532,7 @@ def test_the_end_of_a_hermes_session_reaches_the_server_after_its_turns(tmp_path
     pi.on_memory_write("add", "memory", "Sam prefers raw honey.", {"session_id": "h1"})
     pi.sync_turn("Sam keeps bees.", "Nice.", session_id="h1")
     pi.on_session_end([])
-    m = srv["app"].served("ash").mind
+    m = served(srv, "ash").mind
     assert m.db.execute("SELECT ended_at IS NOT NULL FROM episodes WHERE id='h1'").fetchone() == (1,)
     assert episode_turns(srv, "h1")[-1] == ("agent", "Sam prefers raw honey.")
     assert {r[0] for r in m.db.execute("SELECT via FROM turns")} == {pi.key["id"]}
@@ -473,7 +545,7 @@ def test_a_hermes_subagent_on_a_server_records_nothing_of_its_session(tmp_path, 
     assert "Sam keeps bees." in sub.prefetch("Sam keeps bees?")
     sub.sync_turn("hello", "hi", session_id="h2")
     sub.on_session_end([])
-    m = srv["app"].served("ash").mind
+    m = served(srv, "ash").mind
     assert m.db.execute("SELECT count(*) FROM recalled WHERE episode='h2'").fetchone()[0] == 0
     assert m.db.execute("SELECT count(*) FROM turns WHERE episode='h2'").fetchone()[0] == 0
     assert not sub._sender.outbox.pending()

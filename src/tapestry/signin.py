@@ -1,11 +1,11 @@
-"""The owner signs in to the viewer on a server with their GitHub account
+"""A person signs in to the viewer on a server with their GitHub account
 (docs/primitives/ACCOUNT.md: a person signs in with an identity they already have somewhere else).
 
 /signin sends the browser to GitHub with a random state, which also goes in a short-lived cookie.
 GitHub sends it back to /signin/github with a code and that state; the code says which GitHub
-account signed in, and only the account the server was set up for is let in. Signing in starts a
-session: a random token in a cookie, kept on the server only as a hash (`Registry.add_session`), so
-it lasts across restarts and ends when the owner signs out.
+account signed in, and that account's Tapestry account is opened the first time. Signing in starts
+a session: a random token in a cookie, kept on the server only as a hash (`Registry.add_session`),
+so it lasts across restarts and ends when the person signs out.
 """
 
 from __future__ import annotations
@@ -32,8 +32,9 @@ class Refused(Exception):
 class GitHub(Protocol):
     def authorize_url(self, state: str, redirect_uri: str) -> str: ...
 
-    def user(self, code: str, redirect_uri: str) -> int:
-        """The id of the GitHub account the code was issued for. Raises Refused when GitHub won't say."""
+    def user(self, code: str, redirect_uri: str) -> tuple[int, str]:
+        """The id and login of the GitHub account the code was issued for. Raises Refused when
+        GitHub won't say."""
 
 
 class GitHubApp:
@@ -46,7 +47,7 @@ class GitHubApp:
         query = urlencode({"client_id": self.client_id, "redirect_uri": redirect_uri, "state": state, "scope": ""})
         return f"https://github.com/login/oauth/authorize?{query}"
 
-    def user(self, code: str, redirect_uri: str) -> int:
+    def user(self, code: str, redirect_uri: str) -> tuple[int, str]:
         form = urlencode({"client_id": self.client_id, "client_secret": self.client_secret,
                           "code": code, "redirect_uri": redirect_uri}).encode()
         token = _json(urllib.request.Request("https://github.com/login/oauth/access_token", data=form,
@@ -55,9 +56,9 @@ class GitHubApp:
             raise Refused("GitHub didn't accept the sign-in. Sign in again.")
         who = _json(urllib.request.Request("https://api.github.com/user", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}"}))
-        if not isinstance(who.get("id"), int):
+        if not isinstance(who.get("id"), int) or not who.get("login"):
             raise Refused("GitHub didn't say who signed in. Sign in again.")
-        return who["id"]
+        return who["id"], who["login"]
 
 
 def _json(req: urllib.request.Request) -> dict:
@@ -86,7 +87,6 @@ def cookies(header: str | None) -> dict[str, str]:
 @dataclass
 class SignIn:
     github: GitHub
-    owner_github_id: int
     base_url: str
 
     @property
@@ -105,11 +105,9 @@ class SignIn:
         state = secrets.token_urlsafe(24)
         return self.github.authorize_url(state, self.redirect_uri), cookie(STATE_COOKIE, state, STATE_LIFETIME)
 
-    def finish(self, code: str, state: str, expected: str | None) -> dict:
-        """The owner who signed in. Raises Refused for any sign-in that isn't the owner's own."""
+    def finish(self, code: str, state: str, expected: str | None) -> tuple[int, str]:
+        """The GitHub id and login of who signed in. Raises Refused for a sign-in that didn't
+        start here."""
         if not code or not state or not expected or not secrets.compare_digest(state, expected):
             raise Refused("This sign-in didn't start here, or took too long. Sign in again.")
-        who = self.github.user(code, self.redirect_uri)
-        if who != self.owner_github_id:
-            raise Refused("That GitHub account doesn't own the minds on this server.")
-        return {"id": f"github:{who}"}
+        return self.github.user(code, self.redirect_uri)

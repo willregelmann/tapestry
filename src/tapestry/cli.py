@@ -76,13 +76,16 @@ def main(argv: list[str] | None = None) -> int:
     run = svs.add_parser("run")
     run.add_argument("--host", default="127.0.0.1")
     run.add_argument("--port", type=int, default=8650)
+    svs.add_parser("account", help="the accounts here: one for each GitHub account that signed in")
     ma = svs.add_parser("mind")
     ma.add_argument("verb", choices=["add", "list"])
     ma.add_argument("name", nargs="?")
-    ma.add_argument("--path", default="", help="an existing mind file to serve, instead of a new one")
+    ma.add_argument("--account", default="", help="the GitHub login of the account it belongs to")
+    ma.add_argument("--path", default="", help="an existing mind file to bring in, instead of a new one")
     ka = svs.add_parser("key")
     ka.add_argument("verb", choices=["add", "list", "revoke"])
     ka.add_argument("id", nargs="?", help="the key to revoke")
+    ka.add_argument("--account", default="", help="the GitHub login of the account the mind belongs to")
     ka.add_argument("--mind", default="")
     ka.add_argument("--agent", default="")
     ka.add_argument("--machine", default="")
@@ -277,30 +280,55 @@ def _server(args) -> int:
     from tapestry import server
     home = Path(args.home or os.environ.get("TAPESTRY_SERVER_HOME") or Path.home() / ".tapestry-server")
     reg = server.Registry(home)
-    if args.action == "mind":
-        if args.verb == "list":
-            for name, path in reg.minds().items():
-                print(f"{name}\t{path}")
-            return 0
-        if not args.name:
-            print("Name the mind: tapestry server mind add NAME [--path FILE]", file=sys.stderr)
+    if args.action == "account":
+        for a in reg.accounts():
+            print(f"{a['login']}\tgithub {a['github_id']}\t{len(reg.minds(a['id']))} minds")
+        return 0
+    if args.action == "mind" and args.verb == "list":
+        logins = {a["id"]: a["login"] for a in reg.accounts()}
+        for m in reg.minds():
+            print(f"{logins[m['account_id']]}/{m['name']}\t{m['id']}\t{m['path']}")
+        return 0
+    if args.action == "key" and args.verb == "list":
+        logins = {a["id"]: a["login"] for a in reg.accounts()}
+        for k in reg.keys():
+            print(f"{k['id']}\t{logins[k['account_id']]}/{k['mind']}\t{k['agent']} on {k['machine']}\t{k['access']}"
+                  f"\t{'revoked' if k['revoked_at'] else 'live'}")
+        return 0
+    if args.action == "key" and args.verb == "revoke":
+        k = reg.revoke(args.id or "")
+        print(f"Revoked {k['id']} ({k['agent']} on {k['machine']}). What it wrote stays in {k['mind']!r}.")
+        return 0
+    if args.action in ("mind", "key"):
+        if not args.account:
+            print("Name the account, by the GitHub login it signed in with: --account LOGIN", file=sys.stderr)
             return 2
-        print(f"Serving the mind {args.name!r} from {reg.add_mind(args.name, args.path or None)}")
+        try:
+            account = reg.account_called(args.account)
+        except LookupError as e:
+            print(f"{e.args[0]}.", file=sys.stderr)
+            return 1
+    if args.action == "mind":
+        if not args.name:
+            print("Name the mind: tapestry server mind add NAME --account LOGIN [--path FILE]", file=sys.stderr)
+            return 2
+        try:
+            m = reg.add_mind(account["id"], args.name, args.path or None)
+        except ValueError as e:
+            print(f"{e.args[0]}.", file=sys.stderr)
+            return 1
+        print(f"Serving {account['login']}'s mind {m['name']!r} ({m['id']}) from {m['path']}")
         return 0
     if args.action == "key":
-        if args.verb == "list":
-            for k in reg.keys():
-                print(f"{k['id']}\t{k['mind']}\t{k['agent']} on {k['machine']}\t{k['access']}"
-                      f"\t{'revoked' if k['revoked_at'] else 'live'}")
-            return 0
-        if args.verb == "revoke":
-            k = reg.revoke(args.id or "")
-            print(f"Revoked {k['id']} ({k['agent']} on {k['machine']}). What it wrote stays in {k['mind']!r}.")
-            return 0
         if not (args.mind and args.agent and args.machine):
             print("A key names one mind, one agent and one machine: --mind, --agent and --machine.", file=sys.stderr)
             return 2
-        key, token = reg.add_key(mind=args.mind, agent=args.agent, machine=args.machine, read_only=args.read_only)
+        try:
+            mind = reg.mind(account["id"], args.mind)
+        except LookupError as e:
+            print(f"{e.args[0]} in {account['login']}'s account.", file=sys.stderr)
+            return 1
+        key, token = reg.add_key(mind, agent=args.agent, machine=args.machine, read_only=args.read_only)
         print(f"Key {key['id']}: {key['agent']} on {key['machine']} may {key['access']} {key['mind']!r}.\n"
               f"Its token, shown this once (the server keeps only its hash):\n\n  {token}\n\n"
               f"On that machine: tapestry connect <this server's address> --token {token}")
@@ -308,18 +336,17 @@ def _server(args) -> int:
     import logging
     from tapestry import signin
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", stream=sys.stdout)
-    env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in ("BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
-                                                           "OWNER_GITHUB_ID")}
+    env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in ("BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")}
     sign = None
     if all(env.values()):
-        sign = signin.SignIn(signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]),
-                             int(env["OWNER_GITHUB_ID"]), env["BASE_URL"])
+        sign = signin.SignIn(signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]), env["BASE_URL"])
     else:
         print("The viewer can't be signed in to: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
               flush=True)
     app = server.Server(home, signin=sign)
     httpd = server.http_server(app, args.host, args.port)
-    print(f"Serving {len(reg.minds())} minds from {home} on http://{args.host}:{args.port}", flush=True)
+    print(f"Serving {len(reg.minds())} minds for {len(reg.accounts())} accounts from {home}"
+          f" on http://{args.host}:{args.port}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

@@ -59,7 +59,8 @@ h2:first-child { margin-top: 2px; }
 .working { padding: 6px 8px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
 .working .meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
 .working.undone { opacity: .55; }
-#changes-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+#changes-wrap summary, #account-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+#account-wrap input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .working .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; }
 .topic-sort { margin-left: auto; display: flex; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .topic-sort button.cur { color: var(--ink); text-decoration: none; cursor: default; }
@@ -171,6 +172,18 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
       <div id="working"></div>
       <p class="hint">Kept in view by the agent for the topics ticked above. Not memories: nothing here is believed or recalled.</p>
     </div>
+
+    <details id="account-wrap" hidden>
+      <summary>Account</summary>
+      <div class="hint" id="account-who"></div>
+      <div id="account-minds"></div>
+      <form id="new-mind" class="row">
+        <input id="new-mind-name" placeholder="New mind's name, such as link" autocomplete="off">
+        <button class="btn" type="submit">Create</button>
+      </form>
+      <h2>History</h2>
+      <div id="account-history"></div>
+    </details>
 
     <details id="changes-wrap" hidden>
       <summary>Changes the agent made</summary>
@@ -799,6 +812,37 @@ $("#signout").addEventListener("click", async () => {
   location.reload();
 });
 
+// -- the account (on a server) --------------------------------------------------------
+const stamp = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+async function loadAccount(r) {
+  r = r || await api("/api/account");
+  if (r.error) throw new Error(r.error);
+  $("#account-wrap").hidden = false;
+  $("#account-who").textContent = `Signed in with GitHub as ${r.login}.`;
+  fill($("#account-minds"), r.minds.map((m) => h("div", { class: "working" },
+    h("div", { class: "meta" }, m.name, m.name !== MIND ? h("button", { class: "linkish", style: "margin-left:auto",
+      onclick: () => { MIND = m.name; store.set("picked", null); state.picked = new Set(); start(); } }, "Open") : null),
+    ...(m.keys.length ? m.keys.map((k) => h("div", { class: `says${k.revoked_at ? " undone" : ""}` },
+      `${k.id} · ${k.agent} on ${k.machine} · ${k.access === "write" ? "reads and writes" : "reads only"}`
+        + (k.revoked_at ? ` · revoked ${stamp(k.revoked_at)}` : ""),
+      k.revoked_at ? null : h("button", { class: "linkish", style: "margin-left:8px", onclick: async () => {
+        const out = await api("/api/revoke", { key: k.id });
+        if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
+        loadAccount(out);
+      } }, "Revoke")))
+      : [h("div", { class: "says" }, "No agent holds a key to it.")]))));
+  fill($("#account-history"), r.history.map((e) => h("div", { class: "says" }, `${stamp(e.at)} · ${e.what}`)));
+  return r;
+}
+$("#new-mind").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#new-mind-name").value.trim();
+  if (!name) return;
+  const out = await api("/api/minds", { name });
+  if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
+  $("#new-mind-name").value = ""; MIND = name; state.picked = new Set(); start();
+});
+
 // -- try recall ---------------------------------------------------------------------
 $("#recall").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -848,7 +892,17 @@ $("#topic-filter").addEventListener("input", (e) => { state.topicQuery = e.targe
 
 async function start() {
   try {
-    await loadStatus(); $("#signin").hidden = true; $("main").hidden = false; $("#signout").hidden = !!TOKEN;
+    if (!TOKEN) {
+      const account = await loadAccount();
+      $("#signin").hidden = true; $("main").hidden = false; $("#signout").hidden = false;
+      if (!account.minds.length) {
+        $("#mind").textContent = ""; $("#account-wrap").open = true;
+        return showEmpty("You have no minds here yet. Create one under Account.", false);
+      }
+      if (!account.minds.some((m) => m.name === MIND)) MIND = account.minds[0].name;
+    }
+    await loadStatus(); $("#signin").hidden = true; $("main").hidden = false;
+    if (!TOKEN) loadAccount();
     await loadMemories(); loadChanges();
     const linked = /^#m(\d+)$/.exec(location.hash);
     if (linked) select(Number(linked[1]));
