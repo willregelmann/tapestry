@@ -19,6 +19,7 @@ def rated(tmp_path):
     ep = m.episode("s1", "home")
     tea = m.remember("Sam likes tea.", source="user", at=NOW - 3600)
     deploy = m.remember("Deploys go out on Tuesdays.", source="user", at=NOW - 3600)
+    ep.add_turn("s1:-1", "user", "Sam is visiting on Friday.", NOW - 120)
     ep.add_turn("s1:0", "user", "What should I bring Sam?", NOW - 60)
     ep.add_turn("s1:1", "agent", "Some good tea.", NOW - 50)
     ep.add_recalled([tea, deploy], ts=NOW - 60)
@@ -67,4 +68,10 @@ def test_the_log_keeps_counts_never_words(rated, monkeypatch, tmp_path):
     assert live.main(["--mind", str(db), "--samples", str(samples), "--send", "jev", "--log"]) == 0
     written = log.read_text()
     assert json.loads(written)["highlights"] == 2
-    assert not any(w in written for w in ("tea", "Sam", "Tuesdays", "bring"))
+    assert not any(w in written for w in ("tea", "Sam", "Tuesdays", "bring", "Friday"))
+
+
+def test_a_judge_sees_the_turns_that_led_up_to_the_moment(rated):
+    db, samples, _, _ = rated
+    items, _ = live.rated(Mind.reading(db, encode=toy_encode, model_tag="toy"), samples)
+    assert "Sam is visiting on Friday." in live.situation(items[0])

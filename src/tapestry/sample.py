@@ -40,19 +40,26 @@ def pick(mind: Mind, n: int, *, days: float = 7.0, ago: float = 0.0, now: float 
     return out
 
 
+EARLIER = 4   # turns before the moment shown with it, so a short reply such as "against dev too" reads
+
+
 def moment(mind: Mind, episode: str, ts: float) -> dict:
-    """Where a conversation was, what the user said at the moment something was recalled, and
-    the agent's reply, while the episode still keeps them."""
+    """Where a conversation was, the turns that led up to the moment something was recalled, what
+    the user said then, and the agent's reply, while the episode still keeps them."""
     place = mind.db.execute("SELECT place FROM episodes WHERE id=?", (episode,)).fetchone()
     # The user's words nearest the moment: hosts record a turn after recalling for it, so
     # the words can be stamped just after the recall as well as before.
     said = mind.db.execute(
         "SELECT seq, text FROM turns WHERE episode=? AND source='user' ORDER BY abs(ts - ?) LIMIT 1",
         (episode, ts)).fetchone()
+    earlier = said and mind.db.execute(
+        "SELECT source, text FROM turns WHERE episode=? AND seq<? ORDER BY seq DESC LIMIT ?",
+        (episode, said[0], EARLIER)).fetchall()
     after = said and mind.db.execute(
         "SELECT source, text FROM turns WHERE episode=? AND seq>? ORDER BY seq LIMIT 1",
         (episode, said[0])).fetchone()
-    return {"place": place[0] if place else None, "moment": said[1] if said else None,
+    return {"place": place[0] if place else None, "earlier": list(reversed(earlier or [])),
+            "moment": said[1] if said else None,
             "reply": after[1] if after and after[0] == "agent" else None}
 
 
@@ -71,7 +78,9 @@ def rate(items: list[dict], ask: Callable[[str], str], log: Path) -> list[dict]:
     kept = []
     for i, it in enumerate(items, 1):
         gone = "(no longer kept)"
-        print(f"\n[{i}/{len(items)}] In {it['place'] or 'no place'}, the user said: {(it['moment'] or gone)[:300]}\n"
+        print(f"\n[{i}/{len(items)}] In {it['place'] or 'no place'}"
+              + "".join(f"\n  ({who}: {' '.join(text.split())[:160]})" for who, text in it["earlier"])
+              + f"\n  The user said: {(it['moment'] or gone)[:300]}\n"
               f"  was shown #{it['memory']}: {it['content'][:400]}\n  ({it['belief']})\n"
               f"  The agent replied: {(it['reply'] or gone)[:400]}")
         try:

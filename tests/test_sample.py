@@ -35,6 +35,16 @@ def test_only_highlights_from_the_window_are_picked_with_their_moment(tmp_path):
     assert (items[0]["place"], items[0]["moment"], items[0]["reply"]) == ("home", "What should I bring Sam?", "Some good tea.")
 
 
+def test_the_moment_carries_the_turns_that_led_up_to_it(tmp_path):
+    m = Mind(tmp_path / "m.db", encode=toy_encode, model_tag="toy")
+    ep = m.episode("s1", None)
+    tea = m.remember("Sam likes tea.", source="user", at=NOW - 3600)
+    for i, (who, text) in enumerate([("user", "Sam is visiting."), ("agent", "Nice."), ("user", "What should I bring?")]):
+        ep.add_turn(f"s1:{i}", who, text, NOW - 60 + i)
+    ep.add_recalled([tea], ts=NOW - 58)
+    assert sample.pick(m, 1, now=NOW)[0]["earlier"] == [("user", "Sam is visiting."), ("agent", "Nice.")]
+
+
 def test_a_window_that_ended_days_ago_leaves_out_what_was_recalled_since(tmp_path):
     m, tea = a_mind(tmp_path)
     assert sample.pick(m, 10, days=30, ago=1, now=NOW)[0]["memory"] != tea

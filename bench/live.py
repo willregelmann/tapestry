@@ -82,8 +82,10 @@ def asked(item: dict) -> list[str]:
 
 def situation(item: dict) -> str:
     reply = (item["reply"] or "")[:CLIP]
+    earlier = "".join(f"{'User' if who == 'user' else 'Agent'}: {text[:CLIP // 2]}\n" for who, text in item["earlier"])
     return (f"The conversation was in: {item['place'] or 'no particular project'}.\n"
-            f"The user said: {item['moment'][:CLIP]}\n"
+            + (f"Earlier in the conversation:\n{earlier}\n" if earlier else "")
+            + f"Then the user said: {item['moment'][:CLIP]}\n"
             f"Before replying, the agent was shown this memory: {item['content']}\n"
             + (f"The agent replied: {reply}\n" if reply else ""))
 
