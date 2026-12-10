@@ -68,7 +68,32 @@ def test_a_knodule_refuses_anything_but_facts(publisher, tmp_path):
     with pytest.raises(Invalid):
         Knodule.parse({**raw, "memories": [{**raw["memories"][0], "belief": 0.9}]})
     with pytest.raises(Invalid):
-        Knodule.parse({**raw, "associations": [[raw["memories"][0]["id"], "elsewhere", 0.5]]})
+        Knodule.parse({**raw, "associations": [[raw["memories"][0]["id"], "elsewhere"]]})
+
+
+def test_a_knodules_associations_say_which_memory_leads_to_which_never_how_strongly(publisher, mind, tmp_path):
+    tomatoes = publisher.remember("Tomatoes go in the south bed after the last frost.", source="user",
+                                  topics=["garden"])
+    roses = publisher.remember("Aphids are kept off the roses with soapy water.", source="user",
+                               topics=["garden"], associate=[tomatoes])
+    publisher.strengthen([tomatoes, roses])
+    k = _published(publisher, tmp_path / "g.json")
+    assert all(len(a) == 2 for a in json.loads((tmp_path / "g.json").read_text())["associations"])
+    _mounted(mind, k)
+    (a, b) = (h.id for h in mind.recall("tomatoes south bed aphids roses", topics=["garden"], k=2))
+    assert mind.associations(a)[b] == pytest.approx(share.BORN_STRENGTH, abs=1e-3)
+
+
+def test_a_knodule_in_the_first_format_still_mounts_without_its_strengths(publisher, mind, tmp_path):
+    tomatoes = publisher.remember("Tomatoes go in the south bed after the last frost.", source="user",
+                                  topics=["garden"])
+    publisher.remember("Aphids are kept off the roses with soapy water.", source="user",
+                       topics=["garden"], associate=[tomatoes])
+    raw = _published(publisher, tmp_path / "g.json").as_dict()
+    first = {**raw, "format": "tapestry-knodule/1", "associations": [[*a, 0.9] for a in raw["associations"]]}
+    _mounted(mind, Knodule.parse(first))
+    strengths = [s for m in mind.memories(["garden"]) for s in mind.associations(m["id"]).values()]
+    assert strengths and all(s == pytest.approx(share.BORN_STRENGTH, abs=1e-3) for s in strengths)
 
 
 def test_a_mounted_knodule_is_a_topic_searched_only_when_opened(publisher, mind, tmp_path):

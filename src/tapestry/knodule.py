@@ -8,7 +8,8 @@ Rules this module enforces:
   can't travel inside one.
 - Every memory is one fact in words of its own, with an identity it keeps across versions.
 - A version says which version it follows and which earlier memories it replaces.
-- A knodule's associations join only its own memories.
+- A knodule's associations join only its own memories, and say which memory leads to which, never
+  how strongly: strength is one mind's use of a link, so a mounting mind starts each one fresh.
 - A knodule is never written to by a mind that mounts it: nothing here changes a file once read.
 """
 
@@ -21,7 +22,9 @@ from pathlib import Path
 from tapestry import belief
 from tapestry.mind import topic_name
 
-FORMAT = "tapestry-knodule/1"
+FORMAT = "tapestry-knodule/2"
+# The first format gave each association the publisher's strength, which is read and ignored.
+_READS = {"tapestry-knodule/1", FORMAT}
 _TOP = {"format", "name", "description", "publisher", "version", "follows", "published_at",
         "topics", "memories", "associations"}
 _TOPIC = {"name", "description"}
@@ -42,7 +45,7 @@ class Knodule:
     published_at: float
     topics: tuple[dict, ...]  # {"name": under the knodule's own topic ("" for that topic), "description"}
     memories: tuple[dict, ...]  # {"id", "content", "volatility", "topics", "replaces"}
-    associations: tuple[tuple[str, str, float], ...]
+    associations: tuple[tuple[str, str], ...]   # (from, to)
 
     def as_dict(self) -> dict:
         return {"format": FORMAT, "name": self.name, "description": self.description,
@@ -73,7 +76,7 @@ class Knodule:
 
     @classmethod
     def _parse(cls, raw: dict) -> "Knodule":
-        if not isinstance(raw, dict) or raw.get("format") != FORMAT:
+        if not isinstance(raw, dict) or raw.get("format") not in _READS:
             raise Invalid(f"not a knodule this version reads (expected format {FORMAT!r})")
         if extra := set(raw) - _TOP:
             raise Invalid(f"a knodule carries facts, never {', '.join(sorted(extra))}")
@@ -114,10 +117,10 @@ class Knodule:
                              "replaces": [str(r) for r in m.get("replaces") or []]})
         associations = []
         for a in raw.get("associations") or []:
-            src, dst, s = a
+            src, dst = a[:2]
             if src not in ids or dst not in ids:
                 raise Invalid("a knodule's associations join only its own memories")
-            associations.append((str(src), str(dst), max(0.0, min(1.0, float(s)))))
+            associations.append((str(src), str(dst)))
         return cls(name=name, description=str(raw.get("description") or "").strip(),
                    publisher=str(raw["publisher"]).strip(), version=version, follows=follows,
                    published_at=float(raw.get("published_at") or 0.0), topics=tuple(topics),

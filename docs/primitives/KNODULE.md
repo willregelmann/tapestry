@@ -14,5 +14,6 @@ Deciding what goes into a knodule takes judgment, so its publisher makes that ca
 - A knodule has a name, a description that says what it holds, a publisher and a version, all readable without mounting it.
 - A memory keeps one identity across a knodule's versions. A version says which earlier memories it replaces, and an earlier memory it neither holds nor replaces is one it has withdrawn.
 - A knodule's associations join only its own memories.
+- **A knodule's associations say which memories lead to which, never how strongly.** How strong an association is records how one mind has used it, so in a mind that mounts a knodule each of its associations starts as a newly born one does, and that mind's own use decides what becomes of it.
 - Who published a knodule is shown as far as it can be established: verified, or as the knodule's own claim.
 - **Nothing flows from a mind into a knodule it mounts.** Belief, corrections, use and forgetting in one mind stay in that mind, and reach neither the knodule nor any other mind that mounts it.
