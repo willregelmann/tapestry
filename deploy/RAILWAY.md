@@ -11,7 +11,7 @@ One Railway project, `tapestry`, with one environment, `production`, and one ser
 - Its public domain is `https://tapestry-production-9877107a.up.railway.app`, routed to port 8650.
   Railway's edge gives it TLS, so Caddy isn't used here.
 - The volume `tapestry-volume` is mounted at `/data`, the server's home: its minds, `control.db`
-  with the accounts, keys and sessions, and each account's state under `accounts/`. Railway mounts a volume owned by root, so the service
+  with the accounts, keys, viewer sessions and the hashes of what each key's client holds, and each account's state under `accounts/`. Railway mounts a volume owned by root, so the service
   runs as root (`RAILWAY_RUN_UID=0`).
 - The deploy health check is `/v1/health`, set on the service rather than in a file.
 - Backups are Railway's scheduled backups of the volume, set in the volume's settings in the UI.
@@ -28,7 +28,7 @@ Its variables:
 
 ## The GitHub OAuth App
 
-The viewer signs the owner in through a GitHub **OAuth App** under willregelmann's GitHub →
+Signing in, to the viewer and to approve a key, goes through a GitHub **OAuth App** under willregelmann's GitHub →
 Settings → Developer settings → OAuth Apps, with the Homepage URL set to `TAPESTRY_BASE_URL`, the
 Authorization callback URL set to `TAPESTRY_BASE_URL/signin/github`, and device flow off. It asks for
 no scopes. Its client id and secret are shared variables in the Railway project, entered in
@@ -45,11 +45,9 @@ Railway's UI so the secret never passes through a terminal.
    `/data/minds/NAME.db.partial` with `cat >`, compare its `sha256sum` with the local one, and only
    then move it to `/data/minds/NAME.db`.
 3. The person signs in to the viewer once, which opens their account. Then, in the container:
-   `tapestry server mind add NAME --account LOGIN --path /data/minds/NAME.db`, then
-   `tapestry server key add --account LOGIN --mind NAME --agent claude-code --machine HOST`, which
-   prints the key's token once.
+   `tapestry server mind add NAME --account LOGIN --path /data/minds/NAME.db`.
 4. On the machine, through the plugin's launcher:
-   `tapestry connect https://tapestry-production-9877107a.up.railway.app --token TOKEN`. Hooks and the
-   tool server read the connection on every call, so sessions already running move over too. The
-   mind file left on the machine is a copy from the moment of the backup, and `tapestry disconnect`
-   goes back to it.
+   `tapestry connect https://tapestry-production-9877107a.up.railway.app` (with `--hermes` for
+   Hermes), and approve it for the mind NAME on the page that opens. Hooks and the tool server read
+   the connection on every call, so sessions already running move over too. The mind file left on
+   the machine is a copy from the moment of the backup, and `tapestry disconnect` goes back to it.

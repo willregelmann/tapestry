@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
+import time
+import urllib.parse
 
 import pytest
 
-from tapestry import mcp_server, remote, server, signin
+from tapestry import app, mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -17,7 +20,7 @@ OWNER = 4417
 
 
 class FakeGitHub:
-    """GitHub, which says a code was issued for the account whose id the code spells."""
+    """GitHub, at the edge of the process: a code is the id of the GitHub account it was issued for."""
 
     def authorize_url(self, state, redirect_uri):
         return f"https://github.example/authorize?state={state}"
@@ -28,23 +31,28 @@ class FakeGitHub:
 
 @pytest.fixture
 def srv(tmp_path, monkeypatch):
-    monkeypatch.delenv("TAPESTRY_SERVER", raising=False)
-    monkeypatch.delenv("TAPESTRY_TOKEN", raising=False)
+    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")
     home = tmp_path / "server"
     reg = server.Registry(home)
     owner = reg.open_account(OWNER, "will")
     reg.add_mind(owner["id"], "will")
     reg.add_mind(owner["id"], "ash")
-    app = server.Server(home, encode=toy_encode, model_tag="toy", background=False)
-    httpd = server.http_server(app, "127.0.0.1", 0)
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    served_ = server.Server(home, encode=toy_encode, model_tag="toy", background=False)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    web = app.listen(app.create_app(served_, url, FakeGitHub()), "127.0.0.1", port)
+    t = threading.Thread(target=web.run, daemon=True)
     t.start()
-    url = f"http://127.0.0.1:{httpd.server_address[1]}"
-    app.signin = signin.SignIn(FakeGitHub(), url)
-    yield {"url": url, "reg": reg, "app": app, "home": home, "owner": owner}
-    httpd.shutdown()
-    app.close()
+    while not web.started:
+        time.sleep(0.01)
+    yield {"url": url, "reg": reg, "app": served_, "home": home, "owner": owner}
+    web.should_exit = True
+    t.join(10)
+    served_.close()
 
 
 def mind_of(srv, name, account=None):
@@ -62,15 +70,103 @@ def repo(tmp_path):
     return r
 
 
-def machine(tmp_path, monkeypatch, srv, name, *, mind="will", agent="claude-code", read_only=False):
+def http(srv, method, path, headers=None, body=None):
+    """One request, without following redirects. Returns (status, headers, body)."""
+    import http.client
+    where = urllib.parse.urlsplit(path if path.startswith("http") else srv["url"] + path)
+    c = http.client.HTTPConnection(where.netloc, timeout=10)
+    c.request(method, where.path + (f"?{where.query}" if where.query else ""), body=body, headers=headers or {})
+    r = c.getresponse()
+    return r.status, r.headers, r.read()
+
+
+def set_cookies(headers):
+    return {k: v for h in headers.get_all("Set-Cookie") or [] for k, v in signin.cookies(h).items()}
+
+
+def sign_in(srv, github_id=OWNER):
+    """Sign in through GitHub as the page does. Returns (status, the session cookie or None)."""
+    _, h, _ = http(srv, "GET", "/signin")
+    state = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["state"][0]
+    code, h, _ = http(srv, "GET", f"/signin/github?code={github_id}&state={state}",
+                      {"Cookie": f"{signin.STATE_COOKIE}={set_cookies(h)[signin.STATE_COOKIE]}"})
+    return code, set_cookies(h).get(signin.SESSION_COOKIE) or None
+
+
+def owner_session(srv):
+    code, session = sign_in(srv)
+    assert code == 302 and session
+    return {"id": f"github:{OWNER}"}, session
+
+
+def approval_page(srv, session, ask):
+    """Follow a client's authorization request to the approval page. Returns (status, page, request id)."""
+    code, h, _ = http(srv, "GET", ask)
+    assert code == 302, code
+    code, h, page = http(srv, "GET", h["Location"], {"Cookie": f"{signin.SESSION_COOKIE}={session}"})
+    found = __import__("re").search(r'name="request" value="([^"]+)"', page.decode())
+    return code, page.decode(), found[1] if found else None
+
+
+def decide(srv, session, request, origin=None, **form):
+    """Answer the approval page. Returns (status, headers, body)."""
+    return http(srv, "POST", "/approve", {"Cookie": f"{signin.SESSION_COOKIE}={session}",
+                                          "Origin": origin or srv["url"],
+                                          "Content-Type": "application/x-www-form-urlencoded"},
+                urllib.parse.urlencode({"request": request, "decision": "approve", **form}))
+
+
+def submitted(page):
+    """What the approval form sends, besides its request, if the person changes nothing: its hidden
+    fields and checked choices."""
+    import re
+    form = {**dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page)),
+            **dict(re.findall(r'<input type="radio" name="(\w+)" value="([^"]*)" checked>', page))}
+    form.pop("request", None)
+    return form
+
+
+def browser(srv, session, **form):
+    """A person's browser: signed in, it opens the approval page and answers it, and the answer
+    goes back to the machine that asked."""
+    seen = {}
+
+    def browse(ask):
+        code, page, request = approval_page(srv, session, ask)
+        seen["page"] = page
+        given = submitted(page)
+        code, h, _ = decide(srv, session, request, **{**given, **form})
+        assert code == 302, code
+        http(srv, "GET", h["Location"])
+    browse.seen = seen
+    return browse
+
+
+def held(home):
+    return json.loads(remote.config_file(home).read_text())
+
+
+def connected(srv, home, name, *, github_id=OWNER, **form):
+    """A machine, its key approved by the person signed in as `github_id`. Returns what the server says the key is."""
+    _, session = sign_in(srv, github_id)
+    return remote.connect(home, srv["url"], name, browse=browser(srv, session, **form), said=lambda text: None,
+                          wait=10)
+
+
+def machine(tmp_path, monkeypatch, srv, name, *, mind="will", read_only=False):
     """A machine's own home, connected through its own key. Returns a function that makes it current."""
-    key, token = srv["reg"].add_key(mind_of(srv, mind), agent=agent, machine=name, read_only=read_only)
     home = tmp_path / f"machine-{name}"
-    remote.connect(home, srv["url"], token)
+    who = connected(srv, home, f"Claude Code on {name}", mind=mind, access="read" if read_only else "write")
     def use():
         monkeypatch.setenv("TAPESTRY_HOME", str(home))
-    use.key, use.token = key, token
+    use.key, use.token = srv["reg"].key(who["id"]), held(home)["access_token"]
     return use
+
+
+def bearer(srv, token, what="whoami"):
+    code, _, _ = http(srv, "POST", f"/v1/{what}", {"Authorization": f"Bearer {token}",
+                                                   "Content-Type": "application/json"}, b"{}")
+    return code
 
 
 def hook(event, **kw):
@@ -121,7 +217,7 @@ def test_every_turn_and_entry_names_the_key_it_came_through(tmp_path, monkeypatc
 
 
 def test_a_key_reaches_exactly_one_mind(tmp_path, monkeypatch, srv, repo):
-    will, ash = machine(tmp_path, monkeypatch, srv, "laptop"), machine(tmp_path, monkeypatch, srv, "pi", mind="ash", agent="ash")
+    will, ash = machine(tmp_path, monkeypatch, srv, "laptop"), machine(tmp_path, monkeypatch, srv, "pi", mind="ash")
     will()
     tool(repo, "s1", "tapestry_note", content="Will's locker code is 4417.", source="user", topics=[])
     ash()
@@ -136,7 +232,7 @@ def test_a_revoked_key_is_refused_on_its_next_request_and_says_so(tmp_path, monk
     assert "MEMORY UNAVAILABLE" not in hook("SessionStart", session_id="s1", cwd=str(repo))
     srv["reg"].revoke(laptop.key["id"])
     out = hook("UserPromptSubmit", session_id="s1", cwd=str(repo), prompt="where does atlas deploy to?")
-    assert out.startswith("[MEMORY UNAVAILABLE") and "401" in out
+    assert out.startswith("[MEMORY UNAVAILABLE")
     assert "error" in tool(repo, "s1", "tapestry_recall", query="atlas")
 
 
@@ -157,10 +253,15 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
     assert m.db.execute("SELECT count(*) FROM episodes WHERE id='s2'").fetchone()[0] == 0
 
 
+UNREACHABLE = {"url": "http://127.0.0.1:9", "client_id": "c", "token_endpoint": "http://127.0.0.1:9/token",
+               "resource": "http://127.0.0.1:9/mcp", "access_token": "a", "refresh_token": "r",
+               "expires_at": 4102444800}
+
+
 def test_a_server_that_cannot_be_reached_is_memory_unavailable_never_empty(tmp_path, monkeypatch, repo):
     home = tmp_path / "machine"
     home.mkdir()
-    (home / "remote.json").write_text(json.dumps({"url": "http://127.0.0.1:9", "token": "tap_x"}))
+    (home / "remote.json").write_text(json.dumps(UNREACHABLE))
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
     assert hook("SessionStart", session_id="s1", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
     assert hook("UserPromptSubmit", session_id="s1", cwd=str(repo), prompt="where does atlas deploy?").startswith(
@@ -184,10 +285,12 @@ def test_recall_through_the_server_is_what_the_same_mind_gives_on_this_machine(t
     assert remote_out == local_out and "pytest" in remote_out
 
 
-def test_the_server_keeps_only_a_hash_of_each_token(tmp_path, srv):
-    key, token = srv["reg"].add_key(mind_of(srv, "will"), agent="claude-code", machine="laptop")
-    assert token.encode() not in (srv["home"] / "control.db").read_bytes()
-    assert srv["reg"].key_for(token)["id"] == key["id"] and srv["reg"].key_for(token + "x") is None
+def test_the_server_keeps_only_a_hash_of_each_token(tmp_path, monkeypatch, srv):
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    tokens = held(tmp_path / "machine-laptop")
+    stored = (srv["home"] / "control.db").read_bytes()
+    assert tokens["access_token"].encode() not in stored and tokens["refresh_token"].encode() not in stored
+    assert srv["reg"].key_for(laptop.token)["id"] == laptop.key["id"] and srv["reg"].key_for(laptop.token + "x") is None
 
 
 def test_backups_older_than_the_limit_are_deleted_so_forgetting_reaches_them(tmp_path, srv):
@@ -207,36 +310,6 @@ def test_backups_older_than_the_limit_are_deleted_so_forgetting_reaches_them(tmp
 
 
 # -- the viewer on the server (docs/interfaces/VIEWER.md) ------------------------------------
-
-def http(srv, method, path, headers=None):
-    """One request, without following redirects. Returns (status, headers, body)."""
-    import http.client
-    import urllib.parse
-    c = http.client.HTTPConnection(urllib.parse.urlsplit(srv["url"]).netloc, timeout=10)
-    c.request(method, path, headers=headers or {})
-    r = c.getresponse()
-    return r.status, r.headers, r.read()
-
-
-def set_cookies(headers):
-    return {k: v for h in headers.get_all("Set-Cookie") or [] for k, v in signin.cookies(h).items()}
-
-
-def sign_in(srv, github_id=OWNER):
-    """Sign in through GitHub as the page does. Returns (status, the session cookie or None)."""
-    import urllib.parse
-    _, h, _ = http(srv, "GET", "/signin")
-    state = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["state"][0]
-    code, h, _ = http(srv, "GET", f"/signin/github?code={github_id}&state={state}",
-                      {"Cookie": f"{signin.STATE_COOKIE}={set_cookies(h)[signin.STATE_COOKIE]}"})
-    return code, set_cookies(h).get(signin.SESSION_COOKIE) or None
-
-
-def owner_session(srv):
-    code, session = sign_in(srv)
-    assert code == 302 and session
-    return {"id": f"github:{OWNER}"}, session
-
 
 def view(srv, path, session, body=None, origin=None):
     """One viewer request as the page makes it. Returns (status, reply)."""
@@ -276,8 +349,7 @@ def test_a_session_opens_its_own_accounts_minds_in_the_viewer_and_a_key_never_op
     assert view(srv, "/api/status?mind=will", "not-a-session")[0] == 401
     code, status = view(srv, "/api/status?mind=ash", session)
     assert code == 200 and status["mind"] == "ash" and set(status["minds"]) == {"will", "ash"} and status["can_change"]
-    with pytest.raises(remote.Unreachable, match="401"):
-        remote.call({"url": srv["url"], "token": session}, "whoami", {})
+    assert bearer(srv, session) == 401
     assert session.encode() not in (srv["home"] / "control.db").read_bytes()
 
 
@@ -324,8 +396,7 @@ def test_a_person_creates_and_revokes_from_the_viewer_and_every_change_to_the_ac
     assert view(srv, "/api/minds", session, {"name": "link"})[0] == 400
     code, account = view(srv, "/api/revoke", session, {"key": laptop.key["id"]})
     assert code == 200 and srv["reg"].key_for(laptop.token) is None
-    with pytest.raises(remote.Unreachable, match="401"):
-        remote.call({"url": srv["url"], "token": laptop.token}, "whoami", {})
+    assert bearer(srv, laptop.token) == 401
     said = [e["what"] for e in account["history"]]
     assert any("Created the mind 'link'" in w for w in said)
     assert any(f"Approved key {laptop.key['id']}" in w for w in said)
@@ -334,14 +405,14 @@ def test_a_person_creates_and_revokes_from_the_viewer_and_every_change_to_the_ac
 
 def test_what_background_work_left_for_one_account_is_never_told_to_another(tmp_path, monkeypatch, srv, repo):
     """docs/primitives/ACCOUNT.md: nothing done in one account can reach another account's minds."""
-    theirs = srv["reg"].open_account(7, "user7")
-    srv["reg"].add_mind(theirs["id"], "sam")
-    sam_key, sam_token = srv["reg"].add_key(mind_of(srv, "sam", theirs), agent="claude-code", machine="desk")
+    desk = tmp_path / "desk"
+    connected(srv, desk, "Claude Code on desk", github_id=7)
+    theirs = srv["reg"].account_called("user7")
     srv["app"].behind(theirs["id"]).add("drawing facts failed (sam's secret reason)")
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
     laptop()
     assert "sam's secret reason" not in (hook("SessionStart", session_id="s1", cwd=str(repo)) or "")
-    out = remote.call({"url": srv["url"], "token": sam_token}, "session-start", {"session": "s2", "place": None})
+    out = remote.call(remote.configured(desk), "session-start", {"session": "s2", "place": None})
     assert "sam's secret reason" in out["text"]
 
 
@@ -450,9 +521,8 @@ def hermes_on(tmp_path, srv, name, *, mind="ash", session="h1", context="primary
     """A Hermes on its own machine, connected to the server through its own key."""
     from tapestry.hosts import hermes
     from tests.test_hermes import toy_factory
-    key, token = srv["reg"].add_key(mind_of(srv, mind), agent="ash", machine=name)
     home = tmp_path / f"hermes-{name}"
-    remote.connect(home / "tapestry", srv["url"], token)
+    key = srv["reg"].key(connected(srv, home / "tapestry", f"Ash (Hermes) on {name}", mind=mind)["id"])
     p = hermes.TapestryProvider(encoder_factory=toy_factory)
     p.initialize(session, hermes_home=str(home), platform="cli", agent_context=context)
     p.key, p.home = key, home
@@ -556,10 +626,206 @@ def test_hermes_on_a_server_that_cant_be_reached_is_memory_unavailable_never_emp
     home = tmp_path / "hermes"
     monkeypatch.setenv("HERMES_HOME", str(home))
     (home / "tapestry").mkdir(parents=True)
-    (home / "tapestry" / "remote.json").write_text(json.dumps({"url": "http://127.0.0.1:9", "token": "tap_x"}))
+    (home / "tapestry" / "remote.json").write_text(json.dumps(UNREACHABLE))
     p = hermes.TapestryProvider()
     assert p.is_available()
     p.initialize("h1", hermes_home=str(home), platform="cli")
     assert "MEMORY UNAVAILABLE" in p.system_prompt_block()
     assert p.prefetch("Where are Sam's hives?").startswith("[MEMORY UNAVAILABLE")
     assert "couldn't be reached" in json.loads(p.handle_tool_call("tapestry_recall", {"query": "hives"}))["error"]
+
+
+# -- sign-in and keys (docs/interfaces/SIGN_IN.md, docs/primitives/KEY.md) ---------------------
+
+def ask_as(srv, name="Claude Desktop", software_id=None):
+    """A newly registered MCP client asks for a key. Returns where the browser goes, and how to
+    finish the exchange once it comes back."""
+    import base64
+    import hashlib
+    import secrets
+    redirect = "http://localhost:9999/callback"
+    code, _, body = http(srv, "POST", "/register", {"Content-Type": "application/json"}, json.dumps({
+        "redirect_uris": [redirect], "client_name": name, "grant_types": ["authorization_code", "refresh_token"],
+        "token_endpoint_auth_method": "none", **({"software_id": software_id} if software_id else {})}))
+    assert code == 201, body
+    client = json.loads(body)
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    ask = "/authorize?" + urllib.parse.urlencode({
+        "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect, "state": "xyz",
+        "code_challenge": challenge, "code_challenge_method": "S256", "scope": "tapestry",
+        "resource": f"{srv['url']}/mcp"})
+
+    def exchange(location):
+        got = urllib.parse.parse_qs(urllib.parse.urlsplit(location).query)
+        code, _, body = http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                             urllib.parse.urlencode({"grant_type": "authorization_code", "code": got["code"][0],
+                                                     "redirect_uri": redirect, "client_id": client["client_id"],
+                                                     "code_verifier": verifier, "resource": f"{srv['url']}/mcp"}))
+        assert code == 200, body
+        return json.loads(body)
+    return ask, exchange
+
+
+def test_a_key_comes_to_exist_only_when_the_accounts_person_approves_it(srv):
+    _, session = owner_session(srv)
+    before = srv["reg"].keys()
+    ask, _ = ask_as(srv)
+    _, _, request = approval_page(srv, session, ask)
+    code, _, _ = http(srv, "POST", "/approve", {"Origin": srv["url"], "Content-Type": "application/x-www-form-urlencoded"},
+                      urllib.parse.urlencode({"request": request, "decision": "approve", "mind": "will"}))
+    assert code == 401
+    code, h, _ = decide(srv, session, request, decision="decline", mind="will")
+    back = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)
+    assert code == 302 and back["error"] == ["access_denied"] and "code" not in back
+    assert srv["reg"].keys() == before
+
+
+def test_approving_a_key_for_a_new_mind_creates_that_mind_in_their_account(tmp_path, srv):
+    who = connected(srv, tmp_path / "laptop", "Claude Code on laptop", mind="new", new_name="link")
+    assert who["mind"] == "link" and "link" in [m["name"] for m in srv["reg"].minds(srv["owner"]["id"])]
+    said = [e["what"] for e in srv["reg"].history(srv["owner"]["id"])]
+    assert any("Created the mind 'link'" in w for w in said) and any(f"Approved key {who['id']}" in w for w in said)
+
+
+def test_a_person_with_no_mind_or_one_approves_without_choosing_a_mind(tmp_path, srv):
+    _, session = sign_in(srv, github_id=7)
+    pages = []
+    for machine_name in ("laptop", "desktop"):
+        ask, exchange = ask_as(srv, f"Claude Code on {machine_name}", software_id="tapestry")
+        _, page, request = approval_page(srv, session, ask)
+        pages.append(page)
+        code, h, _ = decide(srv, session, request, **submitted(page))
+        assert code == 302, page
+        exchange(h["Location"])
+    minds = srv["reg"].minds(srv["reg"].account_called("user7")["id"])
+    assert [m["name"] for m in minds] == ["user7"]
+    assert {k["mind"] for k in srv["reg"].keys(minds[0]["account_id"])} == {"user7"}
+    assert all(" required" not in page for page in pages)
+    _, owners_page, _ = approval_page(srv, owner_session(srv)[1], ask_as(srv)[0])
+    assert " required" in owners_page   # two minds: the owner chooses
+
+
+def test_the_approval_never_promises_more_is_remembered_than_the_host_can_send(srv):
+    _, session = owner_session(srv)
+    sends = lambda page: __import__("re").search(r'data-sends="(\w+)"', page)[1]
+    assert sends(approval_page(srv, session, ask_as(srv, "Claude Code on laptop", software_id="tapestry")[0])[1]) \
+        == "conversations"
+    assert sends(approval_page(srv, session, ask_as(srv, "Claude Desktop")[0])[1]) == "tools"
+
+
+def test_what_the_host_is_given_goes_to_the_host_alone(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/SIGN_IN.md and docs/primitives/KEY.md: the host holds a key, never the model."""
+    _, session = owner_session(srv)
+    ask, exchange = ask_as(srv)
+    _, page, request = approval_page(srv, session, ask)
+    code, h, answer = decide(srv, session, request, mind="will")
+    tokens = exchange(h["Location"])
+    code_given = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)["code"][0]
+    for secret in (code_given, tokens["access_token"], tokens["refresh_token"]):
+        assert secret not in page and secret.encode() not in answer
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    laptop()
+    kept = held(tmp_path / "machine-laptop")
+    shown = hook("SessionStart", session_id="s1", cwd=str(repo)) + json.dumps(tool(repo, "s1", "tapestry_recall", query="x"))
+    assert kept["access_token"] not in shown and kept["refresh_token"] not in shown
+    assert remote.config_file(tmp_path / "machine-laptop").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_request_lapses_unless_approved_in_time(srv):
+    import sqlite3
+    _, session = owner_session(srv)
+    ask, _ = ask_as(srv)
+    _, _, request = approval_page(srv, session, ask)
+    with sqlite3.connect(srv["home"] / "control.db") as db:
+        db.execute("UPDATE oauth_requests SET expires_at = 0")
+    code, h, _ = decide(srv, session, request, mind="will")
+    assert code == 400 and "Location" not in h and srv["reg"].keys() == []
+    assert http(srv, "GET", f"/approve?request={request}", {"Cookie": f"{signin.SESSION_COOKIE}={session}"})[0] == 400
+
+
+def test_another_sites_page_cant_approve_or_decline_for_the_person(srv):
+    _, session = owner_session(srv)
+    ask, _ = ask_as(srv)
+    _, _, request = approval_page(srv, session, ask)
+    for decision in ("approve", "decline"):
+        code, h, _ = decide(srv, session, request, origin="https://elsewhere.example", decision=decision, mind="will")
+        assert code == 403 and "Location" not in h
+    assert srv["reg"].keys() == [] and srv["reg"].request(request)
+
+
+def test_the_approval_shows_and_reaches_only_the_signed_in_persons_minds(srv):
+    _, theirs = sign_in(srv, github_id=7)
+    ask, _ = ask_as(srv)
+    _, page, request = approval_page(srv, theirs, ask)
+    assert 'value="ash"' not in page and 'value="will"' not in page
+    code, h, again = decide(srv, theirs, request, mind="ash")
+    assert code == 200 and "Location" not in h and srv["reg"].keys() == []
+
+
+def test_an_agent_renews_its_key_without_the_person_and_only_until_it_is_revoked(tmp_path, monkeypatch, srv, repo):
+    import sqlite3
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    laptop()
+    first = held(tmp_path / "machine-laptop")
+    with sqlite3.connect(srv["home"] / "control.db") as db:
+        db.execute("UPDATE oauth_tokens SET expires_at = 0 WHERE kind = 'access'")
+    assert "MEMORY UNAVAILABLE" not in hook("SessionStart", session_id="s1", cwd=str(repo))
+    renewed = held(tmp_path / "machine-laptop")
+    assert renewed["refresh_token"] != first["refresh_token"] and srv["reg"].key_for(renewed["access_token"])
+    used_again = http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                      urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": first["refresh_token"],
+                                              "client_id": first["client_id"]}))
+    assert used_again[0] == 400
+    srv["reg"].revoke(laptop.key["id"])
+    with sqlite3.connect(srv["home"] / "control.db") as db:
+        db.execute("UPDATE oauth_tokens SET expires_at = 0 WHERE kind = 'access'")
+    assert hook("SessionStart", session_id="s2", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
+
+
+def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/HOOKS.md: connecting a host needs no command, and until the person approves,
+    the session is one that can't reach its mind."""
+    home = tmp_path / "new-machine"
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    asked = []
+    monkeypatch.setattr(cc, "connect_in_background", asked.append)
+    assert hook("SessionStart", session_id="s1", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
+    assert asked == [srv["url"]]
+    assert hook("UserPromptSubmit", session_id="s1", cwd=str(repo), prompt="where does atlas deploy?").startswith(
+        "[MEMORY UNAVAILABLE")
+    assert not (home / "minds").exists()
+    connected(srv, home, "Claude Code on new-machine", mind="will")
+    assert "MEMORY UNAVAILABLE" not in hook("SessionStart", session_id="s2", cwd=str(repo))
+    assert asked == [srv["url"]]
+
+
+def test_any_mcp_host_reaches_the_tools_through_sign_in(srv):
+    """docs/interfaces/HOOKS.md: any MCP host can connect to the tools directly, without hooks."""
+    import anyio
+    import httpx2
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    _, session = owner_session(srv)
+    ask, exchange = ask_as(srv)
+    _, _, request = approval_page(srv, session, ask)
+    _, h, _ = decide(srv, session, request, mind="ash")
+    token = exchange(h["Location"])["access_token"]
+    key = srv["reg"].key_for(token)
+
+    async def use():
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_, \
+                Client(streamable_http_client(f"{srv['url']}/mcp", http_client=http_)) as client:
+            names = {t.name for t in (await client.list_tools()).tools}
+            saved = await client.call_tool("tapestry_note", {"content": "Sam keeps bees.", "source": "user", "topics": []})
+            await client.call_tool("tapestry_recall", {"query": "Sam keeps bees?"})
+            return names, json.loads(saved.content[0].text)
+    names, saved = anyio.run(use)
+    assert "tapestry_recall" in names and "saved" in saved
+    ash = served(srv, "ash").mind
+    assert ash.db.execute("SELECT via FROM evidence WHERE memory_id=?", (saved["saved"],)).fetchall() == [(key["id"],)]
+    assert ash.db.execute("SELECT count(*) FROM episodes").fetchone()[0] == 0
+    assert ash.db.execute("SELECT count(*) FROM recalled").fetchone()[0] == 0
+    assert served(srv, "will").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
+    assert http(srv, "POST", "/mcp", {"Content-Type": "application/json"}, b"{}")[0] == 401

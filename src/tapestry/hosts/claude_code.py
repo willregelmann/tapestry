@@ -133,9 +133,26 @@ def save_open_topics(cwd: str | None, session: str | None, names: list[str]) -> 
     served.OpenTopics(home() / "state" / "open").save(session, project_topic(cwd), names)
 
 
+SERVER_OPTION = "CLAUDE_PLUGIN_OPTION_SERVER"
+
+
 def server() -> dict | None:
-    """The server this machine reaches its mind on, or None when the mind is on this machine."""
-    return remote.configured(home())
+    """The server this machine reaches its mind on, or None when the mind is on this machine. A
+    server chosen in the plugin's settings that this machine holds no key for yet is one it can't
+    reach until the person approves it (docs/interfaces/HOOKS.md)."""
+    if srv := remote.configured(home()):
+        return srv
+    url = (os.environ.get(SERVER_OPTION) or _plugin_option("server")).strip().rstrip("/")
+    return {"url": url, "why": f"this machine isn't approved on {url} yet: a page to approve it opens in the browser"
+                               f" when a session starts (or run `tapestry connect {url}`)"} if url else None
+
+
+def connect_in_background(url: str) -> None:
+    """Start asking the server for a key, in a process of its own that opens the approval page
+    and waits for the person. Only one waits at a time (`remote.connect`)."""
+    subprocess.Popen([sys.executable, "-m", "tapestry.cli", "connect", url, "--quiet"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
 
 
 def place_description(cwd: str | None) -> str | None:
@@ -199,6 +216,8 @@ def on_session_start(inp: dict) -> dict:
     gaps = [unrecorded.notice(ledger().take())]
     srv = server()
     if srv:
+        if "home" not in srv:
+            connect_in_background(srv["url"])
         try:
             text = remote.call(srv, "session-start", _where(inp), timeout=25)["text"]
         except remote.Unreachable as e:
@@ -301,21 +320,27 @@ def on_session_end(inp: dict) -> None:
     return None
 
 
-def _follow_current_setting() -> None:
-    """A hook carries the plugin settings its session started with, and the owner may have changed
-    them since, to pause drawing say. Background work follows the setting as it is now, read from
-    Claude Code's own settings, so a session left open from before can't act on an old choice."""
+def _plugin_option(option: str) -> str:
+    """One of the plugin's settings as it stands now in Claude Code's own settings, or "" when unset.
+    The tool server, unlike a hook, isn't handed the settings, so this is how both see the same."""
     path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
     try:
         configs = json.loads(path.read_text()).get("pluginConfigs") or {}
     except (OSError, ValueError, AttributeError):
-        return
+        return ""
     for name, config in configs.items():
         if name.split("@")[0] == "tapestry" and isinstance(config, dict):
-            chosen = (config.get("options") or {}).get("judge")
-            if isinstance(chosen, str) and chosen:
-                os.environ[judge.PLUGIN_JUDGE] = chosen
-            return
+            chosen = (config.get("options") or {}).get(option)
+            return chosen if isinstance(chosen, str) else ""
+    return ""
+
+
+def _follow_current_setting() -> None:
+    """A hook carries the plugin settings its session started with, and the owner may have changed
+    them since, to pause drawing say. Background work follows the setting as it is now, read from
+    Claude Code's own settings, so a session left open from before can't act on an old choice."""
+    if chosen := _plugin_option("judge"):
+        os.environ[judge.PLUGIN_JUDGE] = chosen
 
 
 def _is_host_memory(file_path: str) -> bool:

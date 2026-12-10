@@ -823,7 +823,7 @@ async function loadAccount(r) {
     h("div", { class: "meta" }, m.name, m.name !== MIND ? h("button", { class: "linkish", style: "margin-left:auto",
       onclick: () => { MIND = m.name; store.set("picked", null); state.picked = new Set(); start(); } }, "Open") : null),
     ...(m.keys.length ? m.keys.map((k) => h("div", { class: `says${k.revoked_at ? " undone" : ""}` },
-      `${k.id} · ${k.agent} on ${k.machine} · ${k.access === "write" ? "reads and writes" : "reads only"}`
+      `${k.id} · ${k.name} · ${k.access === "write" ? "reads and writes" : "reads only"}`
         + (k.revoked_at ? ` · revoked ${stamp(k.revoked_at)}` : ""),
       k.revoked_at ? null : h("button", { class: "linkish", style: "margin-left:8px", onclick: async () => {
         const out = await api("/api/revoke", { key: k.id });

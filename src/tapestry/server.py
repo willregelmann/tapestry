@@ -1,13 +1,15 @@
 """The Tapestry server: one place that serves minds, each owned by one account
 (docs/primitives/ACCOUNT.md). Anyone who signs in with GitHub has an account here.
 
-Machines reach a mind here with a token, one per agent per machine, made with
-`tapestry server key add` (docs/primitives/KEY.md). The server keeps only a hash of each token.
-A key names one mind, and every turn and evidence entry written through it names the key.
+An agent on a machine reaches a mind here through a key, which exists only once the account's
+person approves it at sign-in (docs/primitives/KEY.md, docs/interfaces/SIGN_IN.md). The server is
+the OAuth authorization server its clients use (`tapestry.signin`): a key is one approval, and the
+access and refresh tokens a client holds for it are kept here only as hashes. A key names one mind,
+and every turn and evidence entry written through it names the key.
 
-Every hook and every tool a session uses is a POST to /v1/<what> with the token as a bearer:
+Every hook and every tool a session uses is a POST to /v1/<what> with an access token as a bearer:
 
-    whoami         the key's agent, machine, mind and access
+    whoami         the key's name, mind and access
     session-start  what a session starts with                       {session, place, place_description}
     before-turn    recall for a prompt                              {session, place, prompt}
     turns          add turns to the session's episode               {session, place, turns: [{key, source, text, ts}]}
@@ -18,12 +20,15 @@ Each mind is used by one request at a time, so writes never contend. A read-only
 requests run with the store refusing writes. Background work runs here, where the mind lives
 (docs/interfaces/JOBS.md), one run at a time, after a session ends.
 
+Any MCP host can reach the same tools at /mcp with an access token (`tapestry.app`), and gets
+the tools only: nothing from its conversations reaches an episode.
+
 A person reaches their own minds here through the viewer (docs/interfaces/VIEWER.md), at `/`,
-signed in with their GitHub account (`tapestry.signin`), and manages them there
-(docs/interfaces/COMMANDS.md). A session opens only its account's minds in the viewer, and a key
-only what its agent does:
+signed in with their GitHub account, and manages them there (docs/interfaces/COMMANDS.md). A session
+opens only its account's minds in the viewer, and a key only what its agent does:
 
     GET  /signin, /signin/github    sign in with GitHub, which ends in a session cookie
+    GET  /approve?request=…         approve a client that asked for a key (POST to decide)
     POST /signout                   end the session
     GET  /api/account               the account's minds, their keys, and its history
     POST /api/minds {name}          create a mind
@@ -35,7 +40,6 @@ only what its agent does:
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import logging
 import secrets
@@ -44,12 +48,10 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import parse_qs, urlsplit
 
-from tapestry import jobs, served, signin, tools, unrecorded, viewer
+from tapestry import jobs, served, tools, unrecorded, viewer
 from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
@@ -66,10 +68,24 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS minds (
     id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), name TEXT NOT NULL,
     path TEXT NOT NULL, created_at REAL NOT NULL, UNIQUE (account_id, name));
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY, info TEXT NOT NULL, registered_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_requests (
+    id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES oauth_clients(client_id),
+    params TEXT NOT NULL, expires_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS keys (
-    n INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, mind_id TEXT NOT NULL REFERENCES minds(id),
-    agent TEXT NOT NULL, machine TEXT NOT NULL, access TEXT NOT NULL CHECK (access IN ('read', 'write')),
-    created_at REAL NOT NULL, revoked_at REAL);
+    n INTEGER PRIMARY KEY, client_id TEXT NOT NULL REFERENCES oauth_clients(client_id),
+    mind_id TEXT NOT NULL REFERENCES minds(id), name TEXT NOT NULL,
+    access TEXT NOT NULL CHECK (access IN ('read', 'write')), created_at REAL NOT NULL, revoked_at REAL);
+-- Codes and tokens are kept only as hashes. A refresh token has no end of its own: it lasts as
+-- long as its key (docs/primitives/KEY.md), and is replaced each time it is used.
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    hash TEXT PRIMARY KEY, key_n INTEGER NOT NULL REFERENCES keys(n), params TEXT NOT NULL,
+    expires_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    key_n INTEGER NOT NULL REFERENCES keys(n), scopes TEXT NOT NULL, resource TEXT,
+    expires_at REAL, used_at REAL);
 CREATE TABLE IF NOT EXISTS sessions (
     hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id),
     started_at REAL NOT NULL, ends_at REAL NOT NULL);
@@ -157,18 +173,22 @@ class Registry:
 
     def add_mind(self, account_id: int, name: str, path: str | None = None) -> dict:
         """A mind for the account: a new one in the server's home, or a mind file brought in."""
+        with self._db() as db:
+            self._new_mind(db, account_id, name, path)
+        return self.mind(account_id, name)
+
+    def _new_mind(self, db, account_id: int, name: str, path: str | None = None):
         if not NAME.match(name):
             raise ValueError(f"a mind's name is lowercase letters, digits, '.', '_' or '-', not {name!r}")
         mind_id = "m_" + secrets.token_hex(8)
         where = Path(path).expanduser().resolve() if path else self.home / "minds" / f"{mind_id}.db"
-        with self._db() as db:
-            try:
-                db.execute("INSERT INTO minds (id, account_id, name, path, created_at) VALUES (?, ?, ?, ?, ?)",
-                           (mind_id, account_id, name, str(where), time.time()))
-            except sqlite3.IntegrityError:
-                raise ValueError(f"there is already a mind called {name!r}") from None
-            self._record(db, account_id, f"Brought in the mind {name!r}" if path else f"Created the mind {name!r}")
-        return self.mind(account_id, name)
+        try:
+            db.execute("INSERT INTO minds (id, account_id, name, path, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (mind_id, account_id, name, str(where), time.time()))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"there is already a mind called {name!r}") from None
+        self._record(db, account_id, f"Brought in the mind {name!r}" if path else f"Created the mind {name!r}")
+        return db.execute("SELECT * FROM minds WHERE id=?", (mind_id,)).fetchone()
 
     # -- keys -------------------------------------------------------------------
 
@@ -177,11 +197,11 @@ class Registry:
         if row is None:
             return None
         k = dict(row)
-        return {"id": f"k{k.pop('n')}", **{x: k[x] for x in ("mind_id", "agent", "machine", "access",
-                                                              "created_at", "revoked_at")},
-                "mind": k["name"], "account_id": k["account_id"], "path": k["path"], "hash": k["hash"]}
+        return {"id": f"k{k['n']}", **{x: k[x] for x in ("mind_id", "name", "access", "client_id",
+                                                          "created_at", "revoked_at")},
+                "mind": k["mind_name"], "account_id": k["account_id"], "path": k["path"]}
 
-    _KEYS = ("SELECT keys.*, minds.name, minds.account_id, minds.path FROM keys"
+    _KEYS = ("SELECT keys.*, minds.name AS mind_name, minds.account_id, minds.path FROM keys"
              " JOIN minds ON minds.id = keys.mind_id")
 
     def keys(self, account_id: int | None = None) -> list[dict]:
@@ -190,36 +210,136 @@ class Registry:
                 db.execute(self._KEYS + " WHERE minds.account_id=? ORDER BY keys.n", (account_id,))
             return [self._key(r) for r in rows]
 
-    def add_key(self, mind: dict, *, agent: str, machine: str, read_only: bool = False) -> tuple[dict, str]:
-        """A new key to one mind, and its token, which is shown this once and never kept."""
-        token = "tap_" + secrets.token_urlsafe(32)
-        access = "read" if read_only else "write"
+    def key(self, key_id: str) -> dict | None:
+        """A live key by its id. Read each time, so a revoke takes effect on the next request."""
         with self._db() as db:
-            n = db.execute("INSERT INTO keys (hash, mind_id, agent, machine, access, created_at)"
-                           " VALUES (?, ?, ?, ?, ?, ?)",
-                           (_hash(token), mind["id"], agent, machine, access, time.time())).lastrowid
-            self._record(db, mind["account_id"],
-                         f"Approved key k{n}: {agent} on {machine} may {access} {mind['name']!r}")
-            return self._key(db.execute(self._KEYS + " WHERE keys.n=?", (n,)).fetchone()), token
+            k = self._key(db.execute(self._KEYS + " WHERE keys.n=?", (int(key_id.lstrip("k") or 0),)).fetchone())
+        return k if k and not k["revoked_at"] else None
 
     def revoke(self, key_id: str, account_id: int | None = None) -> dict:
-        """Revoke a key: one of this account's, or any here when no account is named."""
+        """Revoke a key: one of this account's, or any here when no account is named. Every token
+        it was given stops working with it."""
         key = next((k for k in self.keys(account_id) if k["id"] == key_id), None)
         if key is None:
             raise KeyError(f"no key {key_id!r}")
         if not key["revoked_at"]:
             with self._db() as db:
                 db.execute("UPDATE keys SET revoked_at=? WHERE n=?", (time.time(), int(key_id[1:])))
-                self._record(db, key["account_id"], f"Revoked key {key_id} ({key['agent']} on {key['machine']}"
-                                                    f" to {key['mind']!r})")
+                self._record(db, key["account_id"], f"Revoked key {key_id} ({key['name']} to {key['mind']!r})")
         return next(k for k in self.keys(account_id) if k["id"] == key_id)
 
     def key_for(self, token: str) -> dict | None:
-        """The live key this token belongs to. Read each time, so a revoke takes effect on the
-        next request (docs/primitives/KEY.md)."""
+        """The live key an access token was given for (docs/primitives/KEY.md)."""
         with self._db() as db:
-            k = self._key(db.execute(self._KEYS + " WHERE keys.hash=?", (_hash(token),)).fetchone())
-        return k if k and not k["revoked_at"] else None
+            row = db.execute("SELECT key_n FROM oauth_tokens WHERE hash=? AND kind='access' AND used_at IS NULL"
+                             " AND expires_at > ?", (_hash(token), time.time())).fetchone()
+        return self.key(f"k{row[0]}") if row else None
+
+    # -- clients asking for a key (docs/interfaces/SIGN_IN.md) -----------------------
+
+    def add_client(self, client_id: str, info: str) -> None:
+        with self._db() as db:
+            db.execute("INSERT INTO oauth_clients VALUES (?, ?, ?)", (client_id, info, time.time()))
+
+    def client(self, client_id: str) -> str | None:
+        with self._db() as db:
+            row = db.execute("SELECT info FROM oauth_clients WHERE client_id=?", (client_id,)).fetchone()
+        return row[0] if row else None
+
+    def add_request(self, client_id: str, params: str, lifetime: float) -> str:
+        """A client's request for a key, waiting for the person to approve it. It lapses unless
+        approved in time; lapsed requests are dropped as each new one comes."""
+        request = secrets.token_urlsafe(24)
+        now = time.time()
+        with self._db() as db:
+            db.execute("DELETE FROM oauth_requests WHERE expires_at <= ?", (now,))
+            db.execute("INSERT INTO oauth_requests VALUES (?, ?, ?, ?)", (request, client_id, params, now + lifetime))
+        return request
+
+    def request(self, request: str) -> tuple[str, str] | None:
+        """The client and parameters of a request still waiting, or None once it has lapsed."""
+        with self._db() as db:
+            row = db.execute("SELECT client_id, params FROM oauth_requests WHERE id=? AND expires_at > ?",
+                             (request, time.time())).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def decline(self, request: str) -> str | None:
+        """Drop a request. Returns its parameters, or None if it had already gone."""
+        with self._db() as db:
+            row = db.execute("SELECT params FROM oauth_requests WHERE id=?", (request,)).fetchone()
+            db.execute("DELETE FROM oauth_requests WHERE id=?", (request,))
+        return row[0] if row else None
+
+    def approve(self, request: str, account: dict, *, name: str, mind: str | None = None,
+                new_mind: str | None = None, read_only: bool = False) -> tuple[dict, str]:
+        """The account's person approves a request: the only way a key comes to exist. The key
+        reaches one of their minds, or a new one, made here, as the approval makes the key.
+        Returns the key and the request's parameters. Raises LookupError when the request has
+        lapsed and ValueError when the mind can't be had; either way nothing is made."""
+        access = "read" if read_only else "write"
+        with self._db() as db:
+            row = db.execute("SELECT client_id, params FROM oauth_requests WHERE id=? AND expires_at > ?",
+                             (request, time.time())).fetchone()
+            if row is None:
+                raise LookupError("that request has lapsed: start again from the agent's machine")
+            if new_mind is not None:
+                target = self._new_mind(db, account["id"], new_mind)
+            else:
+                target = db.execute("SELECT * FROM minds WHERE account_id=? AND name=?",
+                                    (account["id"], mind or "")).fetchone()
+                if target is None:
+                    raise ValueError("choose one of your minds, or a new one")
+            db.execute("DELETE FROM oauth_requests WHERE id=?", (request,))
+            n = db.execute("INSERT INTO keys (client_id, mind_id, name, access, created_at) VALUES (?, ?, ?, ?, ?)",
+                           (row["client_id"], target["id"], name, access, time.time())).lastrowid
+            self._record(db, account["id"], f"Approved key k{n}: {name} may {access} {target['name']!r}")
+            return self._key(db.execute(self._KEYS + " WHERE keys.n=?", (n,)).fetchone()), row["params"]
+
+    # -- what a client holds for its key --------------------------------------------
+
+    def add_code(self, code: str, key: dict, params: str, lifetime: float) -> None:
+        with self._db() as db:
+            db.execute("INSERT INTO oauth_codes VALUES (?, ?, ?, ?)",
+                       (_hash(code), int(key["id"][1:]), params, time.time() + lifetime))
+
+    def code(self, code: str) -> tuple[dict, str, float] | None:
+        """The live key, parameters and end of a code not yet used."""
+        with self._db() as db:
+            row = db.execute("SELECT key_n, params, expires_at FROM oauth_codes WHERE hash=? AND expires_at > ?",
+                             (_hash(code), time.time())).fetchone()
+        key = self.key(f"k{row[0]}") if row else None
+        return (key, row[1], row[2]) if key else None
+
+    def use_code(self, code: str) -> bool:
+        """A code is used once: True for the one use that takes it."""
+        with self._db() as db:
+            return db.execute("DELETE FROM oauth_codes WHERE hash=?", (_hash(code),)).rowcount == 1
+
+    def issue(self, key: dict, scopes: list[str], resource: str | None, lifetime: float) -> tuple[str, str]:
+        """A new access token, lasting `lifetime`, and a refresh token that lasts as long as the key."""
+        access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        with self._db() as db:
+            n, scope = int(key["id"][1:]), " ".join(scopes)
+            db.executemany("INSERT INTO oauth_tokens (hash, kind, key_n, scopes, resource, expires_at)"
+                           " VALUES (?, ?, ?, ?, ?, ?)",
+                           [(_hash(access), "access", n, scope, resource, time.time() + lifetime),
+                            (_hash(refresh), "refresh", n, scope, resource, None)])
+        return access, refresh
+
+    def token(self, token: str, kind: str) -> dict | None:
+        """A token not yet used up, with its live key, scopes, resource and end."""
+        with self._db() as db:
+            row = db.execute("SELECT * FROM oauth_tokens WHERE hash=? AND kind=? AND used_at IS NULL"
+                             " AND (expires_at IS NULL OR expires_at > ?)", (_hash(token), kind, time.time())).fetchone()
+        key = self.key(f"k{row['key_n']}") if row else None
+        return {"key": key, "scopes": row["scopes"].split(), "resource": row["resource"],
+                "expires_at": row["expires_at"]} if key else None
+
+    def use_refresh(self, token: str) -> bool:
+        """A refresh token is used once: True for the one use that takes it."""
+        with self._db() as db:
+            return db.execute("UPDATE oauth_tokens SET used_at=? WHERE hash=? AND kind='refresh' AND used_at IS NULL",
+                              (time.time(), _hash(token))).rowcount == 1
 
     # -- sessions in the viewer ---------------------------------------------------
 
@@ -257,9 +377,8 @@ class Served:
 
 class Server:
     def __init__(self, home: Path, *, encode: Callable | None = None, model_tag: str | None = None,
-                 background: bool = True, signin: signin.SignIn | None = None) -> None:
+                 background: bool = True) -> None:
         self.home = home
-        self.signin = signin
         self.registry = Registry(home)
         self._encode, self._model_tag = encode, model_tag
         self._minds: dict[str, Served] = {}
@@ -352,8 +471,7 @@ class Server:
         keys = self.registry.keys(account["id"])
         return {"login": account["login"],
                 "minds": [{"name": m["name"],
-                           "keys": [{k: key[k] for k in ("id", "agent", "machine", "access", "created_at",
-                                                         "revoked_at")}
+                           "keys": [{k: key[k] for k in ("id", "name", "access", "created_at", "revoked_at")}
                                     for key in keys if key["mind_id"] == m["id"]]}
                           for m in self.registry.minds(account["id"])],
                 "history": self.registry.history(account["id"])}
@@ -388,8 +506,12 @@ class Server:
         key = self.registry.key_for(token) if token else None
         if key is None:
             return 401, {"error": "this token isn't a live key on this server"}
+        return self.handle_key(key, what, body)
+
+    def handle_key(self, key: dict, what: str, body: dict) -> tuple[int, dict]:
+        """One request through a live key, to the one mind it reaches."""
         if what == "whoami":
-            return 200, {k: key[k] for k in ("id", "mind", "agent", "machine", "access")}
+            return 200, {k: key[k] for k in ("id", "mind", "name", "access")}
         handler = getattr(self, "_" + what.replace("-", "_"), None)
         if handler is None:
             return 404, {"error": f"no such request: {what}"}
@@ -415,8 +537,7 @@ class Server:
             served.ensure_place(s.mind, place, body.get("place_description"))
         text = served.session_start(
             s.mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
-            attached=f"{s.name!r} on a Tapestry server, through key {key['id']}"
-                     f" ({key['agent']} on {key['machine']})",
+            attached=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
             notices=[jobs.behind_notice(self.behind(s.account_id).take()),
                      jobs.waiting_notice(s.mind, self.account_home(s.account_id))],
             read_only=not writes)
@@ -447,11 +568,15 @@ class Server:
         return {"ended": body["session"]}
 
     def _tool(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
+        """One tool call. A host with hooks names its session, whose episode records what was
+        recalled; a host that reaches only the tools names a conversation instead, which keeps
+        its open topics and has no episode."""
         session, place = body.get("session"), body.get("place")
+        conversation = session or body.get("conversation")
         opened = self.open_topics(s.account_id)
-        sess = tools.Session(s.mind, opened.get(session, place), place=place,
+        sess = tools.Session(s.mind, opened.get(conversation, place), place=place,
                              episode=s.mind.episode(session, place) if (session and writes) else None,
-                             on_change=lambda names: opened.save(session, place, names))
+                             on_change=lambda names: opened.save(conversation, place, names))
         text = sess.call(body.get("name") or "", body.get("arguments") or {})
         if not writes and '"error"' in text and "readonly" in text:
             text = json.dumps({"error": "this key reads only; nothing was changed"})
@@ -471,103 +596,3 @@ class Server:
             logger.info("background work on %s: %s", s.id, out)
         self._jobs[s.id] = threading.Thread(target=run, name=f"tapestry-jobs-{s.id}", daemon=True)
         self._jobs[s.id].start()
-
-
-def http_server(app: Server, host: str = "127.0.0.1", port: int = 8650) -> ThreadingHTTPServer:
-    class Handler(BaseHTTPRequestHandler):
-        # The request line's query is left out: a sign-in's code and state travel in it.
-        def log_request(self, code="-", size="-"):
-            logger.info("%s %s %s", self.command, urlsplit(self.path).path, code)
-
-        def log_message(self, fmt, *args):
-            logger.info("%s %s", self.address_string(), fmt % args)
-
-        def _reply(self, code: int, body: dict | bytes, kind: str = "application/json",
-                   extra: list[tuple[str, str]] = ()) -> None:
-            data = body if isinstance(body, bytes) else json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(data)))
-            for k, v in [*viewer.headers().items(), *extra]:
-                self.send_header(k, v)
-            self.end_headers()
-            self.wfile.write(data)
-
-        def _token(self) -> str | None:
-            auth = self.headers.get("Authorization") or ""
-            return auth[7:] if auth.startswith("Bearer ") else None
-
-        def _session(self) -> str | None:
-            return signin.cookies(self.headers.get("Cookie")).get(signin.SESSION_COOKIE)
-
-        def _signin(self, path: str, q: dict) -> None:
-            if app.signin is None:
-                return self._reply(503, {"error": "sign-in isn't set up on this server: it needs TAPESTRY_BASE_URL,"
-                                         " TAPESTRY_GITHUB_CLIENT_ID and TAPESTRY_GITHUB_CLIENT_SECRET"})
-            if path == "/signin":
-                where, state = app.signin.start()
-                return self._reply(302, b"", "text/plain", [("Location", where), ("Set-Cookie", state)])
-            gone = ("Set-Cookie", signin.cookie(signin.STATE_COOKIE, "", 0))
-            try:
-                who = app.signin.finish(q.get("code", ""), q.get("state", ""),
-                                          signin.cookies(self.headers.get("Cookie")).get(signin.STATE_COOKIE))
-            except signin.Refused as e:
-                logger.info("sign-in refused: %s", e)
-                page = (f"<!doctype html><title>Tapestry</title><p>{html.escape(str(e))}</p>"
-                        f'<p><a href="/signin">Sign in with GitHub</a></p>').encode()
-                return self._reply(403, page, "text/html; charset=utf-8", [gone])
-            session = app.registry.add_session(app.registry.open_account(*who), signin.SESSION_LIFETIME)
-            self._reply(302, b"", "text/plain", [("Location", "/"), gone,
-                        ("Set-Cookie", signin.cookie(signin.SESSION_COOKIE, session, signin.SESSION_LIFETIME))])
-
-        def _view(self, method: str, body: dict) -> None:
-            url = urlsplit(self.path)
-            q = {k: v[-1] for k, v in parse_qs(url.query).items()}
-            try:
-                code, out = app.view(self._session(), method, url.path, q, body)
-            except Exception as e:
-                logger.exception("viewer request %s failed", url.path)
-                code, out = 500, {"error": f"the mind couldn't be read ({type(e).__name__}: {e}); nothing was changed"}
-            self._reply(code, out)
-
-        def do_GET(self):
-            url = urlsplit(self.path)
-            path = url.path
-            if path == "/v1/health":
-                return self._reply(200, {"ok": True})
-            if path in ("/signin", "/signin/github"):
-                return self._signin(path, {k: v[-1] for k, v in parse_qs(url.query).items()})
-            if path == "/":
-                return self._reply(200, viewer.page(), "text/html; charset=utf-8")
-            if path.startswith("/api/"):
-                return self._view("GET", {})
-            self._reply(404, {"error": "not found"})
-
-        def do_POST(self):
-            path = urlsplit(self.path).path
-            try:
-                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-                if not isinstance(body, dict):
-                    raise ValueError("a request's body is a JSON object")
-            except ValueError as e:
-                return self._reply(400, {"error": f"{e}; nothing was changed"})
-            if path == "/signout" or path.startswith("/api/"):
-                if app.signin and not app.signin.same_site(self.headers.get("Origin")):
-                    return self._reply(403, {"error": "only this server's own pages change a mind; nothing was changed"})
-            if path == "/signout":
-                if session := self._session():
-                    app.registry.end_session(session)
-                return self._reply(200, {"signed_out": True}, extra=[
-                    ("Set-Cookie", signin.cookie(signin.SESSION_COOKIE, "", 0))])
-            if path.startswith("/api/"):
-                return self._view("POST", body)
-            if not path.startswith("/v1/"):
-                return self._reply(404, {"error": "not found"})
-            try:
-                code, out = app.handle(self._token(), path[4:], body)
-            except Exception as e:
-                logger.exception("request %s failed", self.path)
-                code, out = 500, {"error": f"{type(e).__name__}: {e}; nothing was changed"}
-            self._reply(code, out)
-
-    return ThreadingHTTPServer((host, port), Handler)
