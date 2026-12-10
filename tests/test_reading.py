@@ -296,3 +296,24 @@ def test_the_owner_has_files_read_into_a_topic_and_says_when_one_is_gone(tmp_pat
     m = Mind(path, encode=toy_encode, model_tag=embed.MODEL_TAG)
     assert m.memories(["bees"]) == [] and len(m.memories(["bees"], superseded=True)) == 1
     m.close()
+
+
+def test_a_command_for_a_mind_on_a_server_says_it_cant_finish_and_changes_nothing(tmp_path, monkeypatch, capsys):
+    from tapestry import cli, embed
+    from tapestry.hosts import claude_code as cc
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    monkeypatch.setenv(cc.SERVER_OPTION, "https://memory.example.org")
+    cc.mind_path().parent.mkdir(parents=True)
+    left = Mind(cc.mind_path(), encode=toy_encode, model_tag=embed.MODEL_TAG)   # a copy from before connecting
+    left.topic("bees", "How to keep bees.")
+    left.close()
+    before = cc.mind_path().read_bytes()
+    (tmp_path / "hives.md").write_text("# Keeping bees\n\nA Langstroth hive has movable frames.\n")
+    for argv in (["read", str(tmp_path / "hives.md"), "--topic", "bees"], ["read", "--gone", "https://example.org/a"],
+                 ["redraw", "--all", "--yes"], ["knodule", "list"]):
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(argv)
+        assert stopped.value.code != 0 and "memory.example.org" in capsys.readouterr().err
+    assert cc.mind_path().read_bytes() == before

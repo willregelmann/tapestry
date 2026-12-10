@@ -386,16 +386,14 @@ def _detach(args) -> int:
 def _knodule(args) -> int:
     """Publish, mount or remove a knodule (docs/interfaces/COMMANDS.md, docs/capabilities/SHARE.md).
     Each says what it would do and asks before doing it."""
-    from tapestry import embed, share
-    from tapestry.hosts import claude_code as cc
+    from tapestry import share
     from tapestry.knodule import Invalid, Knodule
-    from tapestry.mind import Mind
     need = {"list": 0, "publish": 2, "mount": 1, "remove": 1}[args.verb]
     if len(args.what) != need:
         print(f"tapestry knodule {args.verb}: expected {need} argument(s)", file=sys.stderr)
         return 2
     ask = lambda q: args.yes or input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
-    mind = Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG) if args.mind else cc.open_mind()
+    mind = _mind_at(args)[1]()
     try:
         if args.verb == "list":
             for k in share.mounted(mind) or []:
@@ -504,14 +502,20 @@ def _read(args) -> int:
 
 
 def _mind_at(args):
-    """Where a command's mind keeps its lock, and how to open it: --mind, or the Claude Code user's."""
+    """Where an owner command's mind keeps its lock, and how to open it: --mind, or the Claude Code
+    user's. These commands act on a mind file, so when the user's mind is on a server they refuse
+    rather than change the copy left on this machine."""
     from pathlib import Path
     from tapestry import embed
     from tapestry.hosts import claude_code as cc
     from tapestry.mind import Mind
     if args.mind:
-        home = Path(args.state or Path(args.mind).parent)
+        home = Path(getattr(args, "state", "") or Path(args.mind).parent)
         open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
+    elif srv := cc.server():
+        print(f"tapestry {args.cmd}: this machine's mind is on {srv['url']}, and this command only acts on a mind"
+              " file, so nothing was changed. Run it with --mind where the mind's file is.", file=sys.stderr)
+        raise SystemExit(1)
     else:
         home, open_mind = cc.home(), cc.open_mind
     home.mkdir(parents=True, exist_ok=True)
