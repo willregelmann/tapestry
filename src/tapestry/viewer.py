@@ -148,13 +148,15 @@ class Viewer:
         b = self.mind.belief(m["id"], now)
         return {"id": m["id"], "content": m["content"], "topics": m["topics"] or [GENERAL],
                 "learned": render.learned(m["created_at"]), "created_at": m["created_at"],
-                "superseded_by": m["superseded_by"], "volatility": m["volatility"],
+                "superseded_by": m["superseded_by"], "withdrawn": m["withdrawn_at"] is not None,
+                "volatility": m["volatility"],
                 "belief": _belief(b, now)}
 
     def _brief(self, memory_id: int, now: float) -> dict:
         m = self.mind.memory(memory_id)
         return {"id": memory_id, "content": m["content"], "topics": m["topics"] or [GENERAL],
-                "superseded_by": m["superseded_by"], "belief": _belief(self.mind.belief(memory_id, now), now)}
+                "superseded_by": m["superseded_by"], "withdrawn": m["withdrawn_at"] is not None,
+                "belief": _belief(self.mind.belief(memory_id, now), now)}
 
     def _led(self, strengths: dict[int, float], now: float) -> list[dict]:
         return [{**self._brief(i, now), "strength": round(s, 3)}

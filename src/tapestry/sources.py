@@ -144,6 +144,32 @@ def _title(html: str, fallback: str) -> str:
     return " ".join(unescape(m.group(1)).split()) if m else fallback
 
 
+def markdown(text: str, fallback: str) -> dict:
+    """A Markdown document as its title and its sections under its headings, nested headings named
+    with the ones above them, so a passage says where in the document it sits. Fenced code is never
+    taken for a heading. Raises Unreadable when it says nothing."""
+    title, trail, buf, out, fence = "", [], [], [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        m = None if fence else re.match(r"(#{1,4})\s+(.*?)\s*#*\s*$", line)
+        if m is None:
+            buf.append(line)
+            continue
+        if "".join(buf).strip():
+            out.append((" > ".join(trail), "\n".join(buf).strip()))
+        buf, level = [], len(m.group(1))
+        if level == 1 and not title:
+            title = m.group(2)
+        trail = trail[:level - 1] + [m.group(2)]
+    if "".join(buf).strip():
+        out.append((" > ".join(trail), "\n".join(buf).strip()))
+    found = _split(out)
+    if not found:
+        raise Unreadable(f"nothing readable in {fallback}")
+    return {"title": title or fallback, "sections": found}
+
+
 def read(url: str) -> dict:
     url = url.strip()
     if not re.match(r"https?://", url):

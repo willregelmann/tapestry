@@ -49,7 +49,7 @@ class _Whole:
 
     def __init__(self, mind: "Mind") -> None:
         rows = mind.db.execute("SELECT id, content, created_at, volatility, embedding FROM memories"
-                               " WHERE superseded_by IS NULL AND embedding IS NOT NULL ORDER BY id").fetchall()
+                               " WHERE superseded_by IS NULL AND withdrawn_at IS NULL AND embedding IS NOT NULL ORDER BY id").fetchall()
         self.ids = [r[0] for r in rows]
         self.at = {i: n for n, i in enumerate(self.ids)}
         self.text = {r[0]: r[1] for r in rows}

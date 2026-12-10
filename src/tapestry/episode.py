@@ -46,16 +46,18 @@ class Episode:
         return self.kind == "reading"
 
     @classmethod
-    def read(cls, mind: "Mind", session_id: str, *, address: str, title: str, topic: str | None,
+    def read(cls, mind: "Mind", session_id: str | None, *, address: str, title: str, topic: str | None,
              passages: list[tuple[str, str]], place: str | None = None, at: float | None = None) -> "Episode":
-        """A source the agent chose, read now: its passages, said by the source, and closed at
-        once. Asking for the same source twice in one session gives the one reading."""
-        if not session_id:
-            raise ValueError("a reading is asked for in a session, and this one has no id")
+        """A source read now, asked for by the agent in a session or by the owner with none: its
+        passages, said by the source, and closed at once. Asking for the same source twice in one
+        session gives the one reading. Each time the owner asks is a reading of its own, and words
+        that haven't changed since the source was last read are never drawn again."""
         if not passages:
             raise ValueError(f"nothing was read from {address}")
         at = time.time() if at is None else at
-        rid = "reading:" + hashlib.sha256(f"{session_id}\0{address}".encode()).hexdigest()[:24]
+        texts = [f"{heading}\n{text}" if heading else text for heading, text in passages]
+        asked = session_id or f"owner\0{at!r}"
+        rid = "reading:" + hashlib.sha256(f"{asked}\0{address}".encode()).hexdigest()[:24]
         db = mind.db
         with db:
             db.execute("BEGIN IMMEDIATE")
@@ -64,8 +66,7 @@ class Episode:
                 " VALUES (?,?,?,?,'reading',?,?,?,?)", (rid, place, at, at, address, title, topic, session_id)).rowcount
             if fresh:
                 db.executemany("INSERT OR IGNORE INTO turns(episode, key, source, text, ts, via) VALUES (?,?,?,?,?,?)",
-                               [(rid, f"{rid}:{n}", SOURCE, f"{heading}\n{text}" if heading else text, at, mind.via)
-                                for n, (heading, text) in enumerate(passages, 1)])
+                               [(rid, f"{rid}:{n}", SOURCE, text, at, mind.via) for n, text in enumerate(texts, 1)])
         return cls._load(mind, rid)
 
     @classmethod
@@ -123,7 +124,7 @@ class Episode:
         """The current memories that were in mind from `start` to `end`."""
         return [r[0] for r in self.mind.db.execute(
             "SELECT DISTINCT r.memory_id FROM recalled r JOIN memories m ON m.id = r.memory_id"
-            " WHERE r.episode=? AND r.ts BETWEEN ? AND ? AND m.superseded_by IS NULL",
+            " WHERE r.episode=? AND r.ts BETWEEN ? AND ? AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL",
             (self.id, start, end))]
 
     def noted_this_moment(self) -> list[int]:
@@ -132,6 +133,12 @@ class Episode:
         return [r[0] for r in self.mind.db.execute(
             "SELECT memory_id FROM evidence WHERE kind='observe' AND episode=? AND ts>?",
             (self.id, last if last is not None else float("-inf")))]
+
+
+def passage(text: str) -> str:
+    """The digest one passage of a source is known by, so a later reading can tell whether its words
+    changed (docs/primitives/EPISODE.md)."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def words_of(mind: "Mind", memory_id: int) -> list[dict]:

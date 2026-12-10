@@ -6,7 +6,8 @@ Episodes live in tapestry.episode and are never read by recall.
 
 Rules this module enforces:
 - Memory content is never edited. A newer memory supersedes an older one, and
-  the older stays in history, never served as current.
+  the older stays in history, never served as current. So does a memory only sources
+  said once none of them says it any more: it is withdrawn.
 - Every memory is born with evidence naming its source.
 - Remembering the same thing twice is idempotent.
 - Every association is born with a fact (docs/primitives/ASSOCIATION.md): one is made only in
@@ -40,7 +41,7 @@ from tapestry import belief
 
 Encode = Callable[[list[str]], np.ndarray]
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # Match bands, carried over from mnemonic's measured corpus (BANDS.md) until
 # Stage 0's harness says otherwise. They describe topical match, never truth.
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS memories (
     key             TEXT NOT NULL UNIQUE,      -- idempotency key
     created_at      REAL NOT NULL,             -- when it was learned
     superseded_by   INTEGER REFERENCES memories(id),
+    withdrawn_at    REAL,                      -- when the last source that said it stopped
     embedding       BLOB,
     embedding_model TEXT,
     volatility      TEXT
@@ -128,7 +130,7 @@ CREATE TABLE IF NOT EXISTS evidence (
     id          INTEGER PRIMARY KEY,
     memory_id   INTEGER NOT NULL REFERENCES memories(id),
     kind        TEXT NOT NULL CHECK (kind IN
-                  ('observe','confirm','contradict','supersede','file','unfile')),
+                  ('observe','confirm','contradict','supersede','withdraw','file','unfile')),
     source      TEXT NOT NULL,
     reliability REAL,
     strength    REAL NOT NULL DEFAULT 1.0,
@@ -162,6 +164,16 @@ CREATE TABLE IF NOT EXISTS turns (
     ts      REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS turns_episode ON turns(episode, seq);
+-- What each source said each time it was read, by its passages' digests, kept after the
+-- readings themselves have gone (docs/primitives/EPISODE.md). `source` is its address's digest.
+CREATE TABLE IF NOT EXISTS source_readings (
+    source   TEXT NOT NULL,
+    address  TEXT NOT NULL,
+    episode  TEXT,
+    at       REAL NOT NULL,
+    passages TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS source_readings_source ON source_readings(source, at);
 -- Which memories were recalled into an episode, and when.
 CREATE TABLE IF NOT EXISTS recalled (
     episode   TEXT NOT NULL REFERENCES episodes(id),
@@ -221,7 +233,7 @@ class Forgotten:
 class Redrawn:
     episodes: list[str]   # the conversations to draw again
     taken: list[int]      # the memories drawn from them, which go
-    restored: list[int] = field(default_factory=list)  # superseded by one of those, current again
+    restored: list[int] = field(default_factory=list)  # superseded by one of those or withdrawn by them, current again
     confirmations: int = 0  # times drawing them confirmed a memory drawn or noted elsewhere
 
 
@@ -299,9 +311,13 @@ class Mind:
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='namespaces' AND type='table'").fetchone():
             from tapestry import migrate
             migrate.to_topics_and_episodes(self)
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='memories'").fetchone():
+            _withdrawable(self.db)
         self.db.executescript(_SCHEMA)
         self.db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
                         (str(SCHEMA_VERSION),))
+        self.db.execute("UPDATE meta SET value=? WHERE key='schema_version' AND CAST(value AS INTEGER) < ?",
+                        (str(SCHEMA_VERSION), SCHEMA_VERSION))
         # The key a session reached this mind through (docs/primitives/KEY.md): set by whatever
         # serves the mind for the length of one request, and written on every entry and turn.
         for table in ("evidence", "turns"):
@@ -398,7 +414,7 @@ class Mind:
         filed: dict[str, set[int]] = {}
         for name, mid in self.db.execute(
                 "SELECT t.name, m.id FROM topics t JOIN memory_topics mt ON mt.topic_id = t.id"
-                " JOIN memories m ON m.id = mt.memory_id AND m.superseded_by IS NULL"):
+                " JOIN memories m ON m.id = mt.memory_id AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL"):
             filed.setdefault(name, set()).add(mid)
         return [{"name": n, "description": d,
                  "memories": len(set().union(*(ids for f, ids in filed.items() if within(f, n))))}
@@ -425,7 +441,7 @@ class Mind:
         rows = self.db.execute(
             "SELECT m.id, t.name, m.embedding, m.embedding_model FROM memories m"
             " JOIN memory_topics x ON x.memory_id = m.id JOIN topics t ON t.id = x.topic_id"
-            " WHERE m.superseded_by IS NULL").fetchall()
+            " WHERE m.superseded_by IS NULL AND m.withdrawn_at IS NULL").fetchall()
         if not rows:
             return []
         if any(r[3] != self._model_tag or r[2] is None for r in rows):
@@ -447,12 +463,13 @@ class Mind:
 
     def general_size(self) -> int:
         """How many current memories live in the general topic."""
-        return self.db.execute("SELECT count(*) FROM memories m WHERE m.superseded_by IS NULL AND NOT EXISTS"
+        return self.db.execute("SELECT count(*) FROM memories m WHERE m.superseded_by IS NULL AND m.withdrawn_at IS NULL AND NOT EXISTS"
                                " (SELECT 1 FROM memory_topics x WHERE x.memory_id = m.id)").fetchone()[0]
 
     def memories(self, topics: Iterable[str], *, superseded: bool = False) -> list[dict]:
         """The memories filed in any of `topics` or under them, where GENERAL names the general
-        topic itself, oldest first. Superseded ones only when asked for, and always marked."""
+        topic itself, oldest first. Superseded and withdrawn ones only when asked for, and always
+        marked."""
         names = list(dict.fromkeys(topics))
         named = self._within(n for n in names if n != GENERAL)
         where = []
@@ -463,7 +480,7 @@ class Mind:
                          f" WHERE x.memory_id = m.id AND x.topic_id IN ({','.join('?' * len(named))}))")
         if not where:
             return []
-        current = "" if superseded else " AND m.superseded_by IS NULL"
+        current = "" if superseded else " AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL"
         return self._memories(f"({' OR '.join(where)}){current}", named)
 
     def memory(self, memory_id: int) -> dict:
@@ -475,12 +492,12 @@ class Mind:
 
     def _memories(self, where: str, params: list) -> list[dict]:
         cur = self.db.execute(
-            "SELECT m.id, m.content, m.created_at, m.superseded_by, m.volatility,"
+            "SELECT m.id, m.content, m.created_at, m.superseded_by, m.withdrawn_at, m.volatility,"
             " (SELECT group_concat(t.name, char(31)) FROM memory_topics x JOIN topics t ON t.id = x.topic_id"
             "  WHERE x.memory_id = m.id)"
             f" FROM memories m WHERE {where} ORDER BY m.created_at, m.id", params)
-        return [{"id": i, "content": c, "created_at": at, "superseded_by": by, "volatility": v,
-                 "topics": sorted(t.split(chr(31))) if t else []} for i, c, at, by, v, t in cur]
+        return [{"id": i, "content": c, "created_at": at, "superseded_by": by, "withdrawn_at": w, "volatility": v,
+                 "topics": sorted(t.split(chr(31))) if t else []} for i, c, at, by, w, v, t in cur]
 
     def file(self, memory_id: int, topic: str, *, source: str,
              at: float | None = None) -> None:
@@ -516,7 +533,7 @@ class Mind:
                  superseded_by_judgment_of: str | None = None,
                  volatility: str | None = None, associate: Iterable[int] = (),
                  drawn_from: Iterable[str] = (), reasoner: str | None = None,
-                 cites: str | None = None) -> int:
+                 cites: str | None = None, says_as: str | None = None) -> int:
         """Record a memory with its first evidence. Returns its id.
 
         `topics` files it; none means the general topic. Idempotent: the same
@@ -528,7 +545,7 @@ class Mind:
         builds on is the writer's judgment; linking is fixed (docs/primitives/ASSOCIATION.md).
         `drawn_from` names the episode turns it was drawn from. `cites` names a source that was
         read, where it is found and when, so the evidence still says so once the episode has gone
-        (docs/primitives/EVIDENCE.md).
+        (docs/primitives/EVIDENCE.md), and `says_as` which of its passages said it (says()).
 
         Deciding that a new memory replaces `supersedes` is a judgment, and the
         supersede evidence names whoever made it (`superseded_by_judgment_of`),
@@ -558,7 +575,8 @@ class Mind:
                 "INSERT INTO memories(id, content, key, created_at, embedding, embedding_model, volatility)"
                 " VALUES (?,?,?,?,?,?,?)",
                 (nid, content, key, at, _pack(vec), self._model_tag, volatility)).lastrowid
-            self._evidence(mid, "observe", source, episode=episode, ts=at, reasoner=reasoner, note=cites)
+            self._evidence(mid, "observe", source, episode=episode, ts=at, reasoner=reasoner, note=cites,
+                           trigger=says_as)
             for tid, name in topic_ids:
                 self._file(mid, tid, name, source, at, episode)
             for other in links:
@@ -649,10 +667,11 @@ class Mind:
 
     def confirm(self, memory_id: int, *, source: str, at: float | None = None,
                 episode: str | None = None, reasoner: str | None = None,
-                drawn_from: Iterable[str] = (), cites: str | None = None) -> None:
+                drawn_from: Iterable[str] = (), cites: str | None = None, says_as: str | None = None) -> None:
         """Record that something outside the mind confirmed a memory (docs/primitives/EVIDENCE.md).
-        `drawn_from` names the episode turns that said it again, and `cites` a source read."""
-        self._outside_evidence("confirm", memory_id, source, at, episode, reasoner, drawn_from, cites)
+        `drawn_from` names the episode turns that said it again, `cites` a source read, and
+        `says_as` which of its passages said it."""
+        self._outside_evidence("confirm", memory_id, source, at, episode, reasoner, drawn_from, cites, says_as)
 
     def contradict(self, memory_id: int, *, source: str, at: float | None = None,
                    episode: str | None = None) -> None:
@@ -661,9 +680,10 @@ class Mind:
         self._outside_evidence("contradict", memory_id, source, at, episode, None, ())
 
     def _outside_evidence(self, kind: str, memory_id: int, source: str, at, episode, reasoner,
-                          drawn_from: Iterable[str], cites: str | None = None) -> None:
-        if self.superseded_by(memory_id) is not None:
-            raise ValueError(f"memory {memory_id} was superseded; it is no longer being checked")
+                          drawn_from: Iterable[str], cites: str | None = None, says_as: str | None = None) -> None:
+        if not self.current(memory_id):
+            why = "superseded" if self.superseded_by(memory_id) is not None else "withdrawn"
+            raise ValueError(f"memory {memory_id} was {why}; it is no longer being checked")
         # docs/primitives/MEMORY.md: repeating a memory is never evidence for it. The agent
         # saying again what was recalled into its conversation is that memory echoed back.
         if (kind == "confirm" and source in ("agent", "inference") and episode is not None
@@ -673,7 +693,7 @@ class Mind:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self._evidence(memory_id, kind, source, ts=time.time() if at is None else at,
-                           episode=episode, reasoner=reasoner, note=cites)
+                           episode=episode, reasoner=reasoner, note=cites, trigger=says_as)
             self.db.executemany("INSERT OR IGNORE INTO drawn_from VALUES (?,?)",
                                 [(memory_id, k) for k in drawn_from])
 
@@ -747,6 +767,8 @@ class Mind:
             f"SELECT DISTINCT memory_id FROM evidence WHERE kind='observe' AND {drawn}", eps))
         restored = sorted(r[0] for r in self.db.execute(
             f"SELECT id FROM memories WHERE superseded_by IN ({','.join('?' * len(taken))})", taken)) if taken else []
+        restored += [r[0] for r in self.db.execute(
+            f"SELECT DISTINCT memory_id FROM evidence WHERE kind='withdraw' AND episode IN ({marks})", eps)]
         confirmations = self.db.execute(
             f"SELECT count(*) FROM evidence WHERE kind='confirm' AND {drawn}"
             f" AND memory_id NOT IN ({','.join('?' * len(taken)) or 'NULL'})", [*eps, *taken]).fetchone()[0]
@@ -768,6 +790,12 @@ class Mind:
                             " AND reasoner IS NOT NULL", plan.episodes)
             self.db.execute(f"DELETE FROM drawn_from WHERE turn_key IN"
                             f" (SELECT key FROM turns WHERE episode IN ({marks}))", plan.episodes)
+            for m in plan.restored:
+                self.db.execute(f"DELETE FROM evidence WHERE memory_id=? AND kind='withdraw' AND episode IN ({marks})",
+                                (m, *plan.episodes))
+                if not self.db.execute("SELECT 1 FROM evidence WHERE memory_id=? AND kind='withdraw'", (m,)).fetchone():
+                    self.db.execute("UPDATE memories SET withdrawn_at=NULL WHERE id=?", (m,))
+            self.db.execute(f"DELETE FROM source_readings WHERE episode IN ({marks})", plan.episodes)
             self._take(plan.taken, plan.restored, words=False)
             self._took(plan.taken)
             self.db.execute(f"UPDATE episodes SET drawn_through=0 WHERE id IN ({marks})", plan.episodes)
@@ -831,7 +859,7 @@ class Mind:
     def to_judge(self, limit: int = 50) -> list[int]:
         """Current memories no model has compared with their neighbours yet, oldest first."""
         return [r[0] for r in self.db.execute(
-            "SELECT m.id FROM memories m WHERE m.superseded_by IS NULL"
+            "SELECT m.id FROM memories m WHERE m.superseded_by IS NULL AND m.withdrawn_at IS NULL"
             " AND m.id NOT IN (SELECT memory_id FROM judged) ORDER BY m.id LIMIT ?", (limit,))]
 
     def neighbours(self, memory_id: int, *, prompt: str, k: int = 10,
@@ -842,7 +870,7 @@ class Mind:
         if mine is None:
             raise KeyError(f"no memory {memory_id}")
         rows = self.db.execute(
-            "SELECT m.id, m.content, m.embedding, m.embedding_model FROM memories m WHERE m.superseded_by IS NULL"
+            "SELECT m.id, m.content, m.embedding, m.embedding_model FROM memories m WHERE m.superseded_by IS NULL AND m.withdrawn_at IS NULL"
             " AND m.id != ? AND NOT EXISTS (SELECT 1 FROM judgments j WHERE j.prompt = ? AND"
             " ((j.memory_id = m.id AND j.other_id = ?) OR (j.memory_id = ? AND j.other_id = m.id)))",
             (memory_id, prompt, memory_id, memory_id)).fetchall()
@@ -887,7 +915,7 @@ class Mind:
             "SELECT note FROM evidence WHERE memory_id=? AND kind='contradict' AND trigger LIKE 'judge:%'",
             (memory_id,))]
         return [i for i in dict.fromkeys(ids)
-                if self.db.execute("SELECT 1 FROM memories WHERE id=? AND superseded_by IS NULL", (i,)).fetchone()]
+                if self.db.execute("SELECT 1 FROM memories WHERE id=? AND superseded_by IS NULL AND withdrawn_at IS NULL", (i,)).fetchone()]
 
     def superseded_by(self, memory_id: int) -> int | None:
         """The memory that replaced this one, or None if it is current. KeyError if unknown."""
@@ -895,6 +923,73 @@ class Mind:
         if row is None:
             raise KeyError(f"no memory {memory_id}")
         return row[0]
+
+    def current(self, memory_id: int) -> bool:
+        """Whether a memory is current: neither superseded nor withdrawn. KeyError if unknown."""
+        row = self.db.execute("SELECT superseded_by IS NULL AND withdrawn_at IS NULL FROM memories WHERE id=?",
+                              (memory_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no memory {memory_id}")
+        return bool(row[0])
+
+    # -- sources ------------------------------------------------------------
+
+    def said_now(self, address: str) -> set[str] | None:
+        """The passages a source said when it was last read, or None if it never was."""
+        return self._said_now(source_of(address))
+
+    def _said_now(self, source: str) -> set[str] | None:
+        row = self.db.execute("SELECT passages FROM source_readings WHERE source=? ORDER BY at DESC, rowid DESC"
+                              " LIMIT 1", (source,)).fetchone()
+        return None if row is None else set(row[0].split())
+
+    def said_by(self, address: str, passages: Iterable[str]) -> list[int]:
+        """The current memories this source gave from any of these passages."""
+        want = set(passages)
+        out = []
+        for mid, trigger in self.db.execute(
+                "SELECT DISTINCT e.memory_id, e.trigger FROM evidence e JOIN memories m ON m.id = e.memory_id"
+                " WHERE e.kind IN ('observe','confirm') AND e.trigger LIKE ? AND m.superseded_by IS NULL"
+                " AND m.withdrawn_at IS NULL ORDER BY e.memory_id", (f"says:{source_of(address)}:%",)):
+            if want & set(trigger.split(":", 2)[2].split(",")) and mid not in out:
+                out.append(mid)
+        return out
+
+    def source_says(self, address: str, passages: Iterable[str], *, at: float | None = None,
+                    episode: str | None = None) -> list[int]:
+        """Record what a source says as of this reading, by its passages, and withdraw every memory
+        only sources said that none of them says any more (docs/primitives/MEMORY.md). No passages
+        means the source is gone. Returns the memories withdrawn."""
+        at = time.time() if at is None else at
+        now = sorted(set(passages))
+        src = source_of(address)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("INSERT INTO source_readings VALUES (?,?,?,?,?)",
+                            (src, address, episode, at, " ".join(now)))
+            gone = [m for m in dict.fromkeys(r[0] for r in self.db.execute(
+                "SELECT e.memory_id FROM evidence e JOIN memories m ON m.id = e.memory_id"
+                " WHERE e.trigger LIKE ? AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL"
+                " ORDER BY e.memory_id", (f"says:{src}:%",))) if not self._still_said(m)]
+            note = f"no longer said by {address}" if now else f"{address} is gone"
+            for m in gone:
+                self.db.execute("UPDATE memories SET withdrawn_at=? WHERE id=?", (at, m))
+                self._evidence(m, "withdraw", "web", episode=episode, ts=at, note=note)
+        return gone
+
+    def _still_said(self, memory_id: int) -> bool:
+        """Whether anything that said this memory still does: a source in its latest reading, or
+        anyone or anything that isn't a source read again, which never takes back what it said."""
+        for source, trigger in self.db.execute(
+                "SELECT source, trigger FROM evidence WHERE memory_id=? AND kind IN ('observe','confirm')",
+                (memory_id,)):
+            if source != "web" or not (trigger or "").startswith("says:"):
+                return True
+            _, src, ds = trigger.split(":", 2)
+            now = self._said_now(src)
+            if now is None or now & set(ds.split(",")):
+                return True
+        return False
 
     def supersedes(self, memory_id: int) -> list[int]:
         """The memories this one replaced."""
@@ -937,7 +1032,7 @@ class Mind:
                 f"SELECT m.id, m.content, m.created_at, m.embedding, m.embedding_model,"
                 f" (SELECT group_concat(t.name, char(31)) FROM memory_topics x"
                 f"  JOIN topics t ON t.id = x.topic_id WHERE x.memory_id = m.id)"
-                f" FROM memories m WHERE m.superseded_by IS NULL AND {visible}",
+                f" FROM memories m WHERE m.superseded_by IS NULL AND m.withdrawn_at IS NULL AND {visible}",
                 params).fetchall()
             if not rows:
                 return []
@@ -1061,12 +1156,41 @@ class Mind:
             return []
         return [r[0] for r in self.db.execute(
             f"SELECT m.id FROM memories_fts f JOIN memories m ON m.id = f.rowid"
-            f" WHERE memories_fts MATCH ? AND m.superseded_by IS NULL AND {visible}"
+            f" WHERE memories_fts MATCH ? AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL AND {visible}"
             f" ORDER BY f.rank LIMIT ?",
             (" OR ".join(f'"{t}"' for t in terms), *params, limit))]
 
     def close(self) -> None:
         self.db.close()
+
+
+def _withdrawable(db: sqlite3.Connection) -> None:
+    """Bring a mind from before withdrawal up to date: memories can be withdrawn, and evidence can
+    say so. A CHECK can't be altered in place, so the evidence table is rebuilt with its rows."""
+    if "withdrawn_at" not in {c[1] for c in db.execute("PRAGMA table_info(memories)")}:
+        db.execute("ALTER TABLE memories ADD COLUMN withdrawn_at REAL")
+    sql = db.execute("SELECT sql FROM sqlite_master WHERE name='evidence' AND type='table'").fetchone()
+    if sql is None or "'withdraw'" in sql[0]:
+        return
+    cols = [c[1] for c in db.execute("PRAGMA table_info(evidence)")]
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DROP TRIGGER IF EXISTS evidence_no_edit")
+        db.execute("ALTER TABLE evidence RENAME TO evidence_before_withdrawal")
+        db.execute(sql[0].replace("'supersede',", "'supersede','withdraw',").replace(
+            "CREATE TABLE evidence", "CREATE TABLE IF NOT EXISTS evidence", 1))
+        db.execute(f"INSERT INTO evidence({','.join(cols)}) SELECT {','.join(cols)} FROM evidence_before_withdrawal")
+        db.execute("DROP TABLE evidence_before_withdrawal")
+
+
+def source_of(address: str) -> str:
+    """The digest a source is known by, whichever reading of it this is."""
+    return hashlib.sha256(address.encode()).hexdigest()[:16]
+
+
+def says(address: str, passages: Iterable[str]) -> str:
+    """How evidence a source gave names which of its passages said it."""
+    return f"says:{source_of(address)}:{','.join(sorted(set(passages)))}"
 
 
 def _faded(strength: float, last_used: float, now: float) -> float:
