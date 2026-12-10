@@ -1,21 +1,40 @@
 """Reaching a mind on a Tapestry server (PLAN.md stage 6).
 
-A machine connected to a server keeps its address and its token in `remote.json` beside its
-own state, readable by its owner alone. Everything the hooks and tools would do to a mind on
-this machine is sent there instead, and the server does it with the same code.
+A machine connected to a server keeps the server's address and what its key gave it, an access
+token and a refresh token, in `remote.json` beside its own state, readable by its owner alone
+(docs/primitives/KEY.md: the host holds a key, never the model). Everything the hooks and tools
+would do to a mind on this machine is sent there instead, and the server does it with the same code.
+
+Connecting is OAuth's authorization-code flow for a native app (RFC 8252): this machine registers
+itself as a client, opens the server's approval page in the browser, and takes the code back on a
+loopback address, with PKCE. An access token that has run out, or is refused, is renewed with the
+refresh token, which the server replaces each time; renewing never asks the person again.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import secrets
+import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Callable
+
+SCOPE = "tapestry"
+SOFTWARE_ID = "tapestry"
+WAIT = 15 * 60          # as long as the server keeps a request waiting for approval
 
 
 class Unreachable(Exception):
-    """The server couldn't be reached, or refused this machine's token. Nothing was done."""
+    """The server couldn't be reached, or refused this machine's key. Nothing was done."""
 
 
 def config_file(home: Path) -> Path:
@@ -24,25 +43,160 @@ def config_file(home: Path) -> Path:
 
 def configured(home: Path) -> dict | None:
     """The server this machine reaches its mind on, or None when the mind is on this machine."""
-    url, token = os.environ.get("TAPESTRY_SERVER"), os.environ.get("TAPESTRY_TOKEN")
-    if url and token:
-        return {"url": url.rstrip("/"), "token": token}
     try:
         c = json.loads(config_file(home).read_text())
-        return {"url": c["url"].rstrip("/"), "token": c["token"]}
-    except (OSError, ValueError, KeyError, TypeError):
+        return {"url": c["url"].rstrip("/"), "home": str(home)} if c.get("refresh_token") else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def connect(home: Path, url: str, token: str) -> dict:
-    """Check the server knows this token, then keep both. Returns what the server says the key is."""
-    who = call({"url": url.rstrip("/"), "token": token}, "whoami", {})
+def _write(home: Path, held: dict) -> None:
     f = config_file(home)
     f.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump({"url": url.rstrip("/"), "token": token}, fh)
-    return who
+    tmp = f.with_name(f.name + ".tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+        json.dump(held, fh)
+    tmp.replace(f)
+
+
+def _lock(home: Path):
+    import fcntl
+    home.mkdir(parents=True, exist_ok=True)
+    fh = open(home / "remote.json.lock", "a")
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    return fh
+
+
+def _post_form(url: str, form: dict, *, timeout: float = 20.0) -> dict:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(form).encode(), method="POST",
+                                 headers={"Content-Type": "application/x-www-form-urlencoded",
+                                          "Accept": "application/json"})
+    return _send(req, url, timeout)
+
+
+def _send(req: urllib.request.Request, where: str, timeout: float) -> dict:
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            said = json.loads(e.read() or b"{}")
+            why = said.get("error_description") or said.get("error") or e.reason
+        except ValueError:
+            why = e.reason
+        raise Unreachable(f"the memory server refused the request ({e.code}: {why})") from e
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise Unreachable(f"the memory server at {where} couldn't be reached "
+                          f"({type(e).__name__}: {getattr(e, 'reason', e)})") from e
+
+
+def _access(home: Path, *, renew: bool = False, timeout: float = 20.0) -> str:
+    """An access token that hasn't run out, renewed when it has (or when `renew` says the server
+    refused it). Renewing is done by one process at a time, and a process that waited uses what
+    the one before it got, since a refresh token works once."""
+    held = json.loads(config_file(home).read_text())
+    if not renew and held.get("expires_at", 0) > time.time() + 30:
+        return held["access_token"]
+    stale = held["access_token"]
+    lock = _lock(home)
+    try:
+        held = json.loads(config_file(home).read_text())
+        if held["access_token"] != stale and held.get("expires_at", 0) > time.time() + 30:
+            return held["access_token"]
+        got = _post_form(held["token_endpoint"], {"grant_type": "refresh_token", "refresh_token": held["refresh_token"],
+                                                   "client_id": held["client_id"], "resource": held["resource"]},
+                         timeout=timeout)
+        held.update(access_token=got["access_token"], refresh_token=got.get("refresh_token", held["refresh_token"]),
+                    expires_at=time.time() + int(got.get("expires_in", 3600)))
+        _write(home, held)
+        return held["access_token"]
+    finally:
+        lock.close()
+
+
+def connect(home: Path, url: str, name: str, *, browse: Callable[[str], object] = webbrowser.open,
+            said: Callable[[str], object] = print, wait: float = WAIT) -> dict:
+    """Ask the server for a key for this machine, named `name`, and keep what it gives once the
+    person approves it in the browser. Returns what the server says the key is."""
+    import fcntl
+    url = url.rstrip("/")
+    home.mkdir(parents=True, exist_ok=True)
+    waiting = open(home / "connecting.lock", "a")
+    try:
+        fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        waiting.close()
+        raise Unreachable("this machine is already waiting for its key to be approved") from None
+    try:
+        return _connect(home, url, name, browse, said, wait)
+    finally:
+        waiting.close()
+
+
+def _connect(home: Path, url: str, name: str, browse: Callable[[str], object], said: Callable[[str], object],
+             wait: float) -> dict:
+    meta = _send(urllib.request.Request(f"{url}/.well-known/oauth-authorization-server"), url, 20.0)
+    got: dict = {}
+    arrived = threading.Event()
+
+    class Back(BaseHTTPRequestHandler):
+        def do_GET(self):
+            q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+            if urllib.parse.urlsplit(self.path).path != "/callback" or arrived.is_set():
+                self.send_response(404)
+                self.end_headers()
+                return
+            got.update(q)
+            arrived.set()
+            page = (b"<!doctype html><title>Tapestry</title><p>This machine has its answer. You can close this tab.</p>")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, *args):
+            pass
+
+    loopback = HTTPServer(("127.0.0.1", 0), Back)
+    threading.Thread(target=loopback.serve_forever, daemon=True).start()
+    try:
+        redirect = f"http://127.0.0.1:{loopback.server_address[1]}/callback"
+        req = urllib.request.Request(meta["registration_endpoint"], method="POST", headers={
+            "Content-Type": "application/json"}, data=json.dumps({
+                "redirect_uris": [redirect], "client_name": name, "software_id": SOFTWARE_ID,
+                "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
+                "token_endpoint_auth_method": "none", "scope": SCOPE}).encode())
+        client = _send(req, url, 20.0)
+        verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(16)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        resource = f"{url}/mcp"
+        ask = meta["authorization_endpoint"] + "?" + urllib.parse.urlencode({
+            "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect, "scope": SCOPE,
+            "code_challenge": challenge, "code_challenge_method": "S256", "state": state, "resource": resource})
+        said(f"Approve this machine in your browser. If no page opened, go to:\n  {ask}")
+        browse(ask)
+        if not arrived.wait(wait):
+            raise Unreachable("nobody approved this machine in time; nothing was connected")
+    finally:
+        loopback.shutdown()
+        loopback.server_close()
+    if got.get("state") != state:
+        raise Unreachable("the answer that came back wasn't for this request; nothing was connected")
+    if "code" not in got:
+        raise Unreachable(f"the key wasn't approved ({got.get('error', 'no answer')}); nothing was connected")
+    tokens = _post_form(meta["token_endpoint"], {
+        "grant_type": "authorization_code", "code": got["code"], "redirect_uri": redirect,
+        "client_id": client["client_id"], "code_verifier": verifier, "resource": resource})
+    lock = _lock(home)
+    try:
+        _write(home, {"url": url, "client_id": client["client_id"], "token_endpoint": meta["token_endpoint"],
+                      "resource": resource, "access_token": tokens["access_token"],
+                      "refresh_token": tokens["refresh_token"],
+                      "expires_at": time.time() + int(tokens.get("expires_in", 3600))})
+    finally:
+        lock.close()
+    return call({"url": url, "home": str(home)}, "whoami", {})
 
 
 def disconnect(home: Path) -> bool:
@@ -55,21 +209,28 @@ def disconnect(home: Path) -> bool:
 
 def call(server: dict, what: str, body: dict, *, timeout: float = 20.0) -> dict:
     """POST one request. Raises Unreachable when it couldn't be made or was refused."""
-    req = urllib.request.Request(
-        f"{server['url']}/v1/{what}", data=json.dumps(body).encode(), method="POST",
-        headers={"Authorization": f"Bearer {server['token']}", "Content-Type": "application/json"})
+    if "home" not in server:
+        raise Unreachable(server.get("why") or "this machine has no key to the memory server")
+    home = Path(server["home"])
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            why = json.loads(e.read() or b"{}").get("error") or e.reason
-        except ValueError:
-            why = e.reason
-        raise Unreachable(f"the memory server refused the request ({e.code}: {why})") from e
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        raise Unreachable(f"the memory server at {server['url']} couldn't be reached "
-                          f"({type(e).__name__}: {getattr(e, 'reason', e)})") from e
+        token = _access(home, timeout=timeout)
+    except (OSError, ValueError, KeyError) as e:
+        raise Unreachable(f"this machine's key couldn't be read ({type(e).__name__}: {e})") from e
+    def send(token: str) -> dict:
+        return _send(urllib.request.Request(
+            f"{server['url']}/v1/{what}", data=json.dumps(body).encode(), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}), server["url"], timeout)
+    try:
+        return send(token)
+    except Unreachable as e:
+        if not (isinstance(e.__cause__, urllib.error.HTTPError) and e.__cause__.code == 401):
+            raise
+    try:
+        token = _access(home, renew=True, timeout=timeout)
+    except Unreachable as e:
+        raise Unreachable(f"the memory server refused this machine's key: it was revoked, or the person"
+                          f" never approved it ({e})") from e
+    return send(token)
 
 
 # -- turns this machine holds until the server can be reached --------------------------------

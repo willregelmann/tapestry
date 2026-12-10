@@ -1,0 +1,173 @@
+"""The server's web application: the OAuth endpoints and sign-in pages (`tapestry.signin`), the tools
+at /mcp for any MCP host, the hooks' API at /v1, and the viewer at / and /api (`tapestry.server`).
+
+Everything here translates HTTP onto `Server` and `Registry`, which hold the rules. Their work is
+synchronous and each mind is used by one request at a time, so it runs in worker threads.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+from urllib.parse import urlsplit
+
+import uvicorn
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp_types import CallToolResult, TextContent
+from mcp_types import Tool as MCPTool
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, Response
+
+from tapestry import tools, viewer
+from tapestry.server import Server
+from tapestry.signin import SCOPE, SESSION_COOKIE, Approvals, GitHub, Pages, cookies
+
+logger = logging.getLogger("tapestry.server")
+
+# What a host that reaches only the tools is told in place of `guide.GUIDE`: it is shown nothing
+# before a prompt, and nothing is drawn from its conversations.
+INSTRUCTIONS = """\
+You have long-term memory, tapestry, reached only through these tools. It keeps facts, not \
+conversations. Nothing from it is shown to you unless you recall it, and nothing is drawn from \
+this conversation afterwards: recall when an answer could depend on what you know about the user \
+or their work, and note what is worth keeping, such as something the user asks you to remember or \
+a correction to something you recalled.
+
+Forgetting is complete and can't be undone, so before anything is forgotten, show the user \
+what would go and wait for them to confirm."""
+
+
+class Tools(MCPServer):
+    """The agent's tools for an MCP host that connects here directly (docs/interfaces/TOOLS.md).
+    They are declared by the JSON schemas every host shares (`tools.SCHEMAS`), which the SDK's
+    decorator can't take, so listing, checking and calling are answered from those. Such a host
+    shows Tapestry no session, so the topics it opens stay open for its key."""
+
+    def __init__(self, server: Server, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.server = server
+        self.schemas = {t["name"]: t for t in tools.SCHEMAS}
+
+    async def list_tools(self) -> list[MCPTool]:
+        return [MCPTool(name=t["name"], description=t["description"], input_schema=t["parameters"])
+                for t in self.schemas.values()]
+
+    def _tool_input_schema(self, name: str) -> dict[str, Any] | None:
+        return (self.schemas.get(name) or {}).get("parameters")
+
+    async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None) -> CallToolResult:
+        token = get_access_token()
+        key = self.server.registry.key(token.subject or "") if token else None
+        if key is None:
+            text = json.dumps({"error": "this connection's key has been revoked; nothing was searched or saved"})
+        else:
+            code, out = await run_in_threadpool(self.server.handle_key, key, "tool",
+                                                {"conversation": key["id"], "name": name, "arguments": arguments})
+            text = out["text"] if code == 200 else json.dumps({"error": f"{out['error']}; nothing was changed"})
+        return CallToolResult(content=[TextContent(type="text", text=text)])
+
+
+def create_app(server: Server, base_url: str, github: GitHub) -> Starlette:
+    base_url = base_url.rstrip("/")
+    resource = f"{base_url}/mcp"
+    registry = server.registry
+    auth = AuthSettings(issuer_url=base_url, resource_server_url=resource, validate_token_resource=True,
+                        client_registration_options=ClientRegistrationOptions(
+                            enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]),
+                        revocation_options=RevocationOptions(enabled=True), required_scopes=[SCOPE])
+    mcp = Tools(server, name="tapestry", instructions=INSTRUCTIONS,
+                auth_server_provider=Approvals(registry, base_url, resource), auth=auth)
+    pages = Pages(registry, github, base_url)
+    for path, methods, handler in (("/signin", ["GET"], pages.start),
+                                   ("/signin/github", ["GET"], pages.github_returned),
+                                   ("/signout", ["POST"], pages.sign_out),
+                                   ("/approve", ["GET"], pages.approval),
+                                   ("/approve", ["POST"], pages.decide)):
+        mcp.custom_route(path, methods)(handler)
+
+    async def health(request: Request) -> Response:
+        return JSONResponse({"ok": True})
+
+    async def page(request: Request) -> Response:
+        return HTMLResponse(viewer.page(), headers=viewer.headers())
+
+    async def view(request: Request) -> Response:
+        """The viewer's JSON. A change is refused unless it comes from this server's own page."""
+        body: dict = {}
+        if request.method == "POST":
+            if not pages.same_site(request.headers.get("origin")):
+                return _json(403, {"error": "only this server's own pages change a mind; nothing was changed"})
+            try:
+                body = json.loads(await request.body() or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError("a request's body is a JSON object")
+            except ValueError as e:
+                return _json(400, {"error": f"{e}; nothing was changed"})
+        session = cookies(request.headers.get("cookie")).get(SESSION_COOKIE)
+        try:
+            code, out = await run_in_threadpool(server.view, session, request.method, request.url.path,
+                                                dict(request.query_params), body)
+        except Exception as e:
+            logger.exception("viewer request %s failed", request.url.path)
+            code, out = 500, {"error": f"the mind couldn't be read ({type(e).__name__}: {e}); nothing was changed"}
+        return _json(code, out)
+
+    async def hook(request: Request) -> Response:
+        """One of the hooks' requests, with an access token as the bearer."""
+        try:
+            body = json.loads(await request.body() or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("a request's body is a JSON object")
+        except ValueError as e:
+            return _json(400, {"error": f"{e}; nothing was changed"})
+        auth = request.headers.get("authorization") or ""
+        token = auth[7:] if auth.startswith("Bearer ") else None
+        try:
+            code, out = await run_in_threadpool(server.handle, token, request.path_params["what"], body)
+        except Exception as e:
+            logger.exception("request %s failed", request.url.path)
+            code, out = 500, {"error": f"{type(e).__name__}: {e}; nothing was changed"}
+        return _json(code, out)
+
+    mcp.custom_route("/v1/health", ["GET"])(health)
+    mcp.custom_route("/v1/{what}", ["POST"])(hook)
+    mcp.custom_route("/", ["GET"])(page)
+    mcp.custom_route("/api/{rest:path}", ["GET", "POST"])(view)
+    host = urlsplit(base_url).netloc
+    app = mcp.streamable_http_app(transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[base_url]))
+    return _logged(app)
+
+
+def _json(code: int, out: dict) -> Response:
+    return JSONResponse(out, status_code=code, headers=viewer.headers())
+
+
+def _logged(app):
+    """Logs each request's method, path and status, never its query: a sign-in's code travels there."""
+    async def logged(scope, receive, send):
+        if scope["type"] != "http":
+            return await app(scope, receive, send)
+        status = {}
+
+        async def sending(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+            await send(message)
+        try:
+            await app(scope, receive, sending)
+        finally:
+            logger.info("%s %s %s", scope["method"], scope["path"], status.get("code", "-"))
+    return logged
+
+
+def listen(app, host: str, port: int) -> uvicorn.Server:
+    """No access log of uvicorn's own: it would record sign-in codes from query strings."""
+    return uvicorn.Server(uvicorn.Config(app, host=host, port=port, proxy_headers=True, forwarded_allow_ips="*",
+                                         log_config=None, access_log=False))

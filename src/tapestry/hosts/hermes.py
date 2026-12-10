@@ -20,7 +20,7 @@ it absorbs so the core never has to:
 
 What a mind does at each moment is `tapestry.served`, the same code the server runs, so a
 mind reached here and a mind reached on a server give a session the same thing. When this
-Hermes is connected to a server (`tapestry connect URL --token T --hermes`, kept in
+Hermes is connected to a server (`tapestry connect URL --hermes`, kept in
 `$HERMES_HOME/tapestry/remote.json`), every moment is a request to it instead, and turns
 go through a local outbox: kept on disk, sent in the background, and held, with the
 session told, while the server can't be reached.

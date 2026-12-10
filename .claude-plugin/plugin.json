@@ -14,6 +14,13 @@
     "mcp"
   ],
   "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "Memory server",
+      "required": false,
+      "default": "",
+      "description": "The address of a Tapestry server to keep this machine's memory on, such as https://tapestry.example.com. The first session after you set it opens a page in your browser to approve this machine, and until you approve it nothing is recalled. Leave it empty to keep memory on this machine."
+    },
     "judge": {
       "type": "string",
       "title": "Which model draws facts",

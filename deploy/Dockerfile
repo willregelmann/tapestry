@@ -13,7 +13,6 @@ ENV TAPESTRY_MODEL_DIR=/opt/tapestry-model \
     PYTHONUNBUFFERED=1
 RUN useradd --system --uid 10001 --home /data tapestry && mkdir -p /data && chown tapestry /data
 USER tapestry
-VOLUME /data
 EXPOSE 8650
 HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8650/v1/health', timeout=3)"
 CMD ["tapestry", "server", "run", "--host", "0.0.0.0", "--port", "8650"]

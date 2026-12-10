@@ -59,7 +59,8 @@ h2:first-child { margin-top: 2px; }
 .working { padding: 6px 8px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
 .working .meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
 .working.undone { opacity: .55; }
-#changes-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+#changes-wrap summary, #account-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+#account-wrap input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .working .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; }
 .topic-sort { margin-left: auto; display: flex; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .topic-sort button.cur { color: var(--ink); text-decoration: none; cursor: default; }
@@ -70,6 +71,7 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--muted);
 textarea { width: 100%; resize: vertical; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .btn { margin-top: 8px; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
 .btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
+a.btn { display: inline-block; text-decoration: none; }
 .hint { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 6px 0 0; }
 #center { position: relative; display: flex; flex-direction: column; }
 .tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
@@ -127,7 +129,7 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
 #acted { font-size: 12.5px; padding: 7px 9px; border-radius: 7px; margin: 0 0 8px; border: 1px solid var(--line); background: var(--bg); white-space: pre-wrap; }
 #acted.err { background: var(--warn-bg); color: var(--warn-ink); }
 #signin { max-width: 420px; margin: 12vh auto; padding: 0 16px; }
-#signin input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+#signout { margin-left: auto; }
 #mind-pick { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; }
 .close { float: right; }
 @media (max-width: 1000px) {
@@ -144,15 +146,14 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
   <select id="mind-pick" hidden aria-label="Mind"></select>
   <span class="mind" id="mind">opening…</span>
   <span class="badge" id="mode" title="Looking never changes the mind. To change what it remembers, ask your agent.">read-only</span>
+  <button class="linkish" id="signout" hidden>Sign out</button>
 </header>
 <div id="notices"></div>
-<form id="signin" hidden>
+<div id="signin" hidden>
   <h2>Sign in</h2>
-  <p class="hint">Paste an owner token. <code>tapestry server owner add</code>, run where the server is, makes one. It stays in this tab only.</p>
-  <input id="token" type="password" autocomplete="off" placeholder="tapo_…">
-  <button class="btn primary" type="submit">Open</button>
-  <p class="hint err" id="signin-why"></p>
-</form>
+  <p class="hint">The minds on this server open to the GitHub account that owns them.</p>
+  <a class="btn primary" href="/signin">Sign in with GitHub</a>
+</div>
 <main>
   <aside>
     <div id="acted" role="status"></div>
@@ -171,6 +172,18 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
       <div id="working"></div>
       <p class="hint">Kept in view by the agent for the topics ticked above. Not memories: nothing here is believed or recalled.</p>
     </div>
+
+    <details id="account-wrap" hidden>
+      <summary>Account</summary>
+      <div class="hint" id="account-who"></div>
+      <div id="account-minds"></div>
+      <form id="new-mind" class="row">
+        <input id="new-mind-name" placeholder="New mind's name, such as link" autocomplete="off">
+        <button class="btn" type="submit">Create</button>
+      </form>
+      <h2>History</h2>
+      <div id="account-history"></div>
+    </details>
 
     <details id="changes-wrap" hidden>
       <summary>Changes the agent made</summary>
@@ -219,13 +232,10 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
 
 <script>
 "use strict";
-// The address `tapestry view` printed carries its token as ?t=. On a server, an owner token comes
-// as #t= (never sent to the server or kept in its logs), or is pasted, and stays in this tab.
-const fromHash = /^#t=([^&]+)/.exec(location.hash);
-if (fromHash) { try { sessionStorage.setItem("tapestry.token", decodeURIComponent(fromHash[1])); } catch {} history.replaceState(null, "", location.pathname + location.search); }
-let TOKEN = new URLSearchParams(location.search).get("t") || (() => { try { return sessionStorage.getItem("tapestry.token") || ""; } catch { return ""; } })();
+// The address `tapestry view` printed carries its token as ?t=. A server signs the owner in with
+// GitHub instead, and its session cookie goes with every request on its own.
+const TOKEN = new URLSearchParams(location.search).get("t") || "";
 let MIND = new URLSearchParams(location.search).get("mind") || "";
-addEventListener("hashchange", () => { if (/^#t=/.test(location.hash)) location.reload(); });
 const $ = (s) => document.querySelector(s);
 const WORDS = ["very likely", "likely", "uncertain", "doubtful"];
 const OPACITY = { "very likely": 1, "likely": 0.78, "uncertain": 0.52, "doubtful": 0.3 };
@@ -250,8 +260,9 @@ async function api(path, body) {
   if (MIND) path += (path.includes("?") ? "&" : "?") + "mind=" + encodeURIComponent(MIND);
   let r;
   try {
-    r = await fetch(path, body === undefined ? { headers: { "X-Tapestry-Token": TOKEN } }
-      : { method: "POST", headers: { "X-Tapestry-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, mind: MIND || undefined }) });
+    const headers = TOKEN ? { "X-Tapestry-Token": TOKEN } : {};
+    r = await fetch(path, body === undefined ? { headers }
+      : { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, mind: MIND || undefined }) });
   }
   catch { throw new Error("the viewer can't be reached. If you started it with /tapestry:view or tapestry view, start it again and use the new address"); }
   let out;
@@ -796,11 +807,40 @@ $("#mind-pick").addEventListener("change", (e) => {
   fill($("#side"), h("p", { class: "placeholder" }, "Pick a memory to see it."));
   start();
 });
-$("#signin").addEventListener("submit", (e) => {
+$("#signout").addEventListener("click", async () => {
+  try { await fetch("/signout", { method: "POST" }); } catch {}
+  location.reload();
+});
+
+// -- the account (on a server) --------------------------------------------------------
+const stamp = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+async function loadAccount(r) {
+  r = r || await api("/api/account");
+  if (r.error) throw new Error(r.error);
+  $("#account-wrap").hidden = false;
+  $("#account-who").textContent = `Signed in with GitHub as ${r.login}.`;
+  fill($("#account-minds"), r.minds.map((m) => h("div", { class: "working" },
+    h("div", { class: "meta" }, m.name, m.name !== MIND ? h("button", { class: "linkish", style: "margin-left:auto",
+      onclick: () => { MIND = m.name; store.set("picked", null); state.picked = new Set(); start(); } }, "Open") : null),
+    ...(m.keys.length ? m.keys.map((k) => h("div", { class: `says${k.revoked_at ? " undone" : ""}` },
+      `${k.id} · ${k.name} · ${k.access === "write" ? "reads and writes" : "reads only"}`
+        + (k.revoked_at ? ` · revoked ${stamp(k.revoked_at)}` : ""),
+      k.revoked_at ? null : h("button", { class: "linkish", style: "margin-left:8px", onclick: async () => {
+        const out = await api("/api/revoke", { key: k.id });
+        if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
+        loadAccount(out);
+      } }, "Revoke")))
+      : [h("div", { class: "says" }, "No agent holds a key to it.")]))));
+  fill($("#account-history"), r.history.map((e) => h("div", { class: "says" }, `${stamp(e.at)} · ${e.what}`)));
+  return r;
+}
+$("#new-mind").addEventListener("submit", async (e) => {
   e.preventDefault();
-  TOKEN = $("#token").value.trim();
-  try { sessionStorage.setItem("tapestry.token", TOKEN); } catch {}
-  start();
+  const name = $("#new-mind-name").value.trim();
+  if (!name) return;
+  const out = await api("/api/minds", { name });
+  if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
+  $("#new-mind-name").value = ""; MIND = name; state.picked = new Set(); start();
 });
 
 // -- try recall ---------------------------------------------------------------------
@@ -852,7 +892,17 @@ $("#topic-filter").addEventListener("input", (e) => { state.topicQuery = e.targe
 
 async function start() {
   try {
+    if (!TOKEN) {
+      const account = await loadAccount();
+      $("#signin").hidden = true; $("main").hidden = false; $("#signout").hidden = false;
+      if (!account.minds.length) {
+        $("#mind").textContent = ""; $("#account-wrap").open = true;
+        return showEmpty("You have no minds here yet. Create one under Account.", false);
+      }
+      if (!account.minds.some((m) => m.name === MIND)) MIND = account.minds[0].name;
+    }
     await loadStatus(); $("#signin").hidden = true; $("main").hidden = false;
+    if (!TOKEN) loadAccount();
     await loadMemories(); loadChanges();
     const linked = /^#m(\d+)$/.exec(location.hash);
     if (linked) select(Number(linked[1]));
@@ -860,7 +910,6 @@ async function start() {
   catch (e) {
     if (e instanceof SignIn) {
       $("main").hidden = true; $("#signin").hidden = false; $("#mind").textContent = "";
-      $("#signin-why").textContent = TOKEN ? "That token isn't a live owner token here." : "";
       return;
     }
     $("#mind").textContent = "couldn't be read"; showEmpty(`The mind couldn't be read: ${e.message}`, true);

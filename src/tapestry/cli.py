@@ -9,9 +9,9 @@
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
     tapestry jobs [--mind DB --state DIR]  run the background jobs once
     tapestry judge-with jev|claude|claude-api|none  choose the model that draws facts
-    tapestry connect URL --token TOKEN  reach this machine's mind on a Tapestry server
+    tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
     tapestry disconnect                use the mind on this machine again
-    tapestry server run [--port N]     serve minds and the viewer (server mind add | key add | owner add | ...)
+    tapestry server run [--port N]     serve minds, sign-in and the viewer (server account | mind | key ...)
     tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, in context, used, still true?
     tapestry redraw (CONVERSATION... | --all) [--mind DB] [--yes]
                                        take back what was drawn from conversations, to draw them again
@@ -65,7 +65,10 @@ def main(argv: list[str] | None = None) -> int:
     rd.add_argument("--yes", action="store_true", help="don't ask before taking anything back")
     cn = sub.add_parser("connect", help="reach this machine's mind on a Tapestry server")
     cn.add_argument("url")
-    cn.add_argument("--token", required=True)
+    cn.add_argument("--name", default="", help="what the key is called, e.g. 'Ash (Hermes) on the pi';"
+                                               " default: the agent and this machine's name")
+    cn.add_argument("--no-browser", action="store_true", help="only print the approval page's address")
+    cn.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     cn.add_argument("--hermes", nargs="?", const="", default=None, metavar="HERMES_HOME",
                     help="connect Hermes' Tapestry instead of Claude Code's (default $HERMES_HOME or ~/.hermes)")
     dc = sub.add_parser("disconnect", help="use the mind on this machine again")
@@ -76,20 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     run = svs.add_parser("run")
     run.add_argument("--host", default="127.0.0.1")
     run.add_argument("--port", type=int, default=8650)
+    svs.add_parser("account", help="the accounts here: one for each GitHub account that signed in")
     ma = svs.add_parser("mind")
     ma.add_argument("verb", choices=["add", "list"])
     ma.add_argument("name", nargs="?")
-    ma.add_argument("--path", default="", help="an existing mind file to serve, instead of a new one")
-    oa = svs.add_parser("owner", help="sign-in tokens for the viewer, which reaches every mind here")
-    oa.add_argument("verb", choices=["add", "list", "revoke"])
-    oa.add_argument("id", nargs="?", help="the owner token to revoke")
-    ka = svs.add_parser("key")
-    ka.add_argument("verb", choices=["add", "list", "revoke"])
+    ma.add_argument("--account", default="", help="the GitHub login of the account it belongs to")
+    ma.add_argument("--path", default="", help="an existing mind file to bring in, instead of a new one")
+    ka = svs.add_parser("key", help="list or revoke keys; a key is made only by its person approving it")
+    ka.add_argument("verb", choices=["list", "revoke"])
     ka.add_argument("id", nargs="?", help="the key to revoke")
-    ka.add_argument("--mind", default="")
-    ka.add_argument("--agent", default="")
-    ka.add_argument("--machine", default="")
-    ka.add_argument("--read-only", action="store_true")
     sm = sub.add_parser("sample", help="rate a few recent highlights: relevant, in context, used, and still true?")
     sm.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
     sm.add_argument("--state", default="", help="where that mind's ratings are kept")
@@ -233,13 +231,18 @@ def main(argv: list[str] | None = None) -> int:
             if held:
                 print(f"{held} turns held for the server weren't sent. Connect again to send them.")
             return 0
+        import socket
+        import webbrowser
+        name = args.name or f"{'Claude Code' if args.hermes is None else 'Hermes'} on {socket.gethostname().split('.')[0]}"
+        quiet = (lambda text: None) if args.quiet else print
         try:
-            who = remote.connect(home, args.url, args.token)
+            who = remote.connect(home, args.url, name, said=quiet,
+                                 browse=(lambda url: None) if args.no_browser else webbrowser.open)
         except remote.Unreachable as e:
             print(f"Not connected: {e}", file=sys.stderr)
             return 1
-        print(f"Connected: {who_uses} will reach the mind {who['mind']!r} on {args.url}, "
-              f"as {who['agent']} on {who['machine']} (key {who['id']}, {who['access']}).")
+        quiet(f"Connected: {who_uses} will reach the mind {who['mind']!r} on {args.url}, "
+              f"as {who['name']} (key {who['id']}, {'reads and writes' if who['access'] == 'write' else 'reads only'}).")
         if args.hermes is not None:
             print("Restart the Hermes gateway for it to take effect.")
         return 0
@@ -280,61 +283,63 @@ def _server(args) -> int:
     from tapestry import server
     home = Path(args.home or os.environ.get("TAPESTRY_SERVER_HOME") or Path.home() / ".tapestry-server")
     reg = server.Registry(home)
+    if args.action == "account":
+        for a in reg.accounts():
+            print(f"{a['login']}\tgithub {a['github_id']}\t{len(reg.minds(a['id']))} minds")
+        return 0
+    if args.action == "mind" and args.verb == "list":
+        logins = {a["id"]: a["login"] for a in reg.accounts()}
+        for m in reg.minds():
+            print(f"{logins[m['account_id']]}/{m['name']}\t{m['id']}\t{m['path']}")
+        return 0
+    if args.action == "key" and args.verb == "list":
+        logins = {a["id"]: a["login"] for a in reg.accounts()}
+        for k in reg.keys():
+            print(f"{k['id']}\t{logins[k['account_id']]}/{k['mind']}\t{k['name']}\t{k['access']}"
+                  f"\t{'revoked' if k['revoked_at'] else 'live'}")
+        return 0
+    if args.action == "key" and args.verb == "revoke":
+        k = reg.revoke(args.id or "")
+        print(f"Revoked {k['id']} ({k['name']}). What it wrote stays in {k['mind']!r}.")
+        return 0
     if args.action == "mind":
-        if args.verb == "list":
-            for name, path in reg.minds().items():
-                print(f"{name}\t{path}")
-            return 0
+        if not args.account:
+            print("Name the account, by the GitHub login it signed in with: --account LOGIN", file=sys.stderr)
+            return 2
+        try:
+            account = reg.account_called(args.account)
+        except LookupError as e:
+            print(f"{e.args[0]}.", file=sys.stderr)
+            return 1
         if not args.name:
-            print("Name the mind: tapestry server mind add NAME [--path FILE]", file=sys.stderr)
+            print("Name the mind: tapestry server mind add NAME --account LOGIN [--path FILE]", file=sys.stderr)
             return 2
-        print(f"Serving the mind {args.name!r} from {reg.add_mind(args.name, args.path or None)}")
+        try:
+            m = reg.add_mind(account["id"], args.name, args.path or None)
+        except ValueError as e:
+            print(f"{e.args[0]}.", file=sys.stderr)
+            return 1
+        print(f"Serving {account['login']}'s mind {m['name']!r} ({m['id']}) from {m['path']}")
         return 0
-    if args.action == "owner":
-        if args.verb == "list":
-            for o in reg.owners():
-                print(f"{o['id']}\towner\t{'revoked' if o['revoked_at'] else 'live'}")
-            return 0
-        if args.verb == "revoke":
-            if not (args.id or "").startswith("o"):
-                print("Name the owner token to revoke, such as o1: tapestry server owner list", file=sys.stderr)
-                return 2
-            print(f"Revoked {reg.revoke(args.id)['id']}.")
-            return 0
-        o, token = reg.add_owner()
-        print(f"Owner token {o['id']}, shown this once (the server keeps only its hash). It opens the viewer,\n"
-              f"which can read and change every mind here, so keep it like a password:\n\n  {token}\n\n"
-              f"Open <this server's address>/#t={token}, or open the address and paste it.")
-        return 0
-    if args.action == "key":
-        if args.verb == "list":
-            for k in reg.keys():
-                print(f"{k['id']}\t{k['mind']}\t{k['agent']} on {k['machine']}\t{k['access']}"
-                      f"\t{'revoked' if k['revoked_at'] else 'live'}")
-            return 0
-        if args.verb == "revoke":
-            k = reg.revoke(args.id or "")
-            print(f"Revoked {k['id']} ({k['agent']} on {k['machine']}). What it wrote stays in {k['mind']!r}.")
-            return 0
-        if not (args.mind and args.agent and args.machine):
-            print("A key names one mind, one agent and one machine: --mind, --agent and --machine.", file=sys.stderr)
-            return 2
-        key, token = reg.add_key(mind=args.mind, agent=args.agent, machine=args.machine, read_only=args.read_only)
-        print(f"Key {key['id']}: {key['agent']} on {key['machine']} may {key['access']} {key['mind']!r}.\n"
-              f"Its token, shown this once (the server keeps only its hash):\n\n  {token}\n\n"
-              f"On that machine: tapestry connect <this server's address> --token {token}")
-        return 0
+    import asyncio
     import logging
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    app = server.Server(home)
-    httpd = server.http_server(app, args.host, args.port)
-    print(f"Serving {len(reg.minds())} minds from {home} on http://{args.host}:{args.port}", flush=True)
+    from tapestry import app, signin
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", stream=sys.stdout)
+    env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in ("BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")}
+    if not all(env.values()):
+        print("Nobody could sign in or approve a key: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
+              file=sys.stderr)
+        return 1
+    served = server.Server(home)
+    web = app.create_app(served, env["BASE_URL"], signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]))
+    print(f"Serving {len(reg.minds())} minds for {len(reg.accounts())} accounts from {home}"
+          f" on http://{args.host}:{args.port}, as {env['BASE_URL']}", flush=True)
     try:
-        httpd.serve_forever()
+        asyncio.run(app.listen(web, args.host, args.port).serve())
     except KeyboardInterrupt:
         pass
     finally:
-        app.close()
+        served.close()
     return 0
 
 

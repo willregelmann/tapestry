@@ -23,10 +23,11 @@ def back_up(home: Path, to: Path, keep: int, now: float | None = None) -> list[P
     stamp = dt.datetime.fromtimestamp(now).strftime("%Y%m%d-%H%M%S")
     to.mkdir(parents=True, exist_ok=True)
     made = []
-    for name, path in server.Registry(home).minds().items():
+    for m in server.Registry(home).minds():
+        path = m["path"]
         if not Path(path).is_file():
             continue
-        dest = to / f"{name}-{stamp}.db"
+        dest = to / f"{m['id']}-{stamp}.db"
         src, out = sqlite3.connect(f"file:{path}?mode=ro", uri=True), sqlite3.connect(dest)
         try:
             src.backup(out)

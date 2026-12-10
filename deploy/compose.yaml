@@ -1,7 +1,7 @@
 # Tapestry server behind Caddy, with a nightly backup of every mind.
 #   TAPESTRY_DOMAIN=memory.example.org docker compose -f deploy/compose.yaml up -d
-#   docker compose -f deploy/compose.yaml exec tapestry tapestry server mind add will
-#   docker compose -f deploy/compose.yaml exec tapestry tapestry server key add --mind will --agent claude-code --machine laptop
+#   Needs TAPESTRY_BASE_URL and a GitHub OAuth App's TAPESTRY_GITHUB_CLIENT_ID and _SECRET. Each machine then
+#   runs `tapestry connect https://memory.example.org` and its person approves it in the browser.
 services:
   tapestry:
     build: { context: .., dockerfile: deploy/Dockerfile }
