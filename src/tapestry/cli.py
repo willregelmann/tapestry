@@ -13,6 +13,8 @@
     tapestry disconnect                use the mind on this machine again
     tapestry server run [--port N]     serve minds, sign-in and the viewer (server account | mind | key ...)
     tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, in context, used, still true?
+    tapestry read FILE... --topic T [--base URL] [--mind DB] | --gone ADDRESS...
+                                       have Markdown files read into a topic, or say a source is gone
     tapestry redraw (CONVERSATION... | --all) [--mind DB] [--yes]
                                        take back what was drawn from conversations, to draw them again
     tapestry knodule list | publish TOPIC FILE --publisher NAME [--follows FILE] | mount FILE [--topic T]
@@ -57,6 +59,14 @@ def main(argv: list[str] | None = None) -> int:
     vw.add_argument("--detach", action="store_true",
                     help="serve in the background, stopping once unused for --idle seconds")
     vw.add_argument("--idle", type=float, default=0, help=argparse.SUPPRESS)
+    rf = sub.add_parser("read", help="have Markdown files read into a topic, or say a source is gone")
+    rf.add_argument("what", nargs="+", help="the files to read, or with --gone the addresses of sources that are gone")
+    rf.add_argument("--topic", default="", help="the topic they are read for, which must exist")
+    rf.add_argument("--base", default="", help="where the files are found: each one's address is BASE/its path"
+                                               " as given, rather than where it is on this machine")
+    rf.add_argument("--gone", action="store_true", help="these sources are gone: what only they said is withdrawn")
+    rf.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    rf.add_argument("--state", default="", help="where that mind's background work keeps its lock")
     rd = sub.add_parser("redraw")
     rd.add_argument("conversations", nargs="*", help="the session ids of the conversations")
     rd.add_argument("--all", action="store_true", help="every kept conversation anything was drawn from")
@@ -177,6 +187,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "redraw":
         return _redraw(args)
+    if args.cmd == "read":
+        return _read(args)
     if args.cmd == "view" and args.detach:
         return _detach(args)
     if args.cmd == "view":
@@ -374,16 +386,14 @@ def _detach(args) -> int:
 def _knodule(args) -> int:
     """Publish, mount or remove a knodule (docs/interfaces/COMMANDS.md, docs/capabilities/SHARE.md).
     Each says what it would do and asks before doing it."""
-    from tapestry import embed, share
-    from tapestry.hosts import claude_code as cc
+    from tapestry import share
     from tapestry.knodule import Invalid, Knodule
-    from tapestry.mind import Mind
     need = {"list": 0, "publish": 2, "mount": 1, "remove": 1}[args.verb]
     if len(args.what) != need:
         print(f"tapestry knodule {args.verb}: expected {need} argument(s)", file=sys.stderr)
         return 2
     ask = lambda q: args.yes or input(f"{q} [y/N] ").strip().lower() in ("y", "yes")
-    mind = Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG) if args.mind else cc.open_mind()
+    mind = _mind_at(args)[1]()
     try:
         if args.verb == "list":
             for k in share.mounted(mind) or []:
@@ -447,24 +457,80 @@ def _knodule(args) -> int:
         mind.close()
 
 
+def _read(args) -> int:
+    """Have sources the owner chose read into a topic, or say that sources are gone
+    (docs/interfaces/COMMANDS.md). Every file is read before anything is recorded, so one that
+    can't be read leaves the mind as it was. What they say is drawn by the background job."""
+    import fcntl
+    from pathlib import Path
+    from tapestry import episode, sources
+    if args.gone == bool(args.topic):
+        print("tapestry read: give --topic for files to read, or --gone for sources that are gone", file=sys.stderr)
+        return 2
+    pages = []
+    if not args.gone:
+        for f in args.what:
+            try:
+                text = Path(f).read_text(encoding="utf-8")
+                page = sources.markdown(text, Path(f).name)
+            except (OSError, UnicodeDecodeError, sources.Unreadable) as e:
+                print(f"tapestry read: {f} can't be read ({e}); nothing was read", file=sys.stderr)
+                return 1
+            address = (f"{args.base.rstrip('/')}/{Path(f).as_posix().removeprefix('./')}" if args.base
+                       else Path(f).resolve().as_uri())
+            pages.append((address, page))
+    home, open_mind = _mind_at(args)
+    with open(home / "jobs.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        mind = open_mind()
+        try:
+            if args.gone:
+                for address in args.what:
+                    gone = mind.source_says(address, [])
+                    print(f"{address} is gone: {len(gone)} memories only it said were withdrawn.")
+                return 0
+            if args.topic not in {t["name"] for t in mind.topics()}:
+                print(f"tapestry read: no topic {args.topic!r}; nothing was read", file=sys.stderr)
+                return 1
+            for address, page in pages:
+                episode.Episode.read(mind, None, address=address, title=page["title"], topic=args.topic,
+                                     passages=page["sections"])
+                print(f"{address}: {page['title']}, {len(page['sections'])} passages, waiting to be drawn.")
+        finally:
+            mind.close()
+    return 0
+
+
+def _mind_at(args):
+    """Where an owner command's mind keeps its lock, and how to open it: --mind, or the Claude Code
+    user's. These commands act on a mind file, so when the user's mind is on a server they refuse
+    rather than change the copy left on this machine."""
+    from pathlib import Path
+    from tapestry import embed
+    from tapestry.hosts import claude_code as cc
+    from tapestry.mind import Mind
+    if args.mind:
+        home = Path(getattr(args, "state", "") or Path(args.mind).parent)
+        open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
+    elif srv := cc.server():
+        print(f"tapestry {args.cmd}: this machine's mind is on {srv['url']}, and this command only acts on a mind"
+              " file, so nothing was changed. Run it with --mind where the mind's file is.", file=sys.stderr)
+        raise SystemExit(1)
+    else:
+        home, open_mind = cc.home(), cc.open_mind
+    home.mkdir(parents=True, exist_ok=True)
+    return home, open_mind
+
+
 def _redraw(args) -> int:
     """Take back what was drawn from conversations so the background draws them again
     (docs/interfaces/COMMANDS.md). Waits for any background run to finish, so it never takes
     back a conversation halfway through being drawn, and asks before taking anything."""
     import fcntl
-    from pathlib import Path
-    from tapestry import embed
-    from tapestry.hosts import claude_code as cc
-    from tapestry.mind import Mind
     if bool(args.conversations) == args.all:
         print("tapestry redraw: name the conversations, or say --all", file=sys.stderr)
         return 2
-    if args.mind:
-        home = Path(args.state or Path(args.mind).parent)
-        open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
-    else:
-        home, open_mind = cc.home(), cc.open_mind
-    home.mkdir(parents=True, exist_ok=True)
+    home, open_mind = _mind_at(args)
     with open(home / "jobs.lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         mind = open_mind()

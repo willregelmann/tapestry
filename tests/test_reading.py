@@ -1,4 +1,4 @@
-"""Readings: sources the agent chose, read by Tapestry (docs/primitives/EPISODE.md,
+"""Readings: sources the agent or the owner chose, read by Tapestry (docs/primitives/EPISODE.md,
 docs/capabilities/CONSOLIDATE.md, docs/interfaces/TOOLS.md), with a scripted model."""
 
 from __future__ import annotations
@@ -27,8 +27,9 @@ class Reader:
     def draw(self, **kw):
         raise AssertionError("a reading is never drawn as a conversation")
 
-    def read(self, *, about, title, date, known, passages):
-        self.shown.append({"about": about, "title": title, "known": known, "passages": passages})
+    def read(self, *, about, title, date, known, passages, before=()):
+        self.shown.append({"about": about, "title": title, "known": known, "passages": passages,
+                           "before": before})
         return self.answers.pop(0) if self.answers else []
 
 
@@ -96,7 +97,7 @@ def test_what_a_reading_says_is_its_sources_claim_filed_where_it_was_read_for_an
     assert mind.recall("Langstroth hive frames", topics=["bees"], k=1)[0].id == mid
 
 
-def test_a_reading_never_supersedes_what_the_mind_holds(mind):
+def test_a_reading_never_supersedes_what_anything_but_its_own_source_said(mind):
     old = mind.remember("A Langstroth hive has fixed frames.", source="user", topics=["bees"])
     read(mind)
     consolidate.consolidate(mind, Reader([{"content": "A Langstroth hive has movable frames.", "passages": [1],
@@ -120,6 +121,103 @@ def test_a_source_said_again_confirms_what_the_mind_holds_rather_than_copying_it
     assert len(memories(mind)) == 1
     confirms = [e for e in mind.evidence(held) if e["kind"] == "confirm"]
     assert len(confirms) == 1 and confirms[0]["source"] == "web" and ADDRESS in confirms[0]["note"]
+
+
+# -- a source read again (docs/capabilities/CONSOLIDATE.md, docs/primitives/MEMORY.md) ---------------
+
+HIVES = ("Hives", "A Langstroth hive has movable frames.")
+SWARMS = ("Swarms", "A colony swarms when it outgrows its hive.")
+HONEY = ("Honey", "Honey is harvested in late summer.")
+
+
+def again(mind, sections, *, at):
+    """The owner has the same source read again, as it stands now."""
+    return episode.Episode.read(mind, None, address=ADDRESS, title="Keeping bees", topic="bees",
+                                passages=sections, at=at)
+
+
+def first_reading(mind):
+    """The page read once: one fact from each of its two passages."""
+    read(mind)
+    consolidate.consolidate(mind, Reader([{"content": "A Langstroth hive has movable frames.", "passages": [1]},
+                                          {"content": "A colony swarms when it outgrows its hive.", "passages": [2]}]))
+    return 1, 2
+
+
+def current(mind):
+    return [m["content"] for m in mind.memories(["bees"])]
+
+
+def test_a_source_read_again_draws_only_the_words_that_changed(mind):
+    first_reading(mind)
+    reader = Reader([])
+    again(mind, [HIVES, HONEY], at=200.0)
+    consolidate.consolidate(mind, reader)
+    assert [[t for _, t in shown["passages"]] for shown in reader.shown] == [["Honey\n" + HONEY[1]]]
+
+
+def test_what_a_source_no_longer_says_is_withdrawn_and_kept_in_history(mind):
+    hives, swarms = first_reading(mind)
+    again(mind, [HIVES], at=200.0)
+    consolidate.consolidate(mind, Reader([]))
+    assert not mind.current(swarms) and mind.current(hives)
+    assert current(mind) == ["A Langstroth hive has movable frames."]
+    assert [e["kind"] for e in mind.evidence(swarms)][-1] == "withdraw"
+    assert all(r.id != swarms for r in mind.recall("colony swarms outgrows hive", topics=["bees"]))
+
+
+def test_a_source_read_again_supersedes_what_it_said_before(mind):
+    hives, _ = first_reading(mind)
+    reader = Reader([{"content": "A Langstroth hive has removable frames.", "passages": [1], "replaces": hives}])
+    again(mind, [("Hives", "A Langstroth hive has removable frames."), SWARMS], at=200.0)
+    consolidate.consolidate(mind, reader)
+    assert [i for i, _ in reader.shown[0]["before"]] == [hives]
+    new = mind.superseded_by(hives)
+    assert new is not None and mind.content(new) == "A Langstroth hive has removable frames."
+
+
+def test_a_memory_another_source_still_says_is_not_withdrawn(mind):
+    hives, _ = first_reading(mind)
+    other = {"title": "Beekeeping basics", "url": "https://example.org/basics", "sections": [HIVES]}
+    read(mind, other, session="s2", at=150.0)
+    consolidate.consolidate(mind, Reader([{"content": "A Langstroth hive has movable frames.", "passages": [1],
+                                           "same_as": hives}]))
+    again(mind, [SWARMS], at=200.0)
+    consolidate.consolidate(mind, Reader([]))
+    assert mind.current(hives)
+
+
+def test_a_memory_someone_said_is_never_withdrawn_by_a_source(mind):
+    hives, _ = first_reading(mind)
+    mind.confirm(hives, source="user", at=150.0)
+    again(mind, [SWARMS], at=200.0)
+    consolidate.consolidate(mind, Reader([]))
+    assert mind.current(hives)
+
+
+def test_a_source_that_is_gone_withdraws_what_only_it_said(mind):
+    hives, swarms = first_reading(mind)
+    assert sorted(mind.source_says(ADDRESS, [], at=200.0)) == [hives, swarms]
+    assert current(mind) == []
+
+
+def test_drawing_a_reading_again_makes_what_it_withdrew_current_again(mind):
+    _, swarms = first_reading(mind)
+    later = again(mind, [HIVES], at=200.0)
+    consolidate.consolidate(mind, Reader([]))
+    plan = mind.redraw([later.id])
+    assert swarms in plan.restored and mind.current(swarms)
+    assert mind.said_now(ADDRESS) == {episode.passage("\n".join(HIVES)), episode.passage("\n".join(SWARMS))}
+
+
+def test_a_source_read_again_unchanged_changes_nothing(mind):
+    first_reading(mind)
+    before = mind.db.execute("SELECT count(*) FROM evidence").fetchone()[0]
+    reader = Reader([])
+    again(mind, [HIVES, SWARMS], at=200.0)
+    consolidate.consolidate(mind, reader)
+    assert reader.shown == []
+    assert mind.db.execute("SELECT count(*) FROM evidence").fetchone()[0] == before
 
 
 # -- the tool (docs/interfaces/TOOLS.md) -------------------------------------------------------
@@ -173,3 +271,49 @@ def test_a_long_section_is_split_at_paragraphs_and_nothing_is_cut():
 
 def test_both_drawers_can_read():
     assert hasattr(judge.ClaudeDrawer, "read") and hasattr(judge.ApiDrawer, "read")
+
+
+# -- the owner's command (docs/interfaces/COMMANDS.md) -------------------------------------------
+
+def test_the_owner_has_files_read_into_a_topic_and_says_when_one_is_gone(tmp_path, monkeypatch):
+    from tapestry import cli, embed
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    path = tmp_path / "m.db"
+    m = Mind(path, encode=toy_encode, model_tag=embed.MODEL_TAG)
+    m.topic("bees", "How to keep bees.")
+    m.close()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "hives.md").write_text("# Keeping bees\n\n## Hives\n\nA Langstroth hive has movable frames.\n")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["read", "docs/hives.md", "--topic", "bees", "--base", "https://example.org/repo",
+                     "--mind", str(path)]) == 0
+    m = Mind(path, encode=toy_encode, model_tag=embed.MODEL_TAG)
+    (ep,) = episode.waiting(m, now=1e12)
+    assert ep.address == "https://example.org/repo/docs/hives.md" and ep.topic == "bees" and ep.session is None
+    consolidate.consolidate(m, Reader([{"content": "A Langstroth hive has movable frames.", "passages": [1]}]))
+    m.close()
+    assert cli.main(["read", "--gone", "https://example.org/repo/docs/hives.md", "--mind", str(path)]) == 0
+    m = Mind(path, encode=toy_encode, model_tag=embed.MODEL_TAG)
+    assert m.memories(["bees"]) == [] and len(m.memories(["bees"], superseded=True)) == 1
+    m.close()
+
+
+def test_a_command_for_a_mind_on_a_server_says_it_cant_finish_and_changes_nothing(tmp_path, monkeypatch, capsys):
+    from tapestry import cli, embed
+    from tapestry.hosts import claude_code as cc
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    monkeypatch.setenv(cc.SERVER_OPTION, "https://memory.example.org")
+    cc.mind_path().parent.mkdir(parents=True)
+    left = Mind(cc.mind_path(), encode=toy_encode, model_tag=embed.MODEL_TAG)   # a copy from before connecting
+    left.topic("bees", "How to keep bees.")
+    left.close()
+    before = cc.mind_path().read_bytes()
+    (tmp_path / "hives.md").write_text("# Keeping bees\n\nA Langstroth hive has movable frames.\n")
+    for argv in (["read", str(tmp_path / "hives.md"), "--topic", "bees"], ["read", "--gone", "https://example.org/a"],
+                 ["redraw", "--all", "--yes"], ["knodule", "list"]):
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(argv)
+        assert stopped.value.code != 0 and "memory.example.org" in capsys.readouterr().err
+    assert cc.mind_path().read_bytes() == before

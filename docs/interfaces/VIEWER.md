@@ -35,7 +35,7 @@ Where an owner looks at what a [mind](../primitives/MIND.md) remembers, and chan
 - It shows only minds the owner owns, only to the owner, and nothing it shows reaches anyone else.
 - **It labels memories in the same words the agent is given.** Belief is read from the evidence at the moment it's shown, and how well a memory matches is never merged with how much it's believed or described in the same words.
 - **Trying recall shows exactly what the agent would have been given:** the same highlights and hints, from the same topics, with the same labels, and, for a memory reached through an association, the memory that brought it to mind.
-- A superseded memory is never shown as current. It can be shown, marked as superseded, beside whatever superseded it.
+- A superseded or withdrawn memory is never shown as current. It can be shown, marked as superseded beside whatever superseded it, or as withdrawn.
 - When two memories that each claim to be current conflict, the viewer shows both.
 - An association's strength is never shown as belief, and every memory shows which topics it's filed in.
 - An episode appears only as where a memory came from. The viewer never presents one as something remembered.

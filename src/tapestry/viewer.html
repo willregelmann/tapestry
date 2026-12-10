@@ -699,9 +699,10 @@ function renderList() {
   const val = (m) => key === "belief" ? (m.belief ? m.belief.p : -1) : m[key];
   const rows = state.memories.filter((m) => !q || m.content.toLowerCase().includes(q))
     .sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * dir);
-  $("#rows").replaceChildren(...rows.map((m) => h("tr", { class: `mem${m.superseded_by ? " superseded" : ""}${m.id === state.selected ? " sel" : ""}`, onclick: () => select(m.id) },
+  $("#rows").replaceChildren(...rows.map((m) => h("tr", { class: `mem${m.superseded_by || m.withdrawn ? " superseded" : ""}${m.id === state.selected ? " sel" : ""}`, onclick: () => select(m.id) },
     h("td", { class: "id" }, `#${m.id}`),
     h("td", {}, h("div", { class: "content" }, m.content), m.superseded_by ? h("div", { class: "hint" }, `superseded by #${m.superseded_by}`) : null,
+      m.withdrawn ? h("div", { class: "hint" }, "withdrawn: no source says it any more") : null,
       m.conflicts && m.conflicts.length ? h("div", { class: "hint err" }, `conflicts with ${m.conflicts.map((c) => "#" + c).join(", ")}`) : null),
     h("td", {}, chips(m.topics)), h("td", {}, beliefEl(m.belief)), h("td", { class: "when" }, m.learned))));
   legend();
@@ -709,7 +710,7 @@ function renderList() {
 
 // -- one memory ---------------------------------------------------------------------
 function ref(m, extra) {
-  return h("button", { class: `ref${m.superseded_by ? " superseded" : ""}`, onclick: () => select(m.id) },
+  return h("button", { class: `ref${m.superseded_by || m.withdrawn ? " superseded" : ""}`, onclick: () => select(m.id) },
     h("div", { class: "content" }, m.content),
     h("div", { class: "meta" }, h("span", {}, `#${m.id}`), h("span", {}, m.topics.join(", ")), beliefEl(m.belief), extra || null));
 }
@@ -735,6 +736,7 @@ async function select(id) {
     h("div", { class: "content-big" }, m.content),
     state.canChange ? memoryActs(m) : null,
     m.superseded_by ? h("div", { class: "status old" }, "Superseded. It is kept in history and never recalled as current.") : null,
+    m.withdrawn ? h("div", { class: "status old" }, "Withdrawn: no source says it any more. It is kept in history and never recalled as current.") : null,
     m.conflicts.length ? h("div", { class: "status conflict" }, `In conflict with ${m.conflicts.map((c) => "#" + c.id).join(", ")}. Recall shows them together.`) : null,
     h("div", { class: "label" }, h("span", {}, "Belief"), h("span", {}, beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null)),
     h("div", { class: "label" }, h("span", {}, "Learned"), h("span", {}, m.learned)),
@@ -755,7 +757,7 @@ async function select(id) {
 
 function memoryActs(m) {
   const where = h("div");
-  const current = !m.superseded_by;
+  const current = !m.superseded_by && !m.withdrawn;
   const buttons = h("div", { class: "acts" },
     current ? h("button", { class: "linkish", onclick: () => form(where, [h("div", { class: "hint" }, "What is true now. This memory stops being recalled; its history stays."), field("content", { rows: 3 }, m.content)],
       (f) => act("tapestry_note", { content: f.elements.content.value, topics: m.topics.filter((t) => t !== "general"), supersedes: m.id },

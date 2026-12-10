@@ -71,7 +71,7 @@ def mounted(mind: "Mind") -> list[dict]:
             for n, v, p, d, t, at, c in mind.db.execute(
                 "SELECT k.name, k.version, k.publisher, k.description, t.name, k.published_at,"
                 " (SELECT count(*) FROM knodule_memories km JOIN memories m ON m.id = km.memory_id"
-                "  WHERE km.knodule = k.name AND m.superseded_by IS NULL)"
+                "  WHERE km.knodule = k.name AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL)"
                 " FROM knodules k JOIN topics t ON t.id = k.topic_id ORDER BY k.name")]
 
 
@@ -198,7 +198,7 @@ def mounting(mind: "Mind", k: Knodule, *, topic: str | None = None) -> Mounting:
         if plan.nothing:
             return plan
     held = _held(mind, k.name)
-    current = {i for i, m in held.items() if mind.superseded_by(m) is None}
+    current = {i for i, m in held.items() if mind.current(m)}
     incoming = {m["id"] for m in k.memories}
     for m in k.memories:
         if m["id"] in held:
@@ -261,7 +261,7 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
         for identity, mid in plan.adopted.items():
             mind.db.execute("INSERT INTO knodule_memories VALUES (?,?,?)", (mid, k.name, identity))
             ids[identity] = mid
-            if mind.superseded_by(mid) is None:
+            if mind.current(mid):
                 plan.repeated.append(mid)
         for mid in plan.repeated:
             mind._evidence(mid, "confirm", "knodule", ts=k.published_at, trigger=said, note=note)

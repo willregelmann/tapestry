@@ -348,6 +348,8 @@ class Session:
         by = self.mind.superseded_by(mid)
         if by is not None:
             return {"error": f"#{mid} was superseded by #{by}; answer about #{by} instead. Nothing recorded."}
+        if not self.mind.current(mid):
+            return {"error": f"#{mid} was withdrawn: no source says it any more. Nothing recorded."}
         return mid
 
     def _knodule(self, args: dict) -> dict:
@@ -552,6 +554,9 @@ class Session:
                 if by is not None:
                     return {"error": f"#{old} was already superseded by #{by}; supersede #{by} "
                                      "instead if it's the one that's wrong. Nothing saved."}
+                if not self.mind.current(old):
+                    return {"error": f"#{old} was withdrawn: no source says it any more, so there "
+                                     "is nothing current to supersede. Nothing saved."}
             builds_on = [self._memory_id(b) for b in args.get("builds_on") or []]
             if any(b is None or not self.mind.visible(b, self.searched(names)) for b in builds_on):
                 return {"error": f"builds_on must be #numbers of memories this session can see, got "
