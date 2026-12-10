@@ -11,8 +11,9 @@ Deciding what an episode taught, and what each fact builds on, takes judgment, s
 - Consolidation only adds memories, evidence and associations, and adjusts association strengths. It never rewrites or deletes a memory, and never alters an episode. A correction it finds is proposed as a new memory that supersedes the old one, through the same checks as any other.
 - **A conversation that taught nothing adds nothing.** Questions, greetings, instructions and replies are not drawn into memories.
 - **What a conversation leaves is strictly limited by its length.** Drawing keeps its gist, as people do, never a record of it: when a conversation taught more than the limit allows, what is most worth knowing later is kept.
-- **A reading is drawn in full, not for its gist.** The agent chose it to learn from, so it leaves everything it says that is worth knowing later about what it was read for, and a long source leaves as much for its length as a short one. What it says that is off that subject is not drawn.
+- **A reading is drawn in full, not for its gist.** It was chosen to learn from, so it leaves everything it says that is worth knowing later about what it was read for, and a long source leaves as much for its length as a short one. What it says that is off that subject is not drawn.
 - What a reading says is its source's claim, filed in the topic it was read for. It is never the user's word, and never the agent's.
-- **A reading never supersedes what the mind holds.** Being read later doesn't make a source right: when two sources disagree, each keeps its claim, and both are current.
+- **A reading supersedes only what its own source said before.** Being read later doesn't make a source right: when two sources disagree, each keeps its claim, and both are current. When a source read again says something different from what it said, its new claim supersedes the old one, and what it no longer says at all is [withdrawn](../primitives/MEMORY.md).
+- Reading a source again draws nothing new from words that haven't changed, and leaves what they said as it was.
 - It doesn't add a fact the mind already holds. It adds the conversation as evidence for it, from whoever said it.
 - The manual path never waits for it. A fact the agent noted in conversation is in memory at once, and consolidation treats it as a fact the mind already holds.

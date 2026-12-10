@@ -1,6 +1,6 @@
 # Evidence
 
-The mind's notebook. Each entry records that something observed, confirmed, contradicted or superseded a memory, and where that came from. Memories are fallible and associations fade, so evidence is how a mind stays accountable anyway, the way people keep notes because they know their memory won't. It's the one part of a mind that sits outside the web of associations.
+The mind's notebook. Each entry records that something observed, confirmed, contradicted or superseded a memory, or that a source no longer says it, and where that came from. Memories are fallible and associations fade, so evidence is how a mind stays accountable anyway, the way people keep notes because they know their memory won't. It's the one part of a mind that sits outside the web of associations.
 
 ## Invariants
 
@@ -10,7 +10,7 @@ The mind's notebook. Each entry records that something observed, confirmed, cont
   - the user, speaking unprompted
   - the user, answering a question
   - a tool or file
-  - a source the agent read, named by where it is found and when it was read
+  - a source read for the mind, named by where it is found and when it was read
   - another agent
   - a [knodule](KNODULE.md), naming its publisher and version
   - the agent's own inference

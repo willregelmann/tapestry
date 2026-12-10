@@ -1,6 +1,6 @@
 # Commands
 
-Where an owner manages their [minds](../primitives/MIND.md), outside any conversation. The owner is on the other side: a person, not an agent. Everything a mind learns reaches it in conversation, through the agent's [tools](TOOLS.md), or from conversations in the [background](JOBS.md), and the owner looks at and changes what it remembers through the [viewer](VIEWER.md). Commands are for the minds themselves: which exist, which agents hold [keys](../primitives/KEY.md) to them, which come to exist through [sign-in](SIGN_IN.md), which one a session attaches to, which [knodules](../primitives/KNODULE.md) they mount, and redoing what the background drew.
+Where an owner manages their [minds](../primitives/MIND.md), outside any conversation. The owner is on the other side: a person, not an agent. Everything a mind learns reaches it in conversation, through the agent's [tools](TOOLS.md), or is drawn in the [background](JOBS.md) from conversations and the sources it reads, and the owner looks at and changes what it remembers through the [viewer](VIEWER.md). Commands are for the minds themselves: which exist, which agents hold [keys](../primitives/KEY.md) to them, which come to exist through [sign-in](SIGN_IN.md), which one a session attaches to, which sources they read, which [knodules](../primitives/KNODULE.md) they publish and mount, and redoing what the background drew.
 
 ## What an owner can do
 
@@ -13,6 +13,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Revoke | Cuts a key off. The mind, and what the key wrote, are untouched |
 | History | Every change to what the owner's [account](../primitives/ACCOUNT.md) owns, and any reading of a mind by whoever runs Tapestry |
 | Status | Shows whether a mind is behind, and whether [background work](JOBS.md) is behind |
+| Read | Has sources the owner chose read into a topic of a mind, as the agent's `read` [tool](TOOLS.md) does, or says that a source is gone, so that what only it said is [withdrawn](../primitives/MEMORY.md) |
 | Redraw | Takes back what was drawn from chosen [conversations](../primitives/EPISODE.md), or every one still kept, so the background draws them again. Shows what would go and asks first |
 | Destroy | Deletes a mind completely, on the owner's explicit confirmation |
 | Publish | [Shares](../capabilities/SHARE.md) a topic of a mind as a knodule, or a new version of one, after showing every memory that would go |
