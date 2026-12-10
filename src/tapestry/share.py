@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 from tapestry import change
 from tapestry.knodule import Knodule
-from tapestry.mind import BORN_STRENGTH, _faded, _pack, topic_name, within
+from tapestry.mind import BORN_STRENGTH, _pack, topic_name, within
 
 if TYPE_CHECKING:
     from tapestry.mind import Mind
@@ -52,8 +52,6 @@ CREATE TABLE IF NOT EXISTS knodule_memories (
 """
 # Evidence that says a memory is right, as against where it is filed or what replaced it.
 _SUPPORT = ("observe", "confirm")
-# Associations weaker than this aren't worth publishing: they barely carry recall anywhere.
-_LINK_FLOOR = 0.05
 _BATCH = 64
 
 
@@ -132,9 +130,9 @@ def publishing(mind: "Mind", topic: str, *, publisher: str, name: str | None = N
     topics = tuple({"name": rel(t), "description": d} for t, d in sorted(described.items()) if within(t, topic))
     links = []
     for mid in ident:
-        for dst, s in mind.associations(mid, now).items():
-            if dst in ident and s >= _LINK_FLOOR:
-                links.append((ident[mid], ident[dst], round(s, 3)))
+        for dst in mind.associations(mid, now):
+            if dst in ident:
+                links.append((ident[mid], ident[dst]))
     return Knodule(name=name, description=described[topic], publisher=publisher.strip(),
                    version=follows.version + 1 if follows else 1,
                    follows=follows.version if follows else None, published_at=now, topics=topics,
@@ -271,9 +269,9 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
                 mind._supersede(old, new, "knodule", k.published_at, None)
             mind.db.executemany("INSERT OR IGNORE INTO associations VALUES (?,?,?,?)",
                                 [(new, old, BORN_STRENGTH, now), (old, new, BORN_STRENGTH, now)])
-        for src, dst, s in k.associations:
-            if src in ids and dst in ids:
-                mind.db.execute("INSERT OR IGNORE INTO associations VALUES (?,?,?,?)", (ids[src], ids[dst], s, now))
+        mind.db.executemany("INSERT OR IGNORE INTO associations VALUES (?,?,?,?)",
+                            [(ids[src], ids[dst], BORN_STRENGTH, now) for src, dst in k.associations
+                             if src in ids and dst in ids])
         _let_go(mind, plan.forgotten, plan.kept)
     mind.scrub()
     return plan
