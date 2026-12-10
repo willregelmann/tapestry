@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -679,6 +680,19 @@ def test_a_key_comes_to_exist_only_when_the_accounts_person_approves_it(srv):
     back = urllib.parse.parse_qs(urllib.parse.urlsplit(h["Location"]).query)
     assert code == 302 and back["error"] == ["access_denied"] and "code" not in back
     assert srv["reg"].keys() == before
+
+
+def test_an_approval_that_cant_be_completed_makes_no_key_and_gives_the_host_nothing(srv):
+    _, session = owner_session(srv)
+    before = srv["reg"].keys()
+    ask, _ = ask_as(srv)
+    _, _, request = approval_page(srv, session, ask)
+    with sqlite3.connect(srv["home"] / "control.db") as db:
+        db.execute("DROP TABLE oauth_codes")   # the code the host would exchange can't be kept
+    code, h, _ = decide(srv, session, request, decision="approve", mind="will")
+    assert code >= 400 and "Location" not in h
+    assert srv["reg"].keys() == before
+    assert "will" in [m["name"] for m in srv["reg"].minds(srv["owner"]["id"])]
 
 
 def test_approving_a_key_for_a_new_mind_creates_that_mind_in_their_account(tmp_path, srv):
