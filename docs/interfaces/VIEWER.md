@@ -1,14 +1,14 @@
 # Viewer
 
-Where an owner looks at what a [mind](../primitives/MIND.md) remembers, and changes it, outside any conversation. The owner is on the other side: a person, not an agent. The viewer shows the mind as it stands: its [topics](../primitives/TOPIC.md), the [memories](../primitives/MEMORY.md) filed in them, the [associations](../primitives/ASSOCIATION.md) that lead from one to another, the [evidence](../primitives/EVIDENCE.md) behind each, and what [recall](../capabilities/RECALL.md) would bring to mind for a moment the owner describes. The owner can also do here anything they could ask an agent to do through its [tools](TOOLS.md): note a fact, correct or forget a memory, file memories, shape topics, link memories, keep working memory and undo changes.
+Where an owner looks at what a [mind](../primitives/MIND.md) remembers, and changes it, outside any conversation. The owner is on the other side: a person, not an agent. The viewer shows the mind as it stands: its [topics](../primitives/TOPIC.md), the [memories](../primitives/MEMORY.md) filed in them, the [associations](../primitives/ASSOCIATION.md) that lead from one to another, the [evidence](../primitives/EVIDENCE.md) behind each, and what [recall](../capabilities/RECALL.md) would bring to mind for a moment the owner describes. The owner can also do here anything they could ask an agent to do through its [tools](TOOLS.md): note a fact, correct or forget a memory, file memories, shape topics, link memories, keep working memory, publish and mount [knodules](../primitives/KNODULE.md), and undo changes.
 
 ## What it shows
 
 | View | Shows |
 |---|---|
 | Topics | Every topic that holds something, under the topic it sits in, with its description, how many memories it holds and any [knodule](../primitives/KNODULE.md) mounted in it, and the general topic |
-| Memories | The memories in the topics the owner picks and under them, and the associations among them, each with its direction and strength as of now |
-| A memory | Its content, how much it's believed and why, its evidence, what it superseded or was superseded by, the topics it's filed in, the knodule it came from, where its associations lead and what leads to it, and, while its [episode](../primitives/EPISODE.md) is kept, the words it was drawn from |
+| Memories | The memories in the topics the owner picks and under them, each with how many times [recall](../capabilities/RECALL.md) has brought it to an agent, and the associations among them, each with its direction and strength as of now |
+| A memory | Its content, how much it's believed and why, how many times recall has brought it to an agent and when it last did, its evidence, what it superseded or was superseded by, the topics it's filed in, the knodule it came from, where its associations lead and what leads to it, and, while its [episode](../primitives/EPISODE.md) is kept, the words it was drawn from |
 | Working memory | What is being kept in view in the topics the owner picks, with how long ago each was written and when it ends |
 | Changes | What the agent has deliberately [changed](../primitives/CHANGE.md) in the mind, newest first: what each did, when, why, and whether it still stands |
 | Try recall | What recall would bring to mind for a moment the owner writes, searching the topics the owner picks |
@@ -25,6 +25,7 @@ Where an owner looks at what a [mind](../primitives/MIND.md) remembers, and chan
 | Topics | Creates, describes or moves a topic, as a change. A move shows what it would change and waits for the owner to agree |
 | Associate | Links two memories, or strengthens or weakens what links them, with a reason, as a change |
 | Working memory | Writes, rewrites or removes what is kept in view in a topic |
+| Knodules | [Publishes](../capabilities/SHARE.md) a topic as a knodule, or a new version of one, after showing every memory that would go, and gives the owner its file. Mounts a knodule from a file the owner gives, or a newer version of one mounted already, after showing what it is and what would change, and every memory it holds when the owner asks to see them |
 | Undo | Undoes a change, or everything one session changed |
 
 ## Invariants
@@ -37,7 +38,8 @@ Where an owner looks at what a [mind](../primitives/MIND.md) remembers, and chan
 - **Trying recall shows exactly what the agent would have been given:** the same highlights and hints, from the same topics, with the same labels, and, for a memory reached through an association, the memory that brought it to mind.
 - A superseded or withdrawn memory is never shown as current. It can be shown, marked as superseded beside whatever superseded it, or as withdrawn.
 - When two memories that each claim to be current conflict, the viewer shows both.
-- An association's strength is never shown as belief, and every memory shows which topics it's filed in.
+- An association's strength, and how often a memory has been brought to an agent, are never shown as belief, and every memory shows which topics it's filed in.
+- A knodule's file comes from the owner's side and goes back to it. The viewer never reads or writes a file on the machine that serves it.
 - An episode appears only as where a memory came from. The viewer never presents one as something remembered.
 - A forgotten memory leaves no trace in the viewer beyond the fact that something was forgotten.
 - **A viewer that can't read a mind says so.** It never shows an empty mind, or a mind as current, when the mind wasn't read or is behind.

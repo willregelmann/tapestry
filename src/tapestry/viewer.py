@@ -39,7 +39,10 @@ _CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inlin
 # also reads or steers a session, the actions that change the mind. Everything else is refused.
 ACTS = {"tapestry_note": None, "tapestry_forget": None, "tapestry_file": None, "tapestry_associate": None,
         "tapestry_topics": {"describe", "move"}, "tapestry_working": {"write", "rewrite", "remove"},
-        "tapestry_changes": {"undo"}}
+        "tapestry_changes": {"undo"}, "tapestry_knodule": {"publish", "mount"}}
+# Arguments that name a file. A knodule's file crosses with the page, inline, so the viewer never
+# reads or writes a file on the machine serving it (docs/interfaces/VIEWER.md).
+_FILES = ("path", "follows")
 
 Act = Callable[[str, dict], dict]
 
@@ -76,6 +79,8 @@ class Viewer:
         actions = ACTS[name]
         if actions is not None and args.get("action") not in actions:
             return {"error": f"{name} here does {', '.join(sorted(actions))}; nothing was changed"}
+        if named := [a for a in _FILES if args.get(a)]:
+            return {"error": f"the viewer sends files with the page, never as {', '.join(named)}; nothing was changed"}
         if name == "tapestry_note":
             args = {**args, "source": "user"}   # what the owner writes here is the owner's word
         return self._act(name, args)
@@ -149,7 +154,8 @@ class Viewer:
         return {"id": m["id"], "content": m["content"], "topics": m["topics"] or [GENERAL],
                 "learned": render.learned(m["created_at"]), "created_at": m["created_at"],
                 "superseded_by": m["superseded_by"], "withdrawn": m["withdrawn_at"] is not None,
-                "volatility": m["volatility"],
+                "volatility": m["volatility"], "surfaced": m["surfaced"],
+                "surfaced_last": render.ago(m["surfaced_at"], now) if m["surfaced_at"] else None,
                 "belief": _belief(b, now)}
 
     def _brief(self, memory_id: int, now: float) -> dict:

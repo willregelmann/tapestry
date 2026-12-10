@@ -487,6 +487,50 @@ def test_a_change_in_the_viewer_is_recorded_as_the_same_act_through_an_agent_but
     assert "error" not in undone and m.memory(fixed)["topics"] == []
 
 
+def test_a_memory_shows_how_many_times_recall_brought_it_to_an_agent_and_never_as_belief(
+        tmp_path, monkeypatch, srv, repo):
+    laptop, reader = machine(tmp_path, monkeypatch, srv, "laptop"), machine(tmp_path, monkeypatch, srv, "tablet", read_only=True)
+    laptop()
+    hook("SessionStart", session_id="s1", cwd=str(repo))
+    a = tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user")["saved"]
+    _, token = owner_session(srv)
+    shown = lambda: view(srv, f"/api/memory/{a}?mind=will", token)[1]
+    before = shown()
+    assert before["surfaced"] == 0 and before["surfaced_last"] is None
+    assert "Atlas deploys to Fly.io." in hook("UserPromptSubmit", session_id="s1", cwd=str(repo), prompt="Atlas deploys to Fly.io?")
+    assert "Fly.io" in tool(repo, "s1", "tapestry_recall", query="where does atlas deploy")["memories"]
+    view(srv, "/api/recall?q=Atlas%20deploys%20to%20Fly.io%3F&mind=will", token)   # looking is never use
+    reader()
+    assert "Fly.io" in tool(repo, "s2", "tapestry_recall", query="where does atlas deploy")["memories"]
+    after = shown()
+    assert after["surfaced"] == 2 and after["surfaced_last"]
+    assert after["belief"] == before["belief"]
+    listed = view(srv, "/api/memories?topics=general,atlas&mind=will", token)[1]["memories"]
+    assert {m["id"]: m["surfaced"] for m in listed}[a] == 2
+
+
+def test_a_knodules_file_crosses_with_the_page_and_mounts_only_once_the_owner_has_seen_it(tmp_path, srv):
+    _, token = owner_session(srv)
+    act(srv, token, "tapestry_topics", action="describe", topic="garden", description="The vegetable garden.")
+    act(srv, token, "tapestry_note", content="Tomatoes go in the south bed.", topics=["garden"])
+    asked = act(srv, token, "tapestry_knodule", action="publish", topic="garden", publisher="Will")
+    assert asked["published"] is False and asked["says"] == ["Tomatoes go in the south bed."]
+    k = act(srv, token, "tapestry_knodule", action="publish", topic="garden", publisher="Will", confirmed=True)["knodule"]
+    act(srv, token, "tapestry_knodule", action="publish", topic="garden", publisher="Will", follows_knodule=k)
+    m = served(srv, "ash").mind
+    held = lambda: {t: rows for t, rows in snapshot(m).items() if rows}
+    before = held()
+    shown = act(srv, token, "tapestry_knodule", mind="ash", action="mount", knodule=k)
+    assert shown["mounted"] is False and shown["name"] == "garden" and shown["adds"] == 1
+    assert held() == before
+    for args in ({"path": str(tmp_path / "g.json")}, {"follows": str(tmp_path / "g.json")}):
+        refused = act(srv, token, "tapestry_knodule", action="publish", topic="garden", publisher="Will",
+                      confirmed=True, **args)
+        assert "error" in refused and not (tmp_path / "g.json").exists()
+    assert act(srv, token, "tapestry_knodule", mind="ash", action="mount", knodule=k, confirmed=True)["mounted"] is True
+    assert [x["content"] for x in m.memories(["garden"])] == ["Tomatoes go in the south bed."]
+
+
 def test_forgetting_in_the_viewer_waits_for_the_owner_to_confirm(tmp_path, monkeypatch, srv):
     _, token = owner_session(srv)
     mid = act(srv, token, "tapestry_note", content="Will's locker code is 4417.", topics=[])["saved"]

@@ -41,7 +41,7 @@ from tapestry import belief
 
 Encode = Callable[[list[str]], np.ndarray]
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # Match bands, carried over from mnemonic's measured corpus (BANDS.md) until
 # Stage 0's harness says otherwise. They describe topical match, never truth.
@@ -174,6 +174,13 @@ CREATE TABLE IF NOT EXISTS source_readings (
     passages TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS source_readings_source ON source_readings(source, at);
+-- How many times recall has brought each memory to an agent, and when it last did, kept after the
+-- episodes it happened in have gone (docs/interfaces/VIEWER.md). Use, never evidence.
+CREATE TABLE IF NOT EXISTS surfaced (
+    memory_id INTEGER PRIMARY KEY REFERENCES memories(id),
+    times     INTEGER NOT NULL,
+    last_at   REAL NOT NULL
+);
 -- Which memories were recalled into an episode, and when.
 CREATE TABLE IF NOT EXISTS recalled (
     episode   TEXT NOT NULL REFERENCES episodes(id),
@@ -311,9 +318,14 @@ class Mind:
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='namespaces' AND type='table'").fetchone():
             from tapestry import migrate
             migrate.to_topics_and_episodes(self)
-        if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='memories'").fetchone():
+        older = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='memories'").fetchone() is not None
+        uncounted = older and not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='surfaced'").fetchone()
+        if older:
             _withdrawable(self.db)
         self.db.executescript(_SCHEMA)
+        if uncounted:
+            # What a mind from before the count can still tell: the moments its kept episodes recorded.
+            self.db.execute("INSERT INTO surfaced SELECT memory_id, count(*), max(ts) FROM recalled GROUP BY memory_id")
         self.db.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)",
                         (str(SCHEMA_VERSION),))
         self.db.execute("UPDATE meta SET value=? WHERE key='schema_version' AND CAST(value AS INTEGER) < ?",
@@ -494,10 +506,24 @@ class Mind:
         cur = self.db.execute(
             "SELECT m.id, m.content, m.created_at, m.superseded_by, m.withdrawn_at, m.volatility,"
             " (SELECT group_concat(t.name, char(31)) FROM memory_topics x JOIN topics t ON t.id = x.topic_id"
-            "  WHERE x.memory_id = m.id)"
-            f" FROM memories m WHERE {where} ORDER BY m.created_at, m.id", params)
+            "  WHERE x.memory_id = m.id), coalesce(s.times, 0), s.last_at"
+            f" FROM memories m LEFT JOIN surfaced s ON s.memory_id = m.id WHERE {where} ORDER BY m.created_at, m.id",
+            params)
         return [{"id": i, "content": c, "created_at": at, "superseded_by": by, "withdrawn_at": w, "volatility": v,
-                 "topics": sorted(t.split(chr(31))) if t else []} for i, c, at, by, w, v, t in cur]
+                 "topics": sorted(t.split(chr(31))) if t else [], "surfaced": n, "surfaced_at": last}
+                for i, c, at, by, w, v, t, n, last in cur]
+
+    def surface(self, memory_ids: Iterable[int], *, at: float | None = None) -> None:
+        """Count once more that recall brought each of these memories to an agent. It is use, never
+        evidence (docs/primitives/MEMORY.md), so nothing but the viewer reads it. A request that may
+        not write, such as one through a read-only key, leaves nothing, this count included."""
+        ids = list(dict.fromkeys(memory_ids))
+        if not ids or self.db.execute("PRAGMA query_only").fetchone()[0]:
+            return
+        at = time.time() if at is None else at
+        self.db.executemany("INSERT INTO surfaced VALUES (?, 1, ?) ON CONFLICT(memory_id)"
+                            " DO UPDATE SET times = times + 1, last_at = max(last_at, excluded.last_at)",
+                            [(m, at) for m in ids])
 
     def file(self, memory_id: int, topic: str, *, source: str,
              at: float | None = None) -> None:
@@ -826,6 +852,7 @@ class Mind:
                         [*gone, *gone])
         self.db.execute(f"DELETE FROM memory_topics WHERE memory_id IN ({marks})", gone)
         self.db.execute(f"DELETE FROM recalled WHERE memory_id IN ({marks})", gone)
+        self.db.execute(f"DELETE FROM surfaced WHERE memory_id IN ({marks})", gone)
         self.db.execute(f"DELETE FROM drawn_from WHERE memory_id IN ({marks})", gone)
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='knodule_memories'").fetchone():
             self.db.execute(f"DELETE FROM knodule_memories WHERE memory_id IN ({marks})", gone)
