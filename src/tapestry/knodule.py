@@ -23,8 +23,9 @@ from tapestry import belief
 from tapestry.mind import topic_name
 
 FORMAT = "tapestry-knodule/2"
-# The first format gave each association the publisher's strength, which is read and ignored.
-_READS = {"tapestry-knodule/1", FORMAT}
+# How many items each format's associations have. The first gave each the publisher's strength as a
+# third, which is read and ignored.
+_READS = {"tapestry-knodule/1": 3, FORMAT: 2}
 _TOP = {"format", "name", "description", "publisher", "version", "follows", "published_at",
         "topics", "memories", "associations"}
 _TOPIC = {"name", "description"}
@@ -117,6 +118,8 @@ class Knodule:
                              "replaces": [str(r) for r in m.get("replaces") or []]})
         associations = []
         for a in raw.get("associations") or []:
+            if len(a) != _READS[raw["format"]]:
+                raise Invalid(f"an association in a {raw['format']} knodule is {_READS[raw['format']]} items, not {a!r}")
             src, dst = a[:2]
             if src not in ids or dst not in ids:
                 raise Invalid("a knodule's associations join only its own memories")

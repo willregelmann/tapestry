@@ -69,6 +69,8 @@ def test_a_knodule_refuses_anything_but_facts(publisher, tmp_path):
         Knodule.parse({**raw, "memories": [{**raw["memories"][0], "belief": 0.9}]})
     with pytest.raises(Invalid):
         Knodule.parse({**raw, "associations": [[raw["memories"][0]["id"], "elsewhere"]]})
+    with pytest.raises(Invalid):
+        Knodule.parse({**raw, "associations": [[raw["memories"][0]["id"], raw["memories"][0]["id"], 0.5]]})
 
 
 def test_a_knodules_associations_say_which_memory_leads_to_which_never_how_strongly(publisher, mind, tmp_path):
