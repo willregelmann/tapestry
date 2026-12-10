@@ -94,11 +94,12 @@ def test_forgetting_leaves_nothing_that_says_what_the_memory_held(mind):
     gone = mind.remember("Sam's locker code is zyxwvut4417.", source="user", topics=["school"],
                          associate=[keep])
     assert b"zyxwvut4417" in _bytes_of(mind)          # the check can see it while it is there
+    mind.surface([gone])
     mind.forget(gone)
     assert b"zyxwvut4417" not in _bytes_of(mind)
     assert mind.recall("locker code zyxwvut4417", topics=["school", "bees"]) == []
     for table, col in [("memories", "id"), ("evidence", "memory_id"), ("memory_topics", "memory_id"),
-                       ("associations", "src"), ("associations", "dst")]:
+                       ("associations", "src"), ("associations", "dst"), ("surfaced", "memory_id")]:
         assert mind.db.execute(f"SELECT count(*) FROM {table} WHERE {col}=?", (gone,)).fetchone()[0] == 0
     assert mind.recall("Sam bees Vermont", topics=["bees"])[0].id == keep   # the rest is untouched
     assert len(mind.evidence(keep)) == 2                                     # observe + file

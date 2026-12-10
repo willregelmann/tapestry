@@ -42,6 +42,17 @@ def block(results: list[Recalled], *, with_id: bool = True) -> str:
     return "\n".join(line(r, with_id=with_id) for r in results)
 
 
+def fitting(results: list[Recalled], budget: int) -> int:
+    """How many of `results`, from the best match down, budgeted() shows: the best always, cut if
+    it has to be, then each one while it fits."""
+    used = 0
+    for i, r in enumerate(results):
+        used += len(line(r)) + (1 if i else 0)
+        if used > budget:
+            return max(i, 1)
+    return len(results)
+
+
 def budgeted(results: list[Recalled], budget: int, *, via_tool: bool = True) -> str:
     """block() cut to `budget` characters in rank order, never mid-memory except the first.
 
@@ -54,22 +65,12 @@ def budgeted(results: list[Recalled], budget: int, *, via_tool: bool = True) -> 
     """
     whole = "; tapestry_recall shows it whole" if via_tool else ""
     rest = "tapestry_recall shows them" if via_tool else "a narrower query shows them"
-    shown, used = [], 0
-    for i, r in enumerate(results):
-        text = line(r)
-        cost = len(text) + (1 if shown else 0)
-        if used + cost <= budget:
-            shown.append(text); used += cost
-        elif not shown:
-            note = f" [cut: {len(r.content)} chars{whole}]"
-            shown.append(text[:max(0, budget - len(note))] + note)
-            left = len(results) - i - 1
-            break
-        else:
-            left = len(results) - i
-            break
-    else:
-        left = 0
+    n = fitting(results, budget)
+    shown = [line(r) for r in results[:n]]
+    if shown and len(shown[0]) > budget:
+        note = f" [cut: {len(results[0].content)} chars{whole}]"
+        shown[0] = shown[0][:max(0, budget - len(note))] + note
+    left = len(results) - n
     if left:
         shown.append(f"({left} more {'memory' if left == 1 else 'memories'} matched but "
                      f"didn't fit; {rest})")

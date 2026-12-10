@@ -465,7 +465,10 @@ class Session:
                 result["working"] = named
             if not hits:
                 return {**result, "memories": "", "note": "searched; nothing related found"}
-            return {**result, "memories": self._escape(render.budgeted(hits, render.PROMPT_BUDGET, via_tool=False))}
+            shown = render.budgeted(hits, render.PROMPT_BUDGET, via_tool=False)
+            if self.by == "agent":
+                self.mind.surface(h.id for h in hits[:render.fitting(hits, render.PROMPT_BUDGET)])
+            return {**result, "memories": self._escape(shown)}
         if name == "tapestry_why":
             mid = self._memory_id(args.get("memory"))
             if mid is None:

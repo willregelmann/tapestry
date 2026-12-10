@@ -59,7 +59,11 @@ h2:first-child { margin-top: 2px; }
 .working { padding: 6px 8px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
 .working .meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
 .working.undone { opacity: .55; }
-#changes-wrap summary, #account-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+#changes-wrap summary, #account-wrap summary, #knodules-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
+.knodule-says { max-height: 220px; overflow: auto; margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.4; }
+.knodule-says li { margin: 0 0 3px; }
+.act-form select { font: inherit; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); margin-top: 6px; }
+.act-form input[type=file] { font-size: 12px; margin-top: 4px; max-width: 100%; }
 #account-wrap input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
 .working .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; }
 .topic-sort { margin-left: auto; display: flex; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
@@ -185,6 +189,15 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
       <div id="account-history"></div>
     </details>
 
+    <details id="knodules-wrap" hidden>
+      <summary>Knodules</summary>
+      <div id="knodules"></div>
+      <div class="acts"><button class="linkish" id="import-knodule" type="button">Import a knodule…</button><button class="linkish" id="export-knodule" type="button">Export a topic…</button></div>
+      <input type="file" id="knodule-file" accept=".json,application/json" hidden>
+      <div id="knodule-form"></div>
+      <p class="hint">A knodule is a topic published for other minds to mount. Importing a newer version of one mounted here updates it. Exporting with the file of an earlier version publishes the next version.</p>
+    </details>
+
     <details id="changes-wrap" hidden>
       <summary>Changes the agent made</summary>
       <div id="changes"></div>
@@ -223,7 +236,7 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
     </div>
     <div id="list">
       <div class="filter"><input id="filter" placeholder="Filter these memories by their words"></div>
-      <table><thead><tr><th data-sort="id">#</th><th data-sort="content">Memory</th><th>Topics</th><th data-sort="belief">Belief</th><th data-sort="created_at">Learned</th></tr></thead><tbody id="rows"></tbody></table>
+      <table><thead><tr><th data-sort="id">#</th><th data-sort="content">Memory</th><th>Topics</th><th data-sort="belief">Belief</th><th data-sort="surfaced" title="How many times recall has brought it to an agent. Not belief.">Surfaced</th><th data-sort="created_at">Learned</th></tr></thead><tbody id="rows"></tbody></table>
     </div>
   </section>
 
@@ -338,6 +351,7 @@ async function loadStatus() {
   assignPalette();
   fill($("#notices"), ...s.notices.map((n) => h("div", {}, n)));
   renderTopics();
+  renderKnodules();
 }
 
 function pick(names) {
@@ -704,7 +718,9 @@ function renderList() {
     h("td", {}, h("div", { class: "content" }, m.content), m.superseded_by ? h("div", { class: "hint" }, `superseded by #${m.superseded_by}`) : null,
       m.withdrawn ? h("div", { class: "hint" }, "withdrawn: no source says it any more") : null,
       m.conflicts && m.conflicts.length ? h("div", { class: "hint err" }, `conflicts with ${m.conflicts.map((c) => "#" + c).join(", ")}`) : null),
-    h("td", {}, chips(m.topics)), h("td", {}, beliefEl(m.belief)), h("td", { class: "when" }, m.learned))));
+    h("td", {}, chips(m.topics)), h("td", {}, beliefEl(m.belief)),
+    h("td", { class: "when", title: m.surfaced_last ? `last ${m.surfaced_last}` : "never brought to an agent" }, m.surfaced.toLocaleString()),
+    h("td", { class: "when" }, m.learned))));
   legend();
 }
 
@@ -740,6 +756,8 @@ async function select(id) {
     m.conflicts.length ? h("div", { class: "status conflict" }, `In conflict with ${m.conflicts.map((c) => "#" + c.id).join(", ")}. Recall shows them together.`) : null,
     h("div", { class: "label" }, h("span", {}, "Belief"), h("span", {}, beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null)),
     h("div", { class: "label" }, h("span", {}, "Learned"), h("span", {}, m.learned)),
+    h("div", { class: "label" }, h("span", {}, "Surfaced"), h("span", { title: "How many times recall has brought it to an agent: as a highlight before a prompt, or in the agent's own lookup. Not belief." },
+      m.surfaced ? `${m.surfaced.toLocaleString()} ${m.surfaced === 1 ? "time" : "times"}, last ${m.surfaced_last}` : "never")),
     m.volatility ? h("div", { class: "label" }, h("span", {}, "Changes"), h("span", {}, m.volatility)) : null,
     m.knodule ? h("div", { class: "label" }, h("span", {}, "Knodule"), h("span", {}, m.knodule)) : null,
     ...section("Superseded by", m.superseded_by ? [ref(m.superseded_by)] : []),
@@ -814,6 +832,116 @@ $("#signout").addEventListener("click", async () => {
   location.reload();
 });
 
+// -- knodules (only where the viewer was given the owner's rights) --------------------
+// A knodule's file goes with the page both ways, so nothing is read from or written to the
+// machine serving the viewer.
+function renderKnodules() {
+  $("#knodules-wrap").hidden = !state.canChange;
+  const mounted = state.topics.filter((t) => t.knodule);
+  fill($("#knodules"), mounted.length ? mounted.map((t) => h("div", { class: "working" },
+      h("div", { class: "meta" }, t.name, h("button", { class: "linkish", style: "margin-left:auto", type: "button", onclick: chooseKnodule }, "Update from a file…")),
+      h("div", { class: "says" }, t.knodule)))
+    : h("p", { class: "hint" }, "No knodule is mounted in this mind."));
+}
+function chooseKnodule() { const f = $("#knodule-file"); f.value = ""; f.click(); }
+const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+function says(memories, label) {
+  // Built only when opened, so a large knodule costs nothing until it is looked at.
+  const d = h("details", {}, h("summary", { class: "linkish" }, label));
+  d.addEventListener("toggle", () => {
+    if (d.open && d.children.length === 1) d.append(h("ol", { class: "knodule-says" }, memories.map((m) => h("li", {}, m))));
+  });
+  return d;
+}
+function download(name, data) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+  const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function readJson(file) {
+  try { return JSON.parse(await file.text()); }
+  catch { throw new Error(`${file.name} isn't a knodule: it isn't JSON`); }
+}
+
+$("#import-knodule").addEventListener("click", chooseKnodule);
+$("#knodule-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0], where = $("#knodule-form");
+  if (!file) return;
+  const close = h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Close");
+  let k, r;
+  try { k = await readJson(file); r = await api("/api/act", { name: "tapestry_knodule", arguments: { action: "mount", knodule: k } }); }
+  catch (err) { r = { error: err.message }; }
+  if (r.error) return fill(where, h("div", { class: "act-form" }, h("div", { class: "err" }, `Not mounted: ${r.error}`), close));
+  if (!r.name) return fill(where, h("div", { class: "act-form" }, h("div", {}, r.note || "Nothing to change."), close));
+  const facts = (k.memories || []).map((m) => m.content);
+  fill(where, h("div", { class: "act-form" },
+    h("div", {}, h("b", {}, `${r.name} v${r.version}`), r.was ? ` updates v${r.was}, mounted now` : ""),
+    h("div", { class: "hint" }, `Published by ${r.publisher}.`),
+    r.description ? h("div", { class: "says", style: "margin-top:6px" }, r.description) : null,
+    h("div", { class: "hint" }, `${plural(r.memories, "memory", "memories")}, into the topic ${r.topic}: `
+      + `${r.adds.toLocaleString()} new, ${r.confirms.toLocaleString()} already held, ${r.replaces.toLocaleString()} replacing earlier ones.`
+      + (r.keeps_as_your_own ? ` ${plural(r.keeps_as_your_own, "memory it no longer holds stays", "memories it no longer holds stay")} as your own.` : "")
+      + (r.stays_forgotten ? ` ${plural(r.stays_forgotten, "memory you forgot stays", "memories you forgot stay")} forgotten.` : "")),
+    r.would_forget ? [h("div", { class: "err", style: "margin-top:6px" }, `It would forget ${plural(r.would_forget.length, "memory", "memories")} that nothing else supports:`),
+                      h("ol", { class: "knodule-says" }, r.would_forget.map((m) => h("li", {}, m)))] : null,
+    facts.length ? says(facts, `Preview its ${plural(facts.length, "memory", "memories")}`) : null,
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", type: "button", onclick: async () => {
+        const done = await act("tapestry_knodule", { action: "mount", knodule: k, confirmed: true },
+          (x) => `Mounted ${x.name} v${x.version} in ${x.topic}.`);
+        if (!done.error) fill(where);
+      } }, r.was ? "Update" : "Mount"),
+      close)));
+});
+
+$("#export-knodule").addEventListener("click", () => {
+  const where = $("#knodule-form");
+  const own = state.topics.filter((t) => t.name !== "general" && !t.knodule && t.memories);
+  if (!own.length) return fill(where, h("p", { class: "hint" }, "No topic of this mind's own holds anything to publish."));
+  const only = state.picked.size === 1 ? [...state.picked][0] : "";
+  let follows = null;
+  const f = h("form", { class: "act-form" }, h("div", { class: "hint" }, "Publish a topic, and the topics under it, as a knodule file. You see every memory that would go first."),
+      h("select", { name: "topic", "aria-label": "Topic" }, own.map((t) => h("option", { value: t.name, selected: t.name === only ? "" : null }, t.name))),
+      field("publisher", { placeholder: "Publisher, as the knodule will say" }, store.get("publisher", state.login || "")),
+      field("name", { placeholder: "Name; empty for the topic's" }),
+      h("div", { class: "hint" }, "For a new version, the file of the version it follows:"),
+      h("input", { type: "file", accept: ".json,application/json", "aria-label": "Earlier version",
+                   onchange: (e) => { follows = e.target.files[0] || null; } }),
+      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Show what would go"),
+        h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Cancel")));
+  fill(where, f);
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const args = { action: "publish", topic: f.elements.topic.value, publisher: f.elements.publisher.value.trim(),
+                   name: f.elements.name.value.trim() || undefined };
+    let r;
+    try {
+      if (follows) args.follows_knodule = await readJson(follows);
+      r = await api("/api/act", { name: "tapestry_knodule", arguments: args });
+    } catch (err) { r = { error: err.message }; }
+    if (r.error) { $("#acted").className = "err"; $("#acted").textContent = `Not published: ${r.error}`; return; }
+    store.set("publisher", args.publisher);
+    const close = h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Cancel");
+    fill(where, h("div", { class: "act-form" },
+      h("div", {}, h("b", {}, `${r.name} v${r.version}`), ` from ${args.topic}, published by ${r.publisher}`),
+      r.description ? h("div", { class: "says", style: "margin-top:6px" }, r.description) : null,
+      h("div", { class: "hint" }, `Topics: ${r.topics.join(", ")}.`
+        + (r.left_out_from_other_knodules ? ` ${plural(r.left_out_from_other_knodules, "memory mounted from another knodule is", "memories mounted from other knodules are")} left out.` : "")),
+      h("div", { style: "margin-top:6px" }, `Every memory that would go (${r.memories.toLocaleString()}), including any also filed in other topics:`),
+      h("ol", { class: "knodule-says" }, r.says.map((m) => h("li", {}, m))),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", type: "button", onclick: async () => {
+          const done = await act("tapestry_knodule", { ...args, confirmed: true },
+            (x) => `Published ${x.name} v${x.version}, ${plural(x.knodule.memories.length, "memory", "memories")}.`);
+          if (done.error) return;
+          download(`${done.name}-v${done.version}.knodule.json`, done.knodule);
+          fill(where);
+        } }, "Publish and download"),
+        close)));
+  });
+});
+
 // -- the account (on a server) --------------------------------------------------------
 const stamp = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 async function loadAccount(r) {
@@ -821,6 +949,7 @@ async function loadAccount(r) {
   if (r.error) throw new Error(r.error);
   $("#account-wrap").hidden = false;
   $("#account-who").textContent = `Signed in with GitHub as ${r.login}.`;
+  state.login = r.login;
   fill($("#account-minds"), r.minds.map((m) => h("div", { class: "working" },
     h("div", { class: "meta" }, m.name, m.name !== MIND ? h("button", { class: "linkish", style: "margin-left:auto",
       onclick: () => { MIND = m.name; store.set("picked", null); state.picked = new Set(); start(); } }, "Open") : null),

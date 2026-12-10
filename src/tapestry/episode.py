@@ -97,10 +97,12 @@ class Episode:
                            self.mind.via)).rowcount == 1
 
     def add_recalled(self, memory_ids: Iterable[int], ts: float | None = None) -> None:
-        """Record which memories were in mind at this moment."""
+        """Record which memories were in mind at this moment, and count each as brought to an agent.
+        Recording the same moment twice records and counts it once."""
         ts = time.time() if ts is None else ts
-        self.mind.db.executemany("INSERT OR IGNORE INTO recalled VALUES (?,?,?)",
-                                 [(self.id, m, ts) for m in dict.fromkeys(memory_ids)])
+        new = [m for m in dict.fromkeys(memory_ids) if self.mind.db.execute(
+            "INSERT OR IGNORE INTO recalled VALUES (?,?,?)", (self.id, m, ts)).rowcount]
+        self.mind.surface(new, at=ts)
 
     def end(self, at: float | None = None) -> None:
         self.mind.db.execute("UPDATE episodes SET ended_at=? WHERE id=?",
