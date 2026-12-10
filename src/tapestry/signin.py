@@ -279,9 +279,10 @@ class Pages:
                                                            state=params.state), status_code=302) \
                 if params else _failed("Nothing was approved.")
         choice = str(form.get("mind", ""))
+        code = secrets.token_urlsafe(32)
         try:
-            key, raw = self.registry.approve(
-                pending, account, name=_client_name(client),
+            _, raw = self.registry.approve(
+                pending, account, name=_client_name(client), code=code, code_lifetime=CODE_LIFETIME,
                 mind=None if choice == "new" else choice,
                 new_mind=str(form.get("new_name", "")).strip() if choice == "new" else None,
                 read_only=form.get("access") == "read")
@@ -290,8 +291,6 @@ class Pages:
         except ValueError as e:
             return self._page(pending, client, account, error=str(e.args[0]))
         params = AuthorizationParams.model_validate_json(raw)
-        code = secrets.token_urlsafe(32)
-        self.registry.add_code(code, key, raw, CODE_LIFETIME)
         return RedirectResponse(construct_redirect_uri(str(params.redirect_uri), code=code, state=params.state),
                                 status_code=302)
 

@@ -270,12 +270,13 @@ class Registry:
             db.execute("DELETE FROM oauth_requests WHERE id=?", (request,))
         return row[0] if row else None
 
-    def approve(self, request: str, account: dict, *, name: str, mind: str | None = None,
-                new_mind: str | None = None, read_only: bool = False) -> tuple[dict, str]:
+    def approve(self, request: str, account: dict, *, name: str, code: str, code_lifetime: float,
+                mind: str | None = None, new_mind: str | None = None, read_only: bool = False) -> tuple[dict, str]:
         """The account's person approves a request: the only way a key comes to exist. The key
-        reaches one of their minds, or a new one, made here, as the approval makes the key.
-        Returns the key and the request's parameters. Raises LookupError when the request has
-        lapsed and ValueError when the mind can't be had; either way nothing is made."""
+        reaches one of their minds, or a new one, made here, as the approval makes the key, and
+        the code its client exchanges for it is kept with it. Returns the key and the request's
+        parameters. Raises LookupError when the request has lapsed and ValueError when the mind
+        can't be had; whatever fails, nothing is made."""
         access = "read" if read_only else "write"
         with self._db() as db:
             row = db.execute("SELECT client_id, params FROM oauth_requests WHERE id=? AND expires_at > ?",
@@ -292,15 +293,12 @@ class Registry:
             db.execute("DELETE FROM oauth_requests WHERE id=?", (request,))
             n = db.execute("INSERT INTO keys (client_id, mind_id, name, access, created_at) VALUES (?, ?, ?, ?, ?)",
                            (row["client_id"], target["id"], name, access, time.time())).lastrowid
+            db.execute("INSERT INTO oauth_codes VALUES (?, ?, ?, ?)",
+                       (_hash(code), n, row["params"], time.time() + code_lifetime))
             self._record(db, account["id"], f"Approved key k{n}: {name} may {access} {target['name']!r}")
             return self._key(db.execute(self._KEYS + " WHERE keys.n=?", (n,)).fetchone()), row["params"]
 
     # -- what a client holds for its key --------------------------------------------
-
-    def add_code(self, code: str, key: dict, params: str, lifetime: float) -> None:
-        with self._db() as db:
-            db.execute("INSERT INTO oauth_codes VALUES (?, ?, ?, ?)",
-                       (_hash(code), int(key["id"][1:]), params, time.time() + lifetime))
 
     def code(self, code: str) -> tuple[dict, str, float] | None:
         """The live key, parameters and end of a code not yet used."""
