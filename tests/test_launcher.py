@@ -193,3 +193,45 @@ def test_the_viewers_page_is_part_of_what_the_runtime_is_built_from(tmp_path, pl
     before = plugin.run("source-hash", **env).stdout
     (root / "src" / "viewer.html").write_text("<p>two</p>\n")
     assert plugin.run("source-hash", **env).stdout != before
+
+
+def test_an_old_runtime_is_deleted_only_once_nothing_runs_from_it(plugin):
+    """A session's MCP server outlives a plugin update and imports lazily, so the runtime it started
+    from stays until it exits."""
+    import fcntl
+    import sys
+    old = plugin.data / "runtime-old-build"
+    (old / "bin").mkdir(parents=True)
+    (old / "bin" / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    (old / "bin" / "python").chmod(0o755)
+    (plugin.data / "built-from").write_text("old-build")
+    server = subprocess.Popen([str(LAUNCHER), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=plugin.env)
+    try:
+        for _ in range(500):
+            fd = os.open(old / "in-use", os.O_RDONLY | os.O_CREAT)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                break
+            finally:
+                os.close(fd)
+            time.sleep(0.02)
+        plugin.runtime(built="new-build")
+        plugin.run("prune")
+        assert (old / "bin" / "python").exists()
+    finally:
+        server.stdin.close()
+        server.wait(10)
+    plugin.run("prune")
+    assert not old.exists() and (plugin.data / "runtime-new-build" / "bin" / "python").exists()
+
+
+def test_a_session_start_clears_out_an_old_runtime_left_behind(plugin):
+    plugin.stub_python("runtime-left-behind")
+    plugin.runtime()
+    plugin.run("hook", event="SessionStart")
+    end = time.time() + 5
+    while time.time() < end and not plugin.ran.exists():
+        time.sleep(0.05)
+    assert plugin.ran.read_text().split() == ["prune"]
