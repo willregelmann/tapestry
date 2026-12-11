@@ -121,11 +121,6 @@ label.check { display: flex; gap: 8px; align-items: center; color: var(--muted);
 .kept .meta .tools { margin-left: auto; display: flex; gap: 10px; }
 .kept .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
 .kept.undone { opacity: .55; }
-.choice { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; padding: 8px 10px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
-.choice:has(input:checked) { border-color: var(--ink); }
-.choice:has(input:disabled) { cursor: default; color: var(--muted); }
-.choice input { margin: 2px 0 0; }
-.choice small { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .knodule-says { max-height: 240px; overflow: auto; margin: 6px 0 0; padding-left: 20px; font-family: var(--serif); font-size: 13px; line-height: 1.45; }
 .knodule-says li { margin: 0 0 4px; }
 details > summary { cursor: pointer; }
@@ -314,9 +309,6 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; lin
         <label class="field"><span>New mind</span><input id="new-mind-name" type="text" placeholder="link" autocomplete="off" spellcheck="false"></label>
         <div class="buttons"><button class="btn" type="submit">Create</button></div>
       </form>
-      <h2>Model</h2>
-      <p class="hint" style="margin:0 0 10px">The model that draws facts from your minds' conversations, and from what they read, after each session, and checks memories for conflicts. Until you choose one, nothing is sent anywhere.</p>
-      <div id="account-model" role="radiogroup" aria-label="Model"></div>
       <h2>History</h2>
       <div id="account-history"></div>
     </section>
@@ -1097,20 +1089,6 @@ async function loadAccount(r) {
         loadAccount(out);
       } }, "Revoke")))
       : [h("div", { class: "says" }, "No agent holds a key to it.")]))));
-  const MODEL_NAMES = { claude: "Claude, through Claude Code", "claude-api": "Claude, through the API", jev: "Jev", none: "None" };
-  fill($("#account-model"),
-    r.model.unavailable ? h("p", { class: "err", style: "margin:0 0 8px" }, `${MODEL_NAMES[r.model.chosen] || "The chosen model"} can't run here: ${r.model.unavailable}.`) : null,
-    ...r.model.choices.map((c) => h("label", { class: "choice" },
-      h("input", { type: "radio", name: "model", value: c.name, checked: c.name === r.model.chosen, disabled: !!c.unavailable,
-        onchange: async () => {
-          const out = await api("/api/model", { model: c.name });
-          if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
-          loadAccount(out);
-          const now = await api("/api/status");
-          if (!now.error) fill($("#notices"), ...now.notices.map((n) => h("div", {}, n)));
-        } }),
-      h("b", { style: "font-weight:500" }, MODEL_NAMES[c.name] || c.name),
-      h("small", {}, c.unavailable ? `Can't run on this server: ${c.unavailable}.` : c.sends))));
   fill($("#account-history"), r.history.map((e) => h("div", { class: "ev dated" }, h("span", { class: "when" }, stamp(e.at)), h("span", {}, e.what))));
   return r;
 }

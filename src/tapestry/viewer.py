@@ -187,7 +187,7 @@ def notices(behind: unrecorded.Ledger, gaps: unrecorded.Ledger, home: Path) -> C
     so the session is still told."""
     def read(mind: Mind) -> list[str]:
         return [n for n in (unrecorded.notice(gaps.peek()), jobs.behind_notice(behind.peek()),
-                            jobs.waiting_notice(mind, home)) if n]
+                            jobs.waiting_notice(mind, jobs.draws(home))) if n]
     return read
 
 

@@ -21,19 +21,19 @@ The conversation itself is kept as the session's episode, word for word, and is 
 
 ### Choosing the model
 
-Drawing facts from conversations, and checking whether memories that sit close together contradict each other, happen in the background with a model you choose. Until you choose, nothing leaves your machine, conversations wait unread, and each session says how many are waiting. A conflict lowers belief in both memories and shows the pair together in recall, labelled `CONFLICTS with #N`; nothing is superseded on the model's say-so.
+Drawing facts from conversations happens in the background, with a model you choose. Until you choose, nothing leaves your machine, conversations wait unread, and each session says how many are waiting.
 
-In the plugin, installing or `/plugin configure tapestry@tapestry` asks which model (`claude`, `jev` or `none`) and for a Jev key, which is kept in the platform's credential store; each choice says what is sent where. Outside the plugin:
+In the plugin, installing or `/plugin configure tapestry@tapestry` asks which model (`claude`, `claude-api` or `none`); each choice says what is sent where. Outside the plugin:
 
 ```
-tapestry judge-with claude   # Haiku, through your Claude Code login: draws facts and checks conflicts
-tapestry judge-with jev      # TypeSafe's Jev, through the Vercel AI Gateway: checks conflicts only
-tapestry judge-with none     # nothing is sent; only what the agent notes is remembered
+tapestry draw-with claude       # Haiku, through your Claude Code login
+tapestry draw-with claude-api   # Haiku, through the Claude API with ANTHROPIC_API_KEY, billed to that key
+tapestry draw-with none         # nothing is sent; only what the agent notes is remembered
 ```
 
-Each command prints exactly what is sent where, and refuses a model that can't run on this machine. Having a Jev key in place, in either way, counts as choosing Jev. If the model you chose stops being able to run, the next session is told that background work is behind.
+Each command prints exactly what is sent where, and refuses a model that can't run on this machine. If the model you chose stops being able to run, the next session is told that background work is behind.
 
-A mind on a Tapestry server is drawn on the server, so its model is chosen there, under Account in the server's viewer, which shows what each model sends where and which can't run on that server.
+A mind on a Tapestry server is drawn on the server, with Haiku through the Claude API whenever the server has `ANTHROPIC_API_KEY` set, for every mind on it. The page that approves a machine says whether it does.
 
 ### Looking at your memory
 

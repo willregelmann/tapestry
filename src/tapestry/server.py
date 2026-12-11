@@ -33,7 +33,6 @@ opens only its account's minds in the viewer, and a key only what its agent does
     GET  /api/account               the account's minds, their keys, and its history
     POST /api/minds {name}          create a mind
     POST /api/revoke {key}          revoke one of the account's keys
-    POST /api/model {model}         choose the model that makes the account's judgments
     GET  /api/status, /api/memories, /api/memory/N, /api/changes, /api/recall   ?mind=NAME
     POST /api/act      {mind, name, arguments}: one of viewer.ACTS, made as the person
 """
@@ -52,12 +51,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from tapestry import jobs, judge, served, tools, unrecorded, viewer
+from tapestry import jobs, served, tools, unrecorded, viewer
 from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
 NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
-CHOOSE = "under Account in this server's viewer"
+CHOOSE = "Whoever runs this server chooses one for every mind on it, by setting ANTHROPIC_API_KEY."
 
 
 def _hash(token: str) -> str:
@@ -151,10 +150,6 @@ class Registry:
         if row is None:
             raise LookupError(f"no account signed in as {login!r} here yet; they sign in once to open it")
         return self._account(row)
-
-    def record(self, account_id: int, what: str) -> None:
-        with self._db() as db:
-            self._record(db, account_id, what)
 
     def history(self, account_id: int) -> list[dict]:
         with self._db() as db:
@@ -381,20 +376,21 @@ class Served:
 
 class Server:
     def __init__(self, home: Path, *, encode: Callable | None = None, model_tag: str | None = None,
-                 background: bool = True) -> None:
+                 background: bool = True, drawer=None) -> None:
         self.home = home
         self.registry = Registry(home)
         self._encode, self._model_tag = encode, model_tag
         self._minds: dict[str, Served] = {}
         self._lock = threading.Lock()
         self.background = background
+        self.drawer = drawer   # what draws facts for every mind here, chosen by whoever runs it; None draws nothing
         self._jobs: dict[str, threading.Thread] = {}   # one run at a time for each mind
         self._viewers: dict[str, viewer.Viewer] = {}
 
     def account_home(self, account_id: int) -> Path:
-        """Where one account's own state lives: the model its person chose to draw with, what
-        background work left behind, and the topics its sessions opened. Kept apart for each
-        account, so nothing one account's work says reaches another's sessions."""
+        """Where one account's own state lives: what background work left behind, and the topics
+        its sessions opened. Kept apart for each account, so nothing one account's work says
+        reaches another's sessions."""
         return self.home / "accounts" / str(account_id)
 
     def behind(self, account_id: int) -> unrecorded.Ledger:
@@ -459,10 +455,9 @@ class Server:
                     return json.loads(tools.Session(s.mind, every, by="user").call(tool, args))
                 finally:
                     s.mind.via = None
-        home = self.account_home(account["id"])
         def notices(m: Mind) -> list[str]:
             return [n for n in (jobs.behind_notice(self.behind(account["id"]).peek()),
-                                jobs.waiting_notice(m, home, CHOOSE)) if n]
+                                jobs.waiting_notice(m, self.drawer is not None, CHOOSE)) if n]
         v = viewer.Viewer(reading, name=row["name"], notices=notices, act=act, minds=names)
         with self._lock:
             if row["id"] in self._viewers:
@@ -478,32 +473,7 @@ class Server:
                            "keys": [{k: key[k] for k in ("id", "name", "access", "created_at", "revoked_at")}
                                     for key in keys if key["mind_id"] == m["id"]]}
                           for m in self.registry.minds(account["id"])],
-                "model": self.model(account),
                 "history": self.registry.history(account["id"])}
-
-    def model(self, account: dict) -> dict:
-        """The model the account chose to make its judgments in the background, and each it could
-        choose: what it would send where, and why it can't run on this server, if it can't."""
-        home = self.account_home(account["id"])
-        try:
-            chosen = judge.choice(home)
-        except judge.JudgeUnavailable as e:
-            chosen, why = None, e.args[0]
-        else:
-            why = judge.unavailable(home, chosen) if chosen else None
-        return {"chosen": chosen, "unavailable": why,
-                "choices": [{"name": c, "sends": judge.DISCLOSURE[c], "unavailable": judge.unavailable(home, c)}
-                            for c in judge.CHOICES]}
-
-    def choose_model(self, account: dict, which: str) -> None:
-        """docs/interfaces/COMMANDS.md: a model that can't run here is never chosen."""
-        home = self.account_home(account["id"])
-        if which not in judge.CHOICES:
-            raise ValueError(f"there is no model called {which!r}")
-        if why := judge.unavailable(home, which):
-            raise ValueError(f"{which} can't run on this server: {why}")
-        judge.choose(home, which)
-        self.registry.record(account["id"], f"Chose {which} to make judgments in the background")
 
     def view(self, session: str | None, method: str, path: str, q: dict, body: dict) -> tuple[int, dict]:
         account = self.registry.session_for(session) if session else None
@@ -517,9 +487,6 @@ class Server:
                 return 200, self.account_view(account)
             if path == "/api/revoke" and method == "POST":
                 self.registry.revoke(str(body.get("key") or ""), account["id"])
-                return 200, self.account_view(account)
-            if path == "/api/model" and method == "POST":
-                self.choose_model(account, str(body.get("model") or ""))
                 return 200, self.account_view(account)
             v = self.viewer(q.get("mind") or body.get("mind"), account)
         except (LookupError, ValueError) as e:
@@ -571,7 +538,7 @@ class Server:
             s.mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
             attached=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
             notices=[jobs.behind_notice(self.behind(s.account_id).take()),
-                     jobs.waiting_notice(s.mind, self.account_home(s.account_id), CHOOSE)],
+                     jobs.waiting_notice(s.mind, self.drawer is not None, CHOOSE)],
             read_only=not writes)
         return {"text": text}
 
@@ -618,12 +585,12 @@ class Server:
 
     def start_jobs(self, s: Served) -> None:
         """One background run for this mind, unless one is already going for it. Another
-        mind's run never holds it up. It draws with the model the mind's account chose."""
+        mind's run never holds it up. It draws with the server's drawer."""
         if (t := self._jobs.get(s.id)) and t.is_alive():
             return
         def run():
             out = jobs.run(self.account_home(s.account_id), lambda: self._open({"path": s.mind.path}),
-                           self.behind(s.account_id),
+                           self.behind(s.account_id), drawer=self.drawer,
                            lock=self.home / "jobs" / f"{s.id}.lock")
             logger.info("background work on %s: %s", s.id, out)
         self._jobs[s.id] = threading.Thread(target=run, name=f"tapestry-jobs-{s.id}", daemon=True)

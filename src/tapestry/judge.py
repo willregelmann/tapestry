@@ -6,9 +6,10 @@ in coarse categories, and never sees more of a mind than the pair needs
 (docs/primitives/MIND.md). What to do with the answer is the mind's business.
 
 Two judges: Jev, through the Vercel AI Gateway, restricted to TypeSafe on every request, and
-Claude through `claude -p`. The owner has agreed to memories going to Jev. No zero-data-retention
-flag is sent, because the gateway refuses it on the plan the key is on. Only Claude can also draw
-facts from a conversation (tapestry.consolidate), so only Claude is ever sent one.
+Claude through `claude -p`. No zero-data-retention flag is sent to Jev, because the gateway refuses
+it on the plan the key is on. Only the benchmarks ask them now: the background job no longer judges
+conflicts. What the job does use is a drawer, Claude through `claude -p` or the Claude API, chosen
+by the owner (`drawer`), which draws facts from a conversation (tapestry.consolidate).
 """
 
 from __future__ import annotations
@@ -491,16 +492,11 @@ class ApiDrawer(ClaudeDrawer):
         return _facts(json.loads(next((b.text for b in response.content if b.type == "text"), "")), "Claude")
 
 
-CHOICES = ("jev", "claude", "claude-api", "none")
+CHOICES = ("claude", "claude-api", "none")
 
 DISCLOSURE = {
-    "jev": ("Memories that sit close together are sent to TypeSafe's Jev model, through the Vercel AI "
-            "Gateway with your key, to check whether they conflict. No zero-data-retention flag is "
-            "sent, so protection rests on Vercel's and TypeSafe's published terms. Nothing else is sent. "
-            "Jev can't draw facts from conversations, so conversations wait, unread, until you choose claude."),
     "claude": ("Each conversation, once it ends, is sent to Claude (Haiku) through the Claude Code login "
-               "you already use, with the memories nearest it, to draw the lasting facts it taught; and "
-               "memories that sit close together are sent to check whether they conflict. It is the same "
+               "you already use, with the memories nearest it, to draw the lasting facts it taught. It is the same "
                "service your conversations go to. Nothing else is sent."),
     "claude-api": ("Each conversation, once it ends, is sent to Claude (Haiku) through the Claude API with "
                    "this machine's own key (ANTHROPIC_API_KEY), with the memories nearest it, to draw the "
@@ -518,15 +514,15 @@ def _config(home: Path) -> Path:
     return home / "config.json"
 
 
-# What the plugin's settings dialog hands to every hook (userConfig keys `judge` and `jev_key`).
-PLUGIN_JUDGE, PLUGIN_JEV_KEY = "CLAUDE_PLUGIN_OPTION_JUDGE", "CLAUDE_PLUGIN_OPTION_JEV_KEY"
+# What the plugin's settings dialog hands to every hook (userConfig key `judge`).
+PLUGIN_JUDGE = "CLAUDE_PLUGIN_OPTION_JUDGE"
 # The setting's default. A settings field with options has to have a value, so "no choice made" is one.
 PLUGIN_AUTO = "auto"
 
 
 def choice(home: Path) -> str | None:
     """Which judge the owner chose, or None when they haven't. The plugin's setting, when set, is
-    the choice; `tapestry judge-with` is for everyone else."""
+    the choice; `tapestry draw-with` is for everyone else."""
     chosen = os.environ.get(PLUGIN_JUDGE, "").strip()
     if chosen and chosen != PLUGIN_AUTO:
         if chosen not in CHOICES:
@@ -560,14 +556,6 @@ def choose(home: Path, which: str) -> str:
     return DISCLOSURE[which]
 
 
-def _jev_key(home: Path) -> "str | Path | None":
-    plugin_key = os.environ.get(PLUGIN_JEV_KEY, "").strip()
-    if plugin_key:
-        return plugin_key
-    key = Path(os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key")
-    return key if key.is_file() else None
-
-
 def unavailable(home: Path, which: str) -> str | None:
     """Why `which` can't run here, or None when it can."""
     if which == "claude" and shutil.which("claude") is None:
@@ -579,53 +567,15 @@ def unavailable(home: Path, which: str) -> str | None:
             import anthropic  # noqa: F401
         except ImportError:
             return "the anthropic package isn't installed (pip install 'tapestry[server]')"
-    if which == "jev" and _jev_key(home) is None:
-        key = os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key"
-        return f"there is no key: set it in the plugin's settings or put it at {key}"
     return None
 
 
 def drawer(home: Path) -> "ClaudeDrawer | ApiDrawer | None":
-    """The model this machine draws facts with, or None. Only Claude can, and only when chosen.
-    Raises JudgeUnavailable when the owner chose it and it can't run."""
+    """The model this machine draws facts with, or None when the owner chose none or nothing.
+    Raises JudgeUnavailable when the owner chose one and it can't run."""
     which = choice(home)
-    if which not in ("claude", "claude-api"):
+    if which in (None, "none"):
         return None
     if why := unavailable(home, which):
         raise JudgeUnavailable(f"the model is set to {which}, but {why}")
     return ApiDrawer() if which == "claude-api" else ClaudeDrawer()
-
-
-def configured(home: Path) -> Judge | None:
-    """The judge this machine is set up for, or None. Raises JudgeUnavailable when the owner chose one
-    that can't run.
-
-    Memories leave the machine only by the owner's act. Having put a Jev key in place is such an act,
-    so with no choice made Jev is used if its key is there. Claude is used only when chosen. The key
-    is a file, never an argument.
-    """
-    which = choice(home)
-    if which in ("none", "claude-api"):   # the API key draws facts only; conflict judging is stopped
-        return None
-    if which in ("claude", "jev") and (why := unavailable(home, which)):
-        raise JudgeUnavailable(f"the judge is set to {which}, but {why}")
-    if which == "claude":
-        return ClaudeJudge()
-    key = _jev_key(home)
-    if key is None:
-        return None
-    return JevJudge(key=key) if isinstance(key, str) else JevJudge(key)
-    key = Path(os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key")
-    plugin_key = os.environ.get(PLUGIN_JEV_KEY, "").strip()
-    if which == "claude":
-        if shutil.which("claude") is None:
-            raise JudgeUnavailable("the judge is set to claude, but the claude command isn't on the path")
-        return ClaudeJudge()
-    if plugin_key:
-        return JevJudge(key=plugin_key)
-    if key.is_file():
-        return JevJudge(key)
-    if which == "jev":
-        raise JudgeUnavailable(f"the judge is set to jev, but there is no key: set it in the plugin's "
-                               f"settings or put it at {key}")
-    return None

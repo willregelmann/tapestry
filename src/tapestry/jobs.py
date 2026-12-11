@@ -46,38 +46,40 @@ def judge_pending(mind: Mind, judge: judges.Judge, *, limit: int = 25) -> int:
     return done
 
 
-CHOOSE_HERE = "with `tapestry judge-with claude`, or in the plugin's settings"
+CHOOSE_HERE = "The owner chooses one with `tapestry draw-with claude`, or in the plugin's settings."
 
 
-def waiting_notice(mind: Mind, home: Path, choose: str = CHOOSE_HERE) -> str:
-    """What a session is told when conversations are waiting for a model nobody chose, and
-    `choose`: where its owner chooses one."""
-    n = len(episode.waiting(mind))
-    if not n:
-        return ""
+def draws(home: Path) -> bool:
+    """Whether the owner chose a model to draw with for the minds kept at `home`. One that can't
+    run still counts: the job reports it as background work that is behind."""
     try:
-        if judges.drawer(home) is not None:
-            return ""
+        return judges.drawer(home) is not None
     except judges.JudgeUnavailable:
-        return ""   # the job reports that itself, as background work that is behind
+        return True
+
+
+def waiting_notice(mind: Mind, draws: bool, choose: str = CHOOSE_HERE) -> str:
+    """What a session is told when conversations are waiting and no model was chosen to draw
+    them, ending with `choose`: who chooses one, and how."""
+    n = len(episode.waiting(mind))
+    if not n or draws:
+        return ""
     return (f"[{n} past conversation{'s are' if n != 1 else ' is'} waiting for the facts {'they' if n != 1 else 'it'}"
             " taught to be drawn into memory, because no model has been chosen to draw them. Until one is,"
-            " only what you note with tapestry_note is remembered from them. The owner chooses"
-            f" {choose}.]")
+            f" only what you note with tapestry_note is remembered from them. {choose}]")
 
 
 CONFIGURED = object()
 
 
 def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
-        judge=CONFIGURED, drawer=CONFIGURED, lock: Path | None = None) -> str:
-    """One background run: old episodes go, facts are drawn from ended ones, and memories are
-    judged against their neighbours. Returns what happened, for the log. Never raises.
+        drawer=CONFIGURED, lock: Path | None = None) -> str:
+    """One background run: old episodes go, and facts are drawn from ended ones. Returns what
+    happened, for the log. Never raises.
 
     One run at a time for each mind: `lock` is that mind's, beside its state, so a job for one
     mind never stops another mind's (home's own, for the mind that lives there)."""
     try:
-        judge = judges.configured(home) if judge is CONFIGURED else judge
         drawer = judges.drawer(home) if drawer is CONFIGURED else drawer
     except judges.JudgeUnavailable as e:
         behind.add(str(e))
@@ -98,7 +100,6 @@ def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
         done = []
         try:
             done.append(f"{episode.expire(mind)} episodes went")
-            # Conflict judging no longer runs: what it found didn't count (belief.JUDGED_CONFLICT).
             for name, work, what in (
                     ("drawing", drawer and (lambda: consolidate.consolidate(mind, drawer)), "drawing facts"),):
                 if not work:

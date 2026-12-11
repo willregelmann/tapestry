@@ -83,7 +83,7 @@ def create_app(server: Server, base_url: str, github: GitHub) -> Starlette:
                         revocation_options=RevocationOptions(enabled=True), required_scopes=[SCOPE])
     mcp = Tools(server, name="tapestry", instructions=INSTRUCTIONS,
                 auth_server_provider=Approvals(registry, base_url, resource), auth=auth)
-    pages = Pages(registry, github, base_url)
+    pages = Pages(registry, github, base_url, draws=lambda: server.drawer is not None)
     for path, methods, handler in (("/signin", ["GET"], pages.start),
                                    ("/signin/github", ["GET"], pages.github_returned),
                                    ("/signout", ["POST"], pages.sign_out),

@@ -28,18 +28,10 @@
         "auto",
         "claude",
         "claude-api",
-        "jev",
         "none"
       ],
-      "description": "In the background, after a session ends, a model draws the lasting facts a conversation taught. auto: nothing is sent. claude: each ended conversation, with the memories nearest it, is sent to Claude (Haiku) through the Claude Code login you already use. claude-api: the same, through the Claude API with the key in ANTHROPIC_API_KEY, billed to that key. jev: TypeSafe's Jev model checked conflicts between memories, which Tapestry no longer does, so with jev nothing is drawn and conversations wait. none: nothing leaves your machine, and only what the agent notes is remembered. With a memory server set, this setting isn't used: the server draws, with the model chosen under Account in its viewer.",
+      "description": "In the background, after a session ends, a model draws the lasting facts a conversation taught. auto: nothing is sent. claude: each ended conversation, with the memories nearest it, is sent to Claude (Haiku) through the Claude Code login you already use. claude-api: the same, through the Claude API with the key in ANTHROPIC_API_KEY, billed to that key. none: nothing leaves your machine, and only what the agent notes is remembered. With a memory server set, this setting isn't used: the server draws with the model whoever runs it chose.",
       "default": "auto"
-    },
-    "jev_key": {
-      "type": "string",
-      "title": "Vercel AI Gateway key for Jev",
-      "required": false,
-      "sensitive": true,
-      "description": "Only used if Jev is the judge, or if the choice above is auto. Needs paid gateway credits."
     }
   }
 }

@@ -371,7 +371,7 @@ class TapestryProvider(_Base):
                 # A Hermes session has no place, so its hints are about the mind as a whole.
                 text = served.session_start(
                     self._reader, place=None, opened=self._open, attached=f"at {self._db_path}",
-                    notices=[behind, jobs.waiting_notice(self._reader, _config_home())])
+                    notices=[behind, jobs.waiting_notice(self._reader, jobs.draws(_config_home()))])
         except Exception as e:  # never a session that looks as if it remembers nothing
             logger.warning("tapestry session start failed (surfacing): %s", e)
             return ((behind + "\n\n") if behind else "") + guide.GUIDE + "\n\n" + self._unavailable_marker(
