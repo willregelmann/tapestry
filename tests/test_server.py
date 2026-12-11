@@ -441,11 +441,60 @@ def test_another_sites_page_cant_change_a_mind_with_the_owners_session(srv):
     assert code == 403 and snapshot(m) == before
 
 
-def test_a_sign_ins_code_never_reaches_the_servers_log(srv, caplog):
+@pytest.fixture(scope="session")
+def _exported():
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    trace.set_tracer_provider(provider)
+    return exporter
+
+
+@pytest.fixture
+def spans(_exported):
+    """The spans finished from here on. A request's span ends after its response is sent, so
+    `spans(name)` waits for the first one by that name."""
+    _exported.clear()
+
+    def named(name):
+        for _ in range(500):
+            if found := [sp for sp in _exported.get_finished_spans() if sp.name == name]:
+                return found[0]
+            time.sleep(0.01)
+        raise AssertionError(f"no span {name!r} among {[sp.name for sp in _exported.get_finished_spans()]}")
+    return named
+
+
+def test_a_sign_ins_code_never_reaches_the_servers_log_or_traces(srv, caplog, spans):
     import logging
     caplog.set_level(logging.INFO, logger="tapestry.server")
     http(srv, "GET", "/signin/github?code=secret-code-123&state=s")
+    span = spans("GET /signin/github")
     assert "secret-code-123" not in caplog.text and "/signin/github" in caplog.text
+    assert "secret-code-123" not in repr((span.name, dict(span.attributes), span.events))
+
+
+def test_a_requests_span_continues_the_edges_trace_and_its_log_line_names_that_trace(srv, caplog, spans):
+    import io
+    import logging
+    caplog.set_level(logging.INFO, logger="tapestry.server")
+    edge_trace, edge_span = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+    written = io.StringIO()
+    lines = logging.StreamHandler(written)
+    lines.setFormatter(app.JsonLines())
+    logging.getLogger("tapestry.server").addHandler(lines)
+    try:
+        http(srv, "GET", "/v1/health", {"traceparent": f"00-{edge_trace}-{edge_span}-01"})
+        span = spans("GET /v1/health")
+    finally:
+        logging.getLogger("tapestry.server").removeHandler(lines)
+    assert f"{span.context.trace_id:032x}" == edge_trace and f"{span.parent.span_id:016x}" == edge_span
+    line = next(json.loads(ln) for ln in written.getvalue().splitlines() if "/v1/health" in ln)
+    assert line["level"] == "info" and line["status"] == 200 and line["trace_id"] == edge_trace
 
 
 def test_looking_through_the_viewer_on_the_server_is_never_use(tmp_path, monkeypatch, srv, repo):
@@ -926,6 +975,32 @@ def test_every_mind_on_the_server_is_drawn_with_the_model_whoever_runs_it_chose(
         srv["app"].start_jobs(s)
         srv["app"]._jobs[s.id].join(30)
         assert [m["content"] for m in s.mind.memories(["general"])] == ["We use ruff for lint."]
+
+
+def test_a_background_run_is_traced_under_the_request_that_started_it(srv, spans):
+    from opentelemetry import trace
+    srv["app"].drawer = Drawer()
+    s = _waiting(srv, "will")
+    with trace.get_tracer("test").start_as_current_span("end") as request:
+        srv["app"].start_jobs(s)
+    srv["app"]._jobs[s.id].join(30)
+    run = spans("background work")
+    assert run.parent.span_id == request.get_span_context().span_id
+    assert spans("draw").parent.span_id == run.context.span_id
+
+
+def test_background_work_that_fails_is_an_error_in_its_trace(srv, spans):
+    from opentelemetry.trace import StatusCode
+
+    class Failing(Drawer):
+        def draw(self, **kw):
+            raise RuntimeError("the API is down")
+    srv["app"].drawer = Failing()
+    s = _waiting(srv, "will")
+    srv["app"].start_jobs(s)
+    srv["app"]._jobs[s.id].join(30)
+    run = spans("background work")
+    assert run.status.status_code is StatusCode.ERROR and "the API is down" in run.status.description
 
 
 def test_a_served_mind_with_conversations_waiting_says_who_chooses_a_model_for_the_server(srv):

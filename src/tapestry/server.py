@@ -39,6 +39,7 @@ opens only its account's minds in the viewer, and a key only what its agent does
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -51,10 +52,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from opentelemetry import trace
+
 from tapestry import jobs, served, tools, unrecorded, viewer
 from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
+tracer = trace.get_tracer("tapestry.server")
 NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 CHOOSE = "Whoever runs this server chooses one for every mind on it, by setting ANTHROPIC_API_KEY."
 
@@ -508,7 +512,14 @@ class Server:
         return self.handle_key(key, what, body)
 
     def handle_key(self, key: dict, what: str, body: dict) -> tuple[int, dict]:
-        """One request through a live key, to the one mind it reaches."""
+        """One request through a live key, to the one mind it reaches, as one span."""
+        with tracer.start_as_current_span(what, attributes={
+                "tapestry.mind": key["mind_id"], "tapestry.key": key["id"], "tapestry.access": key["access"]}) as span:
+            code, out = self._answer(key, what, body)
+            span.set_attribute("tapestry.status", code)
+            return code, out
+
+    def _answer(self, key: dict, what: str, body: dict) -> tuple[int, dict]:
         if what == "whoami":
             return 200, {k: key[k] for k in ("id", "mind", "name", "access")}
         handler = getattr(self, "_" + what.replace("-", "_"), None)
@@ -552,6 +563,7 @@ class Server:
         text = served.before_turn(s.mind, session=session, place=place, prompt=body.get("prompt") or "",
                                   opened=self.open_topics(s.account_id).get(session, place),
                                   notices=[jobs.behind_notice(self.behind(s.account_id).take())], record=record)
+        trace.get_current_span().set_attribute("tapestry.highlights", len(shown))
         return {"text": text, "highlights": len(shown)}
 
     def _turns(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
@@ -572,6 +584,7 @@ class Server:
         its open topics and has no episode."""
         session, place = body.get("session"), body.get("place")
         conversation = session or body.get("conversation")
+        trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
         opened = self.open_topics(s.account_id)
         sess = tools.Session(s.mind, opened.get(conversation, place), place=place,
                              episode=s.mind.episode(session, place) if (session and writes) else None,
@@ -585,7 +598,8 @@ class Server:
 
     def start_jobs(self, s: Served) -> None:
         """One background run for this mind, unless one is already going for it. Another
-        mind's run never holds it up. It draws with the server's drawer."""
+        mind's run never holds it up. It draws with the server's drawer, and its span sits in the
+        trace of the request that started it."""
         if (t := self._jobs.get(s.id)) and t.is_alive():
             return
         def run():
@@ -593,5 +607,6 @@ class Server:
                            self.behind(s.account_id), drawer=self.drawer,
                            lock=self.home / "jobs" / f"{s.id}.lock")
             logger.info("background work on %s: %s", s.id, out)
-        self._jobs[s.id] = threading.Thread(target=run, name=f"tapestry-jobs-{s.id}", daemon=True)
+        self._jobs[s.id] = threading.Thread(target=contextvars.copy_context().run, args=(run,),
+                                            name=f"tapestry-jobs-{s.id}", daemon=True)
         self._jobs[s.id].start()

@@ -340,7 +340,9 @@ def _server(args) -> int:
     import asyncio
     import logging
     from tapestry import app, signin
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", stream=sys.stdout)
+    lines = logging.StreamHandler(sys.stdout)
+    lines.setFormatter(app.JsonLines())
+    logging.basicConfig(level=logging.INFO, handlers=[lines])
     env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in ("BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")}
     if not all(env.values()):
         print("Nobody could sign in or approve a key: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
@@ -350,6 +352,9 @@ def _server(args) -> int:
     served = server.Server(home, drawer=None if why else judge.ApiDrawer())
     print("Drawing facts for every mind here with Claude, through the Claude API." if not why else
           f"Drawing no facts: {why}.", flush=True)
+    traced = app.export_traces()
+    print(f"Sending traces to {traced}." if traced else "Sending no traces: OTEL_EXPORTER_OTLP_ENDPOINT is unset.",
+          flush=True)
     web = app.create_app(served, env["BASE_URL"], signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]))
     print(f"Serving {len(reg.minds())} minds for {len(reg.accounts())} accounts from {home}"
           f" on http://{args.host}:{args.port}, as {env['BASE_URL']}", flush=True)
