@@ -231,7 +231,7 @@ def on_session_start(inp: dict) -> dict:
             text = served.session_start(
                 mind, place=project_topic(cwd), opened=opened,
                 attached=f"{owner()!r} ({mind_path()})",
-                notices=[*gaps, jobs.behind_notice(behind().take()), jobs.waiting_notice(mind, home())])
+                notices=[*gaps, jobs.behind_notice(behind().take()), jobs.waiting_notice(mind, jobs.draws(home()))])
         finally:
             mind.close()
     except Exception as e:

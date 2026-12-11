@@ -8,7 +8,7 @@
     tapestry view [--mind DB] [--detach]  look at a mind in the browser, without changing it
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
     tapestry jobs [--mind DB --state DIR]  run the background jobs once
-    tapestry judge-with jev|claude|claude-api|none  choose the model that draws facts
+    tapestry draw-with claude|claude-api|none  choose the model that draws facts
     tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
     tapestry disconnect                use the mind on this machine again
     tapestry server run [--port N]     serve minds, sign-in and the viewer (server account | mind | key ...)
@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     jb = sub.add_parser("jobs")
     jb.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
     jb.add_argument("--state", default="", help="where that mind's failure ledgers live")
-    jw = sub.add_parser("judge-with")
+    jw = sub.add_parser("draw-with")
     jw.add_argument("which", choices=judge.CHOICES)
     ing = sub.add_parser("ingest")
     ing.add_argument("transcript")
@@ -124,13 +124,10 @@ def main(argv: list[str] | None = None) -> int:
         cc.open_mind().close()
         print(f"mind ready at {cc.mind_path()}")
         how = ("/plugin configure tapestry@tapestry, then choose" if os.environ.get("CLAUDE_PLUGIN_DATA")
-               else "tapestry judge-with")
-        print("\nTapestry draws lasting facts from your conversations, and checks memories for conflicts, "
-              "in the background, with a model you choose. Until you choose, nothing is sent anywhere "
-              "(a Jev key in place counts as choosing Jev, for conflicts only).\n"
-              f"  {how} claude: " + judge.DISCLOSURE["claude"] + "\n"
-              f"  {how} jev: " + judge.DISCLOSURE["jev"] + "\n"
-              f"  {how} none: " + judge.DISCLOSURE["none"])
+               else "tapestry draw-with")
+        print("\nTapestry draws lasting facts from your conversations in the background, with a model you "
+              "choose. Until you choose, nothing is sent anywhere.\n"
+              + "\n".join(f"  {how} {c}: {judge.DISCLOSURE[c]}" for c in judge.CHOICES))
         return 0
     if args.cmd == "hook":
         from tapestry.hosts import claude_code as cc
@@ -142,8 +139,15 @@ def main(argv: list[str] | None = None) -> int:
         from tapestry.mcp_server import serve
         serve()
         return 0
-    if args.cmd == "judge-with":
+    if args.cmd == "draw-with":
         from tapestry.hosts import claude_code as cc
+        if srv := cc.server():
+            print(f"tapestry draw-with: this machine's mind is on {srv['url']}, where background work runs with the "
+                  "model whoever runs that server chose. Nothing was changed.", file=sys.stderr)
+            return 1
+        if why := judge.unavailable(cc.home(), args.which):
+            print(f"tapestry draw-with: {args.which} can't run here: {why}. Nothing was changed.", file=sys.stderr)
+            return 1
         print(judge.choose(cc.home(), args.which))
         if os.environ.get(judge.PLUGIN_JUDGE):
             print(f"Note: the plugin's own setting ({os.environ[judge.PLUGIN_JUDGE]}) takes precedence "
@@ -342,7 +346,10 @@ def _server(args) -> int:
         print("Nobody could sign in or approve a key: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
               file=sys.stderr)
         return 1
-    served = server.Server(home)
+    why = judge.unavailable(home, "claude-api")
+    served = server.Server(home, drawer=None if why else judge.ApiDrawer())
+    print("Drawing facts for every mind here with Claude, through the Claude API." if not why else
+          f"Drawing no facts: {why}.", flush=True)
     web = app.create_app(served, env["BASE_URL"], signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]))
     print(f"Serving {len(reg.minds())} minds for {len(reg.accounts())} accounts from {home}"
           f" on http://{args.host}:{args.port}, as {env['BASE_URL']}", flush=True)

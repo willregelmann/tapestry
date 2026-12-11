@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from tapestry import belief, jobs, judge, render, unrecorded
+from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
 
@@ -112,21 +113,11 @@ def test_only_current_memories_are_compared_never_replaced_ones(mind):
     assert judge_.seen == []                           # and it has no current neighbour
 
 
-def test_the_background_job_no_longer_judges_conflicts(tmp_path, mind):
-    mind.remember(PINK, source="user", at=1.0)
-    mind.remember(BLUE, source="user", at=2.0)
-    behind = unrecorded.Ledger(tmp_path / "behind.jsonl")
-    reopen = lambda: Mind(mind.path, encode=toy_encode, model_tag="toy")   # a job closes its mind
-    asked = FakeJudge(fail=RuntimeError("503"))
-    out = jobs.run(tmp_path, reopen, behind, judge=asked, drawer=None)
-    assert asked.seen == [] and "judg" not in out and behind.take() == []
-
-
-def test_with_no_judge_configured_the_job_does_nothing_and_is_not_a_failure(tmp_path, monkeypatch, mind):
-    monkeypatch.delenv("TAPESTRY_JEV_KEY_FILE", raising=False)
+def test_with_no_model_chosen_the_job_draws_nothing_and_is_not_a_failure(tmp_path, monkeypatch, mind):
+    monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
     behind = unrecorded.Ledger(tmp_path / "b")
     out = jobs.run(tmp_path, lambda: mind, behind)
-    assert "judging" not in out and behind.take() == []
+    assert "no model chosen" in out and behind.take() == []
 
 
 def test_forgetting_one_of_two_judged_memories_takes_the_judgment_with_it(mind):
@@ -185,13 +176,6 @@ def test_an_answer_that_is_not_a_probability_is_not_read_as_no_conflict(tmp_path
         j.conflicts(BLUE, [(1, PINK)])
 
 
-def test_the_judge_is_only_as_configured_as_its_key_file(tmp_path, monkeypatch):
-    monkeypatch.delenv("TAPESTRY_JEV_KEY_FILE", raising=False)
-    assert judge.configured(tmp_path) is None
-    (tmp_path / "jev.key").write_text("k")
-    assert judge.configured(tmp_path).model == judge.MODEL
-
-
 def test_belief_words_for_a_conflict_say_so():
     b = belief.read([{"id": 1, "kind": "observe", "source": "user", "episode": None, "strength": 1.0, "ts": 0},
                      {"id": 2, "kind": "contradict", "source": "user", "episode": None, "strength": 1.0, "ts": 1}], None, 2)
@@ -234,58 +218,51 @@ def test_an_error_from_claude_is_a_failure_not_an_answer():
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.delenv("TAPESTRY_JEV_KEY_FILE", raising=False)
     monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
-    monkeypatch.delenv(judge.PLUGIN_JEV_KEY, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setattr(judge.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     return tmp_path
 
 
 def test_memories_leave_the_machine_only_by_the_owners_act(home):
-    # Nothing chosen and no key: nothing is sent, and Claude is never used unasked.
-    assert judge.configured(home) is None
-    (home / "jev.key").write_text("k")                  # putting a key in place is choosing Jev
-    assert isinstance(judge.configured(home), judge.JevJudge)
+    # Claude Code and an API key are both here, but with nothing chosen nothing is sent.
+    assert judge.drawer(home) is None
 
 
 def test_the_owners_choice_decides_whatever_else_is_on_the_machine(home):
-    (home / "jev.key").write_text("k")
     judge.choose(home, "none")
-    assert judge.configured(home) is None
+    assert judge.drawer(home) is None
     judge.choose(home, "claude")
-    assert isinstance(judge.configured(home), judge.ClaudeJudge)
-    judge.choose(home, "jev")
-    assert isinstance(judge.configured(home), judge.JevJudge)
+    assert isinstance(judge.drawer(home), judge.ClaudeDrawer)
+    judge.choose(home, "claude-api")
+    assert isinstance(judge.drawer(home), judge.ApiDrawer)
 
 
 def test_choosing_says_where_memories_will_go(home):
-    assert "TypeSafe" in judge.choose(home, "jev") and "Vercel" in judge.choose(home, "jev")
     assert "Claude" in judge.choose(home, "claude") and "Nothing is ever sent" in judge.choose(home, "none")
-    assert "Each conversation" in judge.choose(home, "claude") and "can't draw facts" in judge.choose(home, "jev")
+    assert "Each conversation" in judge.choose(home, "claude") and "billed" in judge.choose(home, "claude-api")
     with pytest.raises(ValueError):
         judge.choose(home, "gpt")
 
 
-def test_a_judge_the_owner_chose_but_this_machine_cannot_run_is_never_swapped_for_another(home, monkeypatch):
-    judge.choose(home, "jev")
-    with pytest.raises(judge.JudgeUnavailable, match="no key"):
-        judge.configured(home)
+def test_a_model_the_owner_chose_but_this_machine_cannot_run_is_never_swapped_for_another(home, monkeypatch):
     judge.choose(home, "claude")
-    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
-    (home / "jev.key").write_text("k")                  # a Jev key is there, but they chose Claude
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)   # an API key is there, but they chose Claude Code
     with pytest.raises(judge.JudgeUnavailable, match="claude command"):
-        judge.configured(home)
+        judge.drawer(home)
 
 
 def test_a_config_that_cannot_be_read_is_not_taken_as_no_choice(home):
     (home / "config.json").write_text("{not json")
-    (home / "jev.key").write_text("k")
     with pytest.raises(judge.JudgeUnavailable, match="can't be read"):
-        judge.configured(home)
+        judge.drawer(home)
 
 
-def test_a_chosen_judge_that_cannot_run_is_reported_to_the_next_session(home, mind):
-    judge.choose(home, "jev")
+def test_a_chosen_model_that_cannot_run_is_reported_to_the_next_session(home, monkeypatch, mind):
+    judge.choose(home, "claude")
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
     behind = unrecorded.Ledger(home / "b")
     out = jobs.run(home, lambda: mind, behind)
     assert out.startswith("failed") and "BACKGROUND WORK IS BEHIND" in jobs.behind_notice(behind.take())
@@ -294,8 +271,30 @@ def test_a_chosen_judge_that_cannot_run_is_reported_to_the_next_session(home, mi
 def test_the_judge_command_records_the_choice_and_shows_where_memories_go(home, monkeypatch, capsys):
     from tapestry import cli
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
-    assert cli.main(["judge-with", "claude"]) == 0
+    assert cli.main(["draw-with", "claude"]) == 0
     assert "Claude" in capsys.readouterr().out and judge.choice(home) == "claude"
+
+
+def test_a_model_that_cannot_run_here_is_never_chosen(home, monkeypatch):
+    """docs/interfaces/COMMANDS.md: choosing it says why, and changes nothing."""
+    from tapestry import cli
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    judge.choose(home, "none")
+    assert cli.main(["draw-with", "claude-api"]) == 1
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
+    assert cli.main(["draw-with", "claude"]) == 1
+    assert judge.choice(home) == "none"
+
+
+def test_a_mind_on_a_server_is_drawn_with_the_servers_model_never_one_chosen_on_the_machine(home, monkeypatch, capsys):
+    """docs/interfaces/JOBS.md: jobs run where the mind lives, with the model chosen there."""
+    from tapestry import cli
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.setenv(cc.SERVER_OPTION, "https://tapestry.example")
+    assert cli.main(["draw-with", "claude"]) == 1
+    assert "https://tapestry.example" in capsys.readouterr().err and judge.choice(home) is None
 
 
 # -- the plugin's own settings ---------------------------------------------------
@@ -303,48 +302,28 @@ def test_the_judge_command_records_the_choice_and_shows_where_memories_go(home, 
 def test_the_plugins_setting_is_the_choice_and_beats_the_command(home, monkeypatch):
     judge.choose(home, "none")
     monkeypatch.setenv(judge.PLUGIN_JUDGE, "claude")
-    assert isinstance(judge.configured(home), judge.ClaudeJudge)
+    assert isinstance(judge.drawer(home), judge.ClaudeDrawer)
     monkeypatch.setenv(judge.PLUGIN_JUDGE, "")          # an empty setting is no setting
-    assert judge.configured(home) is None
-
-
-def test_a_jev_key_in_the_plugins_settings_counts_as_choosing_jev_and_is_never_a_file(home, monkeypatch):
-    monkeypatch.setenv(judge.PLUGIN_JEV_KEY, "from-the-credential-store")
-    j = judge.configured(home)
-    assert isinstance(j, judge.JevJudge) and j._key == "from-the-credential-store"
-    monkeypatch.setenv(judge.PLUGIN_JUDGE, "none")
-    assert judge.configured(home) is None               # the explicit choice still wins
+    assert judge.drawer(home) is None
 
 
 def test_a_plugin_setting_that_names_no_judge_is_a_failure_not_no_choice(home, monkeypatch):
     monkeypatch.setenv(judge.PLUGIN_JUDGE, "gpt")
     with pytest.raises(judge.JudgeUnavailable, match="unknown judge"):
-        judge.configured(home)
-
-
-def test_a_chosen_jev_with_no_key_anywhere_says_where_to_put_one(home, monkeypatch):
-    monkeypatch.setenv(judge.PLUGIN_JUDGE, "jev")
-    with pytest.raises(judge.JudgeUnavailable, match="plugin's settings"):
-        judge.configured(home)
+        judge.drawer(home)
 
 
 def test_the_plugin_declares_the_settings_the_judge_reads():
     cfg = json.loads((Path(__file__).parent.parent / ".claude-plugin" / "plugin.json").read_text())["userConfig"]
     assert set(cfg["judge"]["options"]) == {*judge.CHOICES, judge.PLUGIN_AUTO} and cfg["judge"]["default"] == judge.PLUGIN_AUTO
-    assert cfg["jev_key"]["sensitive"] is True
-    assert judge.PLUGIN_JUDGE == "CLAUDE_PLUGIN_OPTION_JUDGE" and judge.PLUGIN_JEV_KEY == "CLAUDE_PLUGIN_OPTION_JEV_KEY"
+    assert judge.PLUGIN_JUDGE == "CLAUDE_PLUGIN_OPTION_JUDGE"
 
 
-def test_the_plugins_default_setting_is_no_choice_so_the_command_and_a_key_still_count(home, monkeypatch):
+def test_the_plugins_default_setting_is_no_choice_so_the_command_still_counts(home, monkeypatch):
     monkeypatch.setenv(judge.PLUGIN_JUDGE, judge.PLUGIN_AUTO)
-    assert judge.configured(home) is None
+    assert judge.drawer(home) is None
     judge.choose(home, "claude")
-    assert isinstance(judge.configured(home), judge.ClaudeJudge)
-    judge.choose(home, "none")
-    monkeypatch.setenv(judge.PLUGIN_JEV_KEY, "k")
-    assert judge.configured(home) is None               # the command's choice of none still holds
-    (home / "config.json").unlink()
-    assert isinstance(judge.configured(home), judge.JevJudge)   # no choice, but a key
+    assert isinstance(judge.drawer(home), judge.ClaudeDrawer)
 
 
 def test_claude_code_accepts_the_plugin_manifest():
@@ -405,4 +384,4 @@ def test_the_api_drawer_is_chosen_only_with_a_key_to_use(home, monkeypatch):
     with pytest.raises(judge.JudgeUnavailable, match="ANTHROPIC_API_KEY"):
         judge.drawer(home)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert isinstance(judge.drawer(home), judge.ApiDrawer) and judge.configured(home) is None
+    assert isinstance(judge.drawer(home), judge.ApiDrawer)

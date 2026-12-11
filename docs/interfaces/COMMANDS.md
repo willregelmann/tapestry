@@ -13,6 +13,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Revoke | Cuts a key off. The mind, and what the key wrote, are untouched |
 | History | Every change to what the owner's [account](../primitives/ACCOUNT.md) owns, and any reading of a mind by whoever runs Tapestry |
 | Status | Shows whether a mind is behind, and whether [background work](JOBS.md) is behind |
+| Model | Chooses the model that draws facts in the [background](JOBS.md) for the minds on the owner's own machine, or none, after saying what it would send where |
 | Read | Has sources the owner chose read into a topic of a mind, as the agent's `read` [tool](TOOLS.md) does, or says that a source is gone, so that what only it said is [withdrawn](../primitives/MEMORY.md) |
 | Redraw | Takes back what was drawn from chosen [conversations](../primitives/EPISODE.md), or every one still kept, so the background draws them again. Shows what would go and asks first |
 | Destroy | Deletes a mind completely, on the owner's explicit confirmation |
@@ -27,6 +28,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 - Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind, redrawing its conversations, and mounting a newer knodule or removing one, say what will go and ask the owner first.
 - Redrawing never runs alongside background work on the same mind, so no conversation is taken back halfway through being drawn.
 - Revoking a key never takes anything from a mind. Only destroying does.
+- A model that can't run on the owner's machine is never chosen. Choosing it says why, and changes nothing.
 - Commands show only the signed-in owner's minds, and never reveal that other accounts or their minds exist.
 - Destroying a mind is complete, the way forgetting a memory is: its memories, episodes, associations and evidence all go. Afterward nothing says what it held.
 - A command that can't finish says so, and leaves every mind as it was. A mind is never left half-created or half-attached.

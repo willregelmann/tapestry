@@ -202,7 +202,7 @@ def test_a_later_session_in_the_project_recalls_what_an_earlier_one_taught(repo,
                 session_id="peek") is None
     hook("SessionEnd", cwd=str(repo), session_id="peek")
     assert "drawing: {'episodes': 1, 'facts': 1" in jobs.run(cc.home(), cc.open_mind, cc.behind(),
-                                                             judge=None, drawer=Drawer())
+                                                             drawer=Drawer())
     ctx = hook("UserPromptSubmit", prompt="Atlas deploys to where?", cwd=str(repo),
                session_id="second")["hookSpecificOutput"]["additionalContext"]
     assert "Fly.io" in ctx and "the user said it" in ctx
@@ -231,7 +231,7 @@ def test_conversations_waiting_for_a_model_nobody_chose_are_told_to_the_next_ses
     cc.ingest(_transcript(tmp_path, "We use ruff for lint."), str(repo), "s1")
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     ctx = hook("SessionStart", cwd=str(repo), session_id="s2")["hookSpecificOutput"]["additionalContext"]
-    assert "1 past conversation is waiting" in ctx and "tapestry judge-with claude" in ctx
+    assert "1 past conversation is waiting" in ctx and "tapestry draw-with claude" in ctx
 
 
 def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path, monkeypatch):

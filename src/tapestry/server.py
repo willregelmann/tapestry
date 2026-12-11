@@ -56,6 +56,7 @@ from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
 NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+CHOOSE = "Whoever runs this server chooses one for every mind on it, by setting ANTHROPIC_API_KEY."
 
 
 def _hash(token: str) -> str:
@@ -375,20 +376,21 @@ class Served:
 
 class Server:
     def __init__(self, home: Path, *, encode: Callable | None = None, model_tag: str | None = None,
-                 background: bool = True) -> None:
+                 background: bool = True, drawer=None) -> None:
         self.home = home
         self.registry = Registry(home)
         self._encode, self._model_tag = encode, model_tag
         self._minds: dict[str, Served] = {}
         self._lock = threading.Lock()
         self.background = background
+        self.drawer = drawer   # what draws facts for every mind here, chosen by whoever runs it; None draws nothing
         self._jobs: dict[str, threading.Thread] = {}   # one run at a time for each mind
         self._viewers: dict[str, viewer.Viewer] = {}
 
     def account_home(self, account_id: int) -> Path:
-        """Where one account's own state lives: the model its person chose to draw with, what
-        background work left behind, and the topics its sessions opened. Kept apart for each
-        account, so nothing one account's work says reaches another's sessions."""
+        """Where one account's own state lives: what background work left behind, and the topics
+        its sessions opened. Kept apart for each account, so nothing one account's work says
+        reaches another's sessions."""
         return self.home / "accounts" / str(account_id)
 
     def behind(self, account_id: int) -> unrecorded.Ledger:
@@ -453,10 +455,9 @@ class Server:
                     return json.loads(tools.Session(s.mind, every, by="user").call(tool, args))
                 finally:
                     s.mind.via = None
-        home = self.account_home(account["id"])
         def notices(m: Mind) -> list[str]:
             return [n for n in (jobs.behind_notice(self.behind(account["id"]).peek()),
-                                jobs.waiting_notice(m, home)) if n]
+                                jobs.waiting_notice(m, self.drawer is not None, CHOOSE)) if n]
         v = viewer.Viewer(reading, name=row["name"], notices=notices, act=act, minds=names)
         with self._lock:
             if row["id"] in self._viewers:
@@ -537,7 +538,7 @@ class Server:
             s.mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
             attached=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
             notices=[jobs.behind_notice(self.behind(s.account_id).take()),
-                     jobs.waiting_notice(s.mind, self.account_home(s.account_id))],
+                     jobs.waiting_notice(s.mind, self.drawer is not None, CHOOSE)],
             read_only=not writes)
         return {"text": text}
 
@@ -584,12 +585,12 @@ class Server:
 
     def start_jobs(self, s: Served) -> None:
         """One background run for this mind, unless one is already going for it. Another
-        mind's run never holds it up. It draws with the model the mind's account chose."""
+        mind's run never holds it up. It draws with the server's drawer."""
         if (t := self._jobs.get(s.id)) and t.is_alive():
             return
         def run():
             out = jobs.run(self.account_home(s.account_id), lambda: self._open({"path": s.mind.path}),
-                           self.behind(s.account_id),
+                           self.behind(s.account_id), drawer=self.drawer,
                            lock=self.home / "jobs" / f"{s.id}.lock")
             logger.info("background work on %s: %s", s.id, out)
         self._jobs[s.id] = threading.Thread(target=run, name=f"tapestry-jobs-{s.id}", daemon=True)

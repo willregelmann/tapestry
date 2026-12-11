@@ -196,7 +196,7 @@ def test_a_drawing_that_fails_is_told_to_the_next_session_and_the_turns_wait(tmp
             raise RuntimeError("claude exited 1")
     behind = unrecorded.Ledger(tmp_path / "behind.jsonl")
     reopen = lambda: Mind(mind.path, encode=toy_encode, model_tag="toy")
-    out = jobs.run(tmp_path, reopen, behind, judge=None, drawer=Broken())
+    out = jobs.run(tmp_path, reopen, behind, drawer=Broken())
     assert "drawing failed" in out and "claude exited 1" in jobs.behind_notice(behind.take())
     assert [e.id for e in episode.waiting(mind)] == ["s1"]
 
@@ -211,7 +211,7 @@ def test_the_job_log_says_where_a_failed_drawing_was_raised(tmp_path, mind):
         def answer_that_breaks(self):
             raise TypeError("'>' not supported between instances of 'float' and 'NoneType'")
     out = jobs.run(tmp_path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"),
-                   unrecorded.Ledger(tmp_path / "behind.jsonl"), judge=None, drawer=Broken())
+                   unrecorded.Ledger(tmp_path / "behind.jsonl"), drawer=Broken())
     assert "answer_that_breaks" in out
 
 
@@ -219,8 +219,8 @@ def test_conversations_leave_the_machine_only_for_a_model_the_owner_chose_to_dra
     # docs/interfaces/JOBS.md: the only thing jobs reach outside is a model the owner chose.
     monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
     monkeypatch.setattr(judge.shutil, "which", lambda name: "/usr/bin/claude")
-    (tmp_path / "jev.key").write_text("k")
-    assert judge.drawer(tmp_path) is None                 # a Jev key chooses Jev, which never reads conversations
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert judge.drawer(tmp_path) is None                 # Claude can run, but nobody chose it
     judge.choose(tmp_path, "none")
     assert judge.drawer(tmp_path) is None
     judge.choose(tmp_path, "claude")
@@ -314,7 +314,7 @@ def test_a_job_draws_from_ended_conversations_beside_one_still_going_and_never_f
     going.add_turn("going:0", "user", "Atlas moved to Render this morning.", time.time())
     drawer = Scripted({"facts": [fact("Atlas deploys to Fly.io.")]})
     out = jobs.run(tmp_path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"),
-                   unrecorded.Ledger(tmp_path / "b"), judge=None, drawer=drawer)
+                   unrecorded.Ledger(tmp_path / "b"), drawer=drawer)
     assert "drawing: {'episodes': 1" in out
     assert [s["turns"][0][2] for s in drawer.shown] == ["We deploy atlas to Fly.io now."]
     assert going.drawn_through == 0 and memories(mind) == ["Atlas deploys to Fly.io."]
@@ -444,7 +444,7 @@ def test_one_job_runs_at_a_time_for_each_mind_and_another_minds_job_never_stops_
     ledger = unrecorded.Ledger(tmp_path / "b")
     with open(tmp_path / "jobs.lock", "w") as other:               # the machine's other mind, running
         fcntl.flock(other, fcntl.LOCK_EX)
-        out = jobs.run(tmp_path, reopen, ledger, judge=None, lock=tmp_path / "hermes" / "jobs.lock",
+        out = jobs.run(tmp_path, reopen, ledger, lock=tmp_path / "hermes" / "jobs.lock",
                        drawer=Scripted({"facts": [fact("Atlas deploys to Fly.io.")]}))
         assert "drawing: {'episodes': 1" in out
-        assert jobs.run(tmp_path, reopen, ledger, judge=None, drawer=Scripted()) == "another job is already running"
+        assert jobs.run(tmp_path, reopen, ledger, drawer=Scripted()) == "another job is already running"

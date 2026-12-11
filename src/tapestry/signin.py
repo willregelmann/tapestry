@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 from http.cookies import SimpleCookie
-from typing import Protocol
+from typing import Callable, Protocol
 from urllib.parse import urlencode, urlsplit
 
 import anyio.to_thread
@@ -190,8 +190,10 @@ class Approvals:
 class Pages:
     """Sign in with GitHub, which starts a session in the viewer, and approve a client's request."""
 
-    def __init__(self, registry: Registry, github: GitHub, base_url: str) -> None:
+    def __init__(self, registry: Registry, github: GitHub, base_url: str,
+                 draws: Callable[[], bool]) -> None:
         self.registry, self.github, self.base_url = registry, github, base_url.rstrip("/")
+        self.draws = draws   # whether the server draws facts from conversations, as it stands now
 
     @property
     def _callback(self) -> str:
@@ -323,12 +325,14 @@ are kept here for {days} days so lasting facts can be drawn from them, then let 
         else:
             sends = ("tools", """<p>It gets Tapestry's tools. What it notes through them is remembered. Its
 conversations aren't sent here, so nothing from them is remembered on its own.</p>""")
+        drawn = ("After each conversation ends, it is sent to Claude (Haiku) through the Claude API, with the "
+                 "memories nearest it, to draw the lasting facts it taught." if self.draws() else
+                 "Nothing is drawn from conversations here: this server has no model to draw them with.")
         body = f"""
 <h1>Approve {name}</h1>
 <p>Signed in as <b>{html.escape(account["login"])}</b>. {name} asks for a key to one of your minds.</p>
 <div class="sends" data-sends="{sends[0]}">{sends[1]}
-<p>Minds on this server aren't encrypted, and whoever runs it can read them. Nothing is drawn from
-conversations here until your account chooses a model to draw them.</p></div>
+<p data-drawn="{"claude" if self.draws() else "none"}">Minds on this server aren't encrypted, and whoever runs it can read them. {drawn}</p></div>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 <form method="post" action="/approve">
   <input type="hidden" name="request" value="{html.escape(pending)}">
