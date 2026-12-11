@@ -194,12 +194,12 @@ def test_a_conflict_a_model_found_is_not_shown_as_one(view):
 def test_an_association_shows_its_strength_never_as_belief_and_every_memory_its_topics(view):
     ids = view["ids"]
     _, web = view["api"]("/api/memories?topics=general,garden")
-    assert {"from": ids["aphids"], "to": ids["tomatoes"]}.items() <= next(
-        a for a in web["associations"] if a["from"] == ids["aphids"]).items()
-    assert all(set(a) == {"from", "to", "strength"} for a in web["associations"])
+    assert [sorted((ids["aphids"], ids["tomatoes"]))] == [a["between"] for a in web["associations"]
+                                                          if ids["aphids"] in a["between"]]
+    assert all(set(a) == {"between", "strength"} for a in web["associations"])
     assert {m["id"]: m["topics"] for m in web["memories"]}[ids["pink"]] == ["general"]
     _, detail = view["api"](f"/api/memory/{ids['tomatoes']}")
-    led = next(m for m in detail["led_from"] if m["id"] == ids["aphids"])
+    led = next(m for m in detail["associated"] if m["id"] == ids["aphids"])
     assert 0 < led["strength"] <= 1
     _, aphids = view["api"](f"/api/memory/{ids['aphids']}")
     assert led["belief"] == aphids["belief"]            # its own belief, whatever the strength leading to it

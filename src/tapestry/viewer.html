@@ -565,14 +565,14 @@ const graph = (() => {
     const shown = new Set(nodes.map((n) => n.id));
     for (const n of nodes) remembered.set(n.id, { x: n.x, y: n.y });
     const inflow = new Map();
-    for (const l of links) inflow.set(l.to, (inflow.get(l.to) || 0) + l.strength);
+    for (const l of links) for (const id of l.between) inflow.set(id, (inflow.get(id) || 0) + l.strength);
     nodes = memories.map((m, i) => {
       const was = remembered.get(m.id), a = i * 2.39996, d = 14 * Math.sqrt(i + 1);
       return { id: m.id, m, x: was ? was.x : Math.cos(a) * d, y: was ? was.y : Math.sin(a) * d, vx: 0, vy: 0,
                r: 4.5 + 3 * Math.sqrt(inflow.get(m.id) || 0), fixed: false };
     });
     byId = new Map(nodes.map((n) => [n.id, n]));
-    edges = links.filter((l) => byId.has(l.from) && byId.has(l.to)).map((l) => ({ s: byId.get(l.from), t: byId.get(l.to), w: l.strength }));
+    edges = links.filter((l) => l.between.every((id) => byId.has(id))).map((l) => ({ s: byId.get(l.between[0]), t: byId.get(l.between[1]), w: l.strength }));
     extra = [];
     for (const m of memories) {
       if (m.superseded_by && byId.has(m.superseded_by)) extra.push({ s: byId.get(m.id), t: byId.get(m.superseded_by), kind: "super" });
@@ -635,7 +635,7 @@ const graph = (() => {
     }
     for (const e of [...edges, ...extra]) {
       const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1;
-      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.04 + 0.1 * e.w) * alpha;
+      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.08 + 0.2 * e.w) * alpha;
       const f = (d - want) * k / d;
       e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f;
     }
@@ -686,9 +686,9 @@ const graph = (() => {
     const dimmed = (id) => (sel != null && id !== sel && !near.has(id)) || (state.lit.size && !state.lit.has(id) && id !== sel);
     for (const e of edges) {
       const [ax, ay] = toScreen(e.s), [bx, by] = toScreen(e.t), on = sel != null && (e.s.id === sel || e.t.id === sel);
-      const a = (on ? 0.85 : 0.18 + 0.5 * e.w) * (dimmed(e.s.id) && dimmed(e.t.id) ? 0.25 : 1);
+      const a = (on ? 0.95 : Math.min(1, 0.33 + 0.6 * e.w)) * (dimmed(e.s.id) && dimmed(e.t.id) ? 0.25 : 1);
       ctx.strokeStyle = `rgba(${edgeRGB},${a})`; ctx.lineWidth = (0.6 + 2.6 * e.w) * (on ? 1.4 : 1);
-      arrow(ax, ay, bx, by, e.t.r * view.k, true);
+      segment(ax, ay, bx, by, e.s.r * view.k, e.t.r * view.k);
     }
     for (const e of extra) {
       const [ax, ay] = toScreen(e.s), [bx, by] = toScreen(e.t);
@@ -711,6 +711,12 @@ const graph = (() => {
         ctx.setLineDash(lit === "association" ? [3, 2] : []); ctx.stroke(); ctx.setLineDash([]);
       }
     }
+  }
+
+  function segment(ax, ay, bx, by, ra, rb) {
+    const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    if (d <= ra + rb) return;
+    ctx.beginPath(); ctx.moveTo(ax + ux * ra, ay + uy * ra); ctx.lineTo(bx - ux * rb, by - uy * rb); ctx.stroke();
   }
 
   function arrow(ax, ay, bx, by, rt, head) {
@@ -780,7 +786,7 @@ function legend() {
     .map((t) => h("div", { class: "row" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }), t.name));
   fill($("#legend"), ...topicRows,
     h("div", { style: "margin-top:4px" }, "Fainter: less believed. Dashed ring: superseded."),
-    h("div", {}, "Arrow: an association, thicker when stronger. Red line: a conflict."),
+    h("div", {}, "Line: an association, thicker when stronger. Red line: a conflict."),
     state.lit.size ? h("div", { style: "margin-top:4px" }, "Recall: thick grey ring, a highlight; thin ring, another match; dotted ring, brought to mind by an association.") : null);
 }
 
@@ -823,7 +829,7 @@ async function select(id) {
   if (state.selected !== id) return;
   if (m.error) return fill(side, h("p", { class: "err" }, m.error));
   if (m.forgotten) return fill(side, h("div", { class: "panel-head" }, h("h2", {}, `Memory #${id}`)), h("p", { class: "placeholder" }, "This memory was forgotten. Nothing is left of what it said."));
-  const strength = (s) => h("span", { title: "Association strength: how strongly one brings the other to mind. Not belief." },
+  const strength = (s) => h("span", { title: "Association strength: how strongly either brings the other to mind. Not belief." },
     h("span", { class: "bar", style: `width:${Math.round(6 + 40 * s)}px` }), `strength ${s.toFixed(2)}`);
   const section = (title, items) => items.length ? [h("h2", {}, title), ...items] : [];
   const fact = (term, ...said) => [h("dt", {}, term), h("dd", {}, ...said)];
@@ -846,8 +852,7 @@ async function select(id) {
     ...section("Superseded by", m.superseded_by ? [ref(m.superseded_by)] : []),
     ...section("Supersedes", m.supersedes.map((x) => ref(x))),
     ...section("Conflicts with", m.conflicts.map((x) => ref(x))),
-    ...section("Brings to mind", m.leads_to.map((x) => ref(x, strength(x.strength)))),
-    ...section("Brought to mind by", m.led_from.map((x) => ref(x, strength(x.strength)))),
+    ...section("Associated with", m.associated.map((x) => ref(x, strength(x.strength)))),
     h("h2", {}, "Evidence"),
     ...m.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: "k" }, e.kind), h("span", {}, e.source + (e.note ? `, ${e.note}` : "")),
       h("span", { class: "when" }, `${e.ago}, ${e.when}`))),

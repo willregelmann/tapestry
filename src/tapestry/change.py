@@ -240,7 +240,7 @@ def move(mind: "Mind", topic: str, to: str, *, reason: str = "", session: str | 
 
 def associate(mind: "Mind", a: int, b: int, how: str, *, reason: str, session: str | None = None,
               by: str = "agent", now: float | None = None) -> dict:
-    """Link two memories that already exist, in both directions, or strengthen or weaken what
+    """Link two memories that already exist, or strengthen or weaken what
     links them. A reason is required: nothing else says why recall goes from one to the other."""
     if how not in ("link", "strengthen", "weaken"):
         raise ValueError(f"no such way to associate: {how!r}")
