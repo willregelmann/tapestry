@@ -578,6 +578,8 @@ const graph = (() => {
       if (m.superseded_by && byId.has(m.superseded_by)) extra.push({ s: byId.get(m.id), t: byId.get(m.superseded_by), kind: "super" });
       for (const c of m.conflicts || []) if (c > m.id && byId.has(c)) extra.push({ s: byId.get(m.id), t: byId.get(c), kind: "conflict" });
     }
+    for (const n of nodes) n.degree = 0;
+    for (const e of [...edges, ...extra]) { e.s.degree++; e.t.degree++; }
     if (nodes.length !== shown.size || nodes.some((n) => !shown.has(n.id))) { fit(true); refit = true; }
     heat(1);
   }
@@ -633,11 +635,14 @@ const graph = (() => {
         n.vx += x / d * f; n.vy += y / d * f;
       }
     }
+    // Past a few associations a memory's pulls, added up, overshoot within a tick and throw the web
+    // apart, so each pull weakens with the associations at its ends, and moves the end with fewer more.
     for (const e of [...edges, ...extra]) {
-      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1;
-      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.08 + 0.2 * e.w) * alpha;
+      const x = e.t.x + e.t.vx - e.s.x - e.s.vx, y = e.t.y + e.t.vy - e.s.y - e.s.vy, d = Math.sqrt(x * x + y * y) || 1;
+      const ds = e.s.degree, dt = e.t.degree, share = 2 * dt / (ds + dt);
+      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.08 + 0.2 * e.w) * Math.min(1, 8 / Math.min(ds, dt)) * alpha;
       const f = (d - want) * k / d;
-      e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f;
+      e.s.vx += x * f * share; e.s.vy += y * f * share; e.t.vx -= x * f * (2 - share); e.t.vy -= y * f * (2 - share);
     }
     for (const n of nodes) {
       n.vx -= n.x * 0.03 * alpha; n.vy -= n.y * 0.03 * alpha;
