@@ -284,6 +284,21 @@ def test_every_association_is_born_with_a_fact(mind):
     assert set(mind.associations(c, now=4.0)) == {a} and set(mind.associations(a, now=4.0)) == {c}
 
 
+def test_an_association_has_no_direction(mind):
+    # docs/primitives/ASSOCIATION.md: recalling either memory brings the other to mind as strongly.
+    from tapestry import change
+    a = mind.remember("Atlas deploys to Fly.io.", source="user", at=0.0)
+    b = mind.remember("Atlas's Fly.io app is atlas-prod.", source="user", at=0.0, associate=[a])
+    c = mind.remember("Fly.io secrets live in 1Password.", source="user", at=0.0, associate=[b])
+    both = lambda x, y, now: (mind.associations(x, now=now)[y], mind.associations(y, now=now)[x])
+    mind.strengthen([a, b], at=10.0)
+    change.associate(mind, b, c, "weaken", reason="not really related", now=20.0)
+    change.associate(mind, a, c, "link", reason="both about the Fly.io app", now=30.0)
+    for x, y in ((a, b), (b, c), (a, c)):
+        there, back = both(x, y, 1e6)
+        assert there == pytest.approx(back)
+
+
 def test_an_association_strengthens_with_use_and_weakens_without_it_but_is_never_severed(mind):
     a = mind.remember("Atlas deploys to Fly.io.", source="user", at=0.0)
     b = mind.remember("Atlas's Fly.io app is atlas-prod.", source="user", at=0.0, associate=[a])

@@ -86,7 +86,7 @@ class Viewer:
         return self._act(name, args)
 
     def memories(self, topics: list[str], *, superseded: bool = False) -> dict:
-        """The memories in these topics and where their associations lead, as of now."""
+        """The memories in these topics and the associations among them, as of now."""
         with self._lock:
             now = time.time()
             shown = self.mind.memories(topics, superseded=superseded)
@@ -94,11 +94,11 @@ class Viewer:
             out, links, elsewhere = [], [], set()
             for m in shown:
                 out.append({**self._labelled(m, now), "conflicts": self.mind.conflicts(m["id"])})
-                for dst, s in self.mind.associations(m["id"], now).items():
-                    if dst in ids:
-                        links.append({"from": m["id"], "to": dst, "strength": round(s, 3)})
-                    else:
-                        elsewhere.add(dst)
+                for other, s in self.mind.associations(m["id"], now).items():
+                    if other not in ids:
+                        elsewhere.add(other)
+                    elif m["id"] < other:
+                        links.append({"between": [m["id"], other], "strength": round(s, 3)})
             kept = [{**w, "written": render.ago(w["written_at"], now)} for w in working.held(self.mind, topics, now=now)]
             return {"memories": out, "associations": links, "leading_elsewhere": len(elsewhere), "working": kept}
 
@@ -125,8 +125,7 @@ class Viewer:
                     "supersedes": [self._brief(i, now) for i in self.mind.supersedes(memory_id)],
                     "superseded_by": self._brief(m["superseded_by"], now) if m["superseded_by"] else None,
                     "conflicts": [self._brief(i, now) for i in self.mind.conflicts(memory_id)],
-                    "leads_to": self._led(self.mind.associations(memory_id, now), now),
-                    "led_from": self._led(self.mind.associations_into(memory_id, now), now),
+                    "associated": self._led(self.mind.associations(memory_id, now), now),
                     "came_from": [{"source": w["source"], "text": w["text"], "when": render.learned(w["ts"])}
                                   for w in episode.words_of(self.mind, memory_id)]}
 

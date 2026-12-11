@@ -650,16 +650,11 @@ class Mind:
         return len(rows)
 
     def associations(self, memory_id: int, now: float | None = None) -> dict[int, float]:
-        """Where this memory leads, and how strongly now, before any bound on what flows in."""
+        """The memories this one is associated with, and how strongly now, before any bound on
+        what flows into one memory."""
         now = time.time() if now is None else now
         return {dst: _faded(s, used, now) for dst, s, used in self.db.execute(
             "SELECT dst, strength, last_used_at FROM associations WHERE src=?", (memory_id,))}
-
-    def associations_into(self, memory_id: int, now: float | None = None) -> dict[int, float]:
-        """What leads to this memory, and how strongly now."""
-        now = time.time() if now is None else now
-        return {src: _faded(s, used, now) for src, s, used in self.db.execute(
-            "SELECT src, strength, last_used_at FROM associations WHERE dst=?", (memory_id,))}
 
     def supersede(self, old: int, new: int, *, source: str, at: float | None = None) -> None:
         with self.db:

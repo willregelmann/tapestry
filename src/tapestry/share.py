@@ -128,11 +128,8 @@ def publishing(mind: "Mind", topic: str, *, publisher: str, name: str | None = N
                       "topics": sorted({rel(t) for t in m["topics"] if within(t, topic)}),
                       "replaces": sorted(replaces.get(m["id"], []))} for m in held)
     topics = tuple({"name": rel(t), "description": d} for t, d in sorted(described.items()) if within(t, topic))
-    links = []
-    for mid in ident:
-        for dst in mind.associations(mid, now):
-            if dst in ident:
-                links.append((ident[mid], ident[dst]))
+    links = {tuple(sorted((ident[mid], ident[other]))) for mid in ident
+             for other in mind.associations(mid, now) if other in ident}
     return Knodule(name=name, description=described[topic], publisher=publisher.strip(),
                    version=follows.version + 1 if follows else 1,
                    follows=follows.version if follows else None, published_at=now, topics=topics,
@@ -270,8 +267,8 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
             mind.db.executemany("INSERT OR IGNORE INTO associations VALUES (?,?,?,?)",
                                 [(new, old, BORN_STRENGTH, now), (old, new, BORN_STRENGTH, now)])
         mind.db.executemany("INSERT OR IGNORE INTO associations VALUES (?,?,?,?)",
-                            [(ids[src], ids[dst], BORN_STRENGTH, now) for src, dst in k.associations
-                             if src in ids and dst in ids])
+                            [link for a, b in k.associations if a in ids and b in ids
+                             for link in ((ids[a], ids[b], BORN_STRENGTH, now), (ids[b], ids[a], BORN_STRENGTH, now))])
         _let_go(mind, plan.forgotten, plan.kept)
     mind.scrub()
     return plan

@@ -57,7 +57,7 @@ def test_a_knodule_carries_facts_never_their_history(publisher, tmp_path):
     assert "salary" not in text and "will" not in {t for m in k.memories for t in m["topics"]}
     for history in ("evidence", "source", "belief", "episode", "confirm", "user", "agent"):
         assert history not in json.loads(text) and f'"{history}"' not in text
-    assert k.memories[0]["volatility"] == "stable" and len(k.associations) == 2
+    assert k.memories[0]["volatility"] == "stable" and len(k.associations) == 1
 
 
 def test_a_knodule_refuses_anything_but_facts(publisher, tmp_path):
@@ -73,17 +73,18 @@ def test_a_knodule_refuses_anything_but_facts(publisher, tmp_path):
         Knodule.parse({**raw, "associations": [[raw["memories"][0]["id"], raw["memories"][0]["id"], 0.5]]})
 
 
-def test_a_knodules_associations_say_which_memory_leads_to_which_never_how_strongly(publisher, mind, tmp_path):
+def test_a_knodules_associations_say_which_memories_are_associated_never_how_strongly(publisher, mind, tmp_path):
     tomatoes = publisher.remember("Tomatoes go in the south bed after the last frost.", source="user",
                                   topics=["garden"])
     roses = publisher.remember("Aphids are kept off the roses with soapy water.", source="user",
                                topics=["garden"], associate=[tomatoes])
     publisher.strengthen([tomatoes, roses])
     k = _published(publisher, tmp_path / "g.json")
-    assert all(len(a) == 2 for a in json.loads((tmp_path / "g.json").read_text())["associations"])
+    assert [len(a) for a in json.loads((tmp_path / "g.json").read_text())["associations"]] == [2]
     _mounted(mind, k)
     (a, b) = (h.id for h in mind.recall("tomatoes south bed aphids roses", topics=["garden"], k=2))
     assert mind.associations(a)[b] == pytest.approx(share.BORN_STRENGTH, abs=1e-3)
+    assert mind.associations(b)[a] == pytest.approx(share.BORN_STRENGTH, abs=1e-3)
 
 
 def test_a_knodule_in_the_first_format_still_mounts_without_its_strengths(publisher, mind, tmp_path):

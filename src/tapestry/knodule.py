@@ -8,7 +8,7 @@ Rules this module enforces:
   can't travel inside one.
 - Every memory is one fact in words of its own, with an identity it keeps across versions.
 - A version says which version it follows and which earlier memories it replaces.
-- A knodule's associations join only its own memories, and say which memory leads to which, never
+- A knodule's associations join only its own memories, and say which memories are associated, never
   how strongly: strength is one mind's use of a link, so a mounting mind starts each one fresh.
 - A knodule is never written to by a mind that mounts it: nothing here changes a file once read.
 """
@@ -46,7 +46,7 @@ class Knodule:
     published_at: float
     topics: tuple[dict, ...]  # {"name": under the knodule's own topic ("" for that topic), "description"}
     memories: tuple[dict, ...]  # {"id", "content", "volatility", "topics", "replaces"}
-    associations: tuple[tuple[str, str], ...]   # (from, to)
+    associations: tuple[tuple[str, str], ...]   # each pair once, in sorted order
 
     def as_dict(self) -> dict:
         return {"format": FORMAT, "name": self.name, "description": self.description,
@@ -116,18 +116,18 @@ class Knodule:
             ids.add(mid)
             memories.append({"id": mid, "content": content, "volatility": vol, "topics": where or [""],
                              "replaces": [str(r) for r in m.get("replaces") or []]})
-        associations = []
+        associations = set()
         for a in raw.get("associations") or []:
             if len(a) != _READS[raw["format"]]:
                 raise Invalid(f"an association in a {raw['format']} knodule is {_READS[raw['format']]} items, not {a!r}")
             src, dst = a[:2]
             if src not in ids or dst not in ids:
                 raise Invalid("a knodule's associations join only its own memories")
-            associations.append((str(src), str(dst)))
+            associations.add(tuple(sorted((str(src), str(dst)))))
         return cls(name=name, description=str(raw.get("description") or "").strip(),
                    publisher=str(raw["publisher"]).strip(), version=version, follows=follows,
                    published_at=float(raw.get("published_at") or 0.0), topics=tuple(topics),
-                   memories=tuple(memories), associations=tuple(associations))
+                   memories=tuple(memories), associations=tuple(sorted(associations)))
 
 
 def _under(name: str) -> str:

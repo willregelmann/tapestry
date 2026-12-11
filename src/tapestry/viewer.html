@@ -3,144 +3,214 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1b1e" media="(prefers-color-scheme: dark)">
 <title>Tapestry viewer</title>
 <style>
+/* Colour means a topic and nothing else: the page around the web is ink on grey, so the only hues
+   on screen are the topics' (and red, for a conflict or forgetting). The eight topic hues, in this
+   order, pass the dataviz palette checks on --bg in both schemes. */
 :root {
-  --bg: #f7f6f3; --panel: #ffffff; --ink: #1f1e1c; --muted: #6b6862; --faint: #a19d95;
-  --line: #e4e1da; --accent: #3d5afe; --warn-bg: #fff4e0; --warn-ink: #7a4b00; --bad: #c62828;
-  --edge: 60, 60, 60; --general: #8d8a84; --ring: #1f1e1c;
-  --c0: #3b6fd8; --c1: #d9822b; --c2: #2e9d6b; --c3: #b8458f; --c4: #7a5cd6; --c5: #c0392b; --c6: #1b9aaa; --c7: #9c7a15;
-  font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif; font-size: 14px;
+  color-scheme: light dark;
+  --bg: #f4f4f5; --panel: #ffffff; --ink: #18181b; --muted: #5d5e66; --faint: #a1a2a9; --line: #e3e3e6;
+  --press: #ebebed; --warn-bg: #fff4e0; --warn-ink: #7a4b00; --bad: #c62828;
+  --edge: 60, 60, 66; --general: #8d8e95; --ring: #18181b; --lit: #6c6d75;
+  --very-likely: #23805a; --likely: #2f5fc4; --uncertain: #a35e17;
+  --c0: #3b6fd8; --c1: #d9822b; --c2: #b8458f; --c3: #9c7a15; --c4: #1b9aaa; --c5: #c0392b; --c6: #7a5cd6; --c7: #2e9d6b;
+  --sans: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --serif: ui-serif, "New York", "Iowan Old Style", Charter, "Bitstream Charter", Georgia, serif;
+  font-family: var(--sans); font-size: 13.5px; line-height: 1.45;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161615; --panel: #1f1f1d; --ink: #ecebe7; --muted: #a3a09a; --faint: #6f6c66;
-    --line: #2f2e2b; --accent: #8c9eff; --warn-bg: #3a2c12; --warn-ink: #f5d08a; --bad: #ef6c6c;
-    --edge: 220, 220, 215; --general: #9a978f; --ring: #ecebe7;
-    --c0: #6b9bff; --c1: #f0a050; --c2: #4cc58e; --c3: #e07ab8; --c4: #a68cff; --c5: #ef6c5a; --c6: #3fc4d4; --c7: #d4b040;
+    --bg: #141416; --panel: #1b1b1e; --ink: #ececee; --muted: #a0a1a8; --faint: #66676e; --line: #2c2c31;
+    --press: #26262b; --warn-bg: #3a2c12; --warn-ink: #f5d08a; --bad: #ef6c6c;
+    --edge: 220, 220, 226; --general: #9a9ba2; --ring: #ececee; --lit: #a0a1a8;
+    --very-likely: #4cc58e; --likely: #7ea6ff; --uncertain: #f0a050;
+    --c0: #5f8ef1; --c1: #d88a38; --c2: #c15e9b; --c3: #b8951f; --c4: #09a8b8; --c5: #d75746; --c6: #9f85f7; --c7: #20a570;
   }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
 body { display: flex; flex-direction: column; }
-button, input, textarea { font: inherit; color: inherit; }
-header { display: flex; align-items: baseline; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
-header h1 { font-size: 15px; margin: 0; font-weight: 600; }
-header .mind { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 3px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* -- the frame ------------------------------------------------------------------ */
+header { display: flex; align-items: center; gap: 10px; padding: 0 16px; height: 46px; border-bottom: 1px solid var(--line); background: var(--panel); min-width: 0; }
+header h1 { font-family: var(--serif); font-size: 18px; font-weight: 600; margin: 0 6px 0 0; letter-spacing: -.005em; }
+#mind { font-weight: 600; white-space: nowrap; }
+#mind-path { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#mind-pick { padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-weight: 600; }
+.badge { font-size: 11.5px; padding: 1px 7px; border-radius: 9px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+header nav { margin-left: auto; display: flex; gap: 2px; align-items: center; flex: none; }
+header nav button { background: none; border: 0; padding: 6px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); }
+header nav button:hover { color: var(--ink); background: var(--press); }
+header nav button[aria-pressed="true"] { color: var(--ink); background: var(--press); }
 #notices:empty { display: none; }
 #notices div { background: var(--warn-bg); color: var(--warn-ink); padding: 8px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
-main { display: grid; grid-template-columns: 270px 1fr 380px; flex: 1; min-height: 0; }
-aside, section { min-height: 0; overflow: auto; }
-aside { border-right: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
-#side { border-left: 1px solid var(--line); border-right: 0; }
-h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
-h2:first-child { margin-top: 2px; }
-#topics { max-height: 46vh; overflow-y: auto; margin: 0 -4px; padding: 0 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.topic { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 7px; padding: 3px 6px; border-radius: 6px; cursor: pointer; position: relative; }
+main { display: grid; grid-template-columns: 264px minmax(0, 1fr) 384px; flex: 1; min-height: 0; }
+#left, #right { min-height: 0; overflow: auto; background: var(--panel); }
+#left { border-right: 1px solid var(--line); padding: 14px 14px 20px; }
+#right { border-left: 1px solid var(--line); }
+#right > * { padding: 16px 18px 24px; }
+
+/* -- type ----------------------------------------------------------------------- */
+h2 { font-size: 13px; font-weight: 600; margin: 22px 0 8px; color: var(--ink); }
+h2:first-child { margin-top: 0; }
+.heading { display: flex; align-items: baseline; gap: 8px; }
+.heading .tools { margin-left: auto; display: flex; gap: 10px; font-weight: 400; }
+.hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; margin: 6px 0 0; text-wrap: pretty; }
+.says-it { font-family: var(--serif); }
+.err { color: var(--bad); }
+
+/* -- controls ------------------------------------------------------------------- */
+/* A text button opens something or moves to it; a boxed button does what it says. */
+.linkish { background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; font-size: 12.5px; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.linkish:hover { text-decoration-color: currentColor; }
+.linkish.cur { text-decoration: none; font-weight: 600; cursor: default; }
+.linkish.danger { color: var(--bad); text-decoration-color: currentColor; }
+.btn { padding: 6px 13px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; font-weight: 500; }
+.btn:hover { background: var(--press); }
+.btn.primary { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.btn.primary:hover { opacity: .86; }
+.btn.danger { background: var(--bad); color: #fff; border-color: transparent; }
+a.btn { display: inline-block; text-decoration: none; }
+.buttons { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+input[type=text], input:not([type]), textarea, select { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+input:hover, textarea:hover, select:hover { border-color: var(--faint); }
+textarea { resize: vertical; min-height: 60px; line-height: 1.45; }
+input[type=file] { font-size: 12.5px; max-width: 100%; }
+input[type=checkbox] { accent-color: var(--ink); margin: 0; }
+label.field { display: block; margin-top: 10px; }
+label.field > span { display: block; font-size: 12.5px; font-weight: 500; margin-bottom: 4px; }
+label.field > span small { font-weight: 400; color: var(--muted); font-size: 12px; }
+label.check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin-top: 12px; cursor: pointer; }
+.act-form { border: 1px solid var(--line); border-radius: 9px; padding: 12px; margin: 8px 0 12px; background: var(--bg); }
+.act-form > .field:first-child, .act-form > .hint:first-child { margin-top: 0; }
+.act-form input, .act-form textarea, .act-form select { background: var(--panel); }
+.acts { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 10px; }
+
+/* -- topics --------------------------------------------------------------------- */
+#topics { margin: 0 -6px; }
+.topic { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 0 8px; padding: 3px 6px; border-radius: 6px; }
 .topic:hover { background: var(--bg); }
-.topic.all-topics { margin: 0 0 2px; cursor: pointer; }
-.topic.all-topics input { opacity: 1; }
-.topic.all-topics .name { color: var(--muted); font-weight: 400; font-size: 12px; }
-.topic.empty-topic .name, .topic.empty-topic .count { color: var(--faint); }
-.topic-filter { width: 100%; padding: 5px 8px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-.topic input { margin: 0; accent-color: var(--accent); opacity: 0; }
-.topic:hover input, .topic input:focus-visible, .topic.on input { opacity: 1; }
+.topic input { opacity: 0; }
+.topic:hover input, .topic input:focus-visible, .topic.on input, .all-topics input { opacity: 1; }
+.topic .name { display: flex; align-items: center; gap: 7px; min-width: 0; background: none; border: 0; padding: 2px 0; text-align: left; cursor: pointer; font-weight: 500; }
 .topic:not(.on) .name { color: var(--muted); font-weight: 400; }
-.topic .name { font-weight: 500; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.topic .name .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic .tname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topic .name .badge { flex-shrink: 0; }
 .topic .count { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.topic.empty-topic .name, .topic.empty-topic .count { color: var(--faint); }
 /* How much of the mind a topic holds, at a glance: a rule under the row, as long as its share. */
-.topic .size { grid-column: 2 / 4; height: 2px; border-radius: 1px; background: var(--line); margin-top: 1px; }
-.topic .size i { display: block; height: 100%; border-radius: 1px; opacity: .75; }
-.topic .desc { grid-column: 2 / 4; color: var(--muted); font-size: 12px; line-height: 1.35; padding: 3px 0 4px; overflow-wrap: anywhere; }
-.working { padding: 6px 8px; margin: 0 0 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); }
-.working .meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; margin-bottom: 3px; }
-.working.undone { opacity: .55; }
-#changes-wrap summary, #account-wrap summary, #knodules-wrap summary { cursor: pointer; font-weight: 600; margin: 14px 0 8px; }
-.knodule-says { max-height: 220px; overflow: auto; margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.4; }
-.knodule-says li { margin: 0 0 3px; }
-.act-form select { font: inherit; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); margin-top: 6px; }
-.act-form input[type=file] { font-size: 12px; margin-top: 4px; max-width: 100%; }
-#account-wrap input { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
-.working .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; }
-.topic-sort { margin-left: auto; display: flex; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; }
-.topic-sort button.cur { color: var(--ink); text-decoration: none; cursor: default; }
+.topic .size { grid-column: 2 / 4; height: 2px; border-radius: 1px; background: var(--line); }
+.topic .size i { display: block; height: 100%; border-radius: 1px; opacity: .8; }
+.topic .desc { grid-column: 2 / 4; color: var(--muted); font-size: 12.5px; line-height: 1.4; padding: 4px 0 5px; overflow-wrap: anywhere; }
+.all-topics { display: flex; gap: 8px; align-items: center; padding: 3px 0 6px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+#topic-filter { margin: 0 0 8px; }
+#working-wrap { margin-top: 22px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
 .row { display: flex; gap: 8px; align-items: center; }
-.linkish { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
-label.check { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin-top: 10px; cursor: pointer; }
-textarea { width: 100%; resize: vertical; min-height: 64px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-.btn { margin-top: 8px; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
-.btn.primary { background: var(--accent); color: #fff; border-color: transparent; }
-a.btn { display: inline-block; text-decoration: none; }
-.hint { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 6px 0 0; }
-#center { position: relative; display: flex; flex-direction: column; }
-.tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
-.tabs button { background: none; border: 0; padding: 6px 12px 8px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
-.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.tabs .summary { margin-left: auto; color: var(--muted); font-size: 12px; padding-bottom: 8px; }
+
+/* -- things kept beside memories: working memory, changes, knodules, keys ---------- */
+.kept { padding: 8px 10px; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.kept .meta { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin-bottom: 3px; flex-wrap: wrap; }
+.kept .meta .tools { margin-left: auto; display: flex; gap: 10px; }
+.kept .says { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+.kept.undone { opacity: .55; }
+.knodule-says { max-height: 240px; overflow: auto; margin: 6px 0 0; padding-left: 20px; font-family: var(--serif); font-size: 13px; line-height: 1.45; }
+.knodule-says li { margin: 0 0 4px; }
+details > summary { cursor: pointer; }
+
+/* -- the centre: what you ask, then the web ---------------------------------------- */
+#center { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+#composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: start; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.modes { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; padding: 2px; background: var(--bg); align-self: start; }
+.modes label { padding: 4px 10px; border-radius: 6px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.modes input { position: absolute; opacity: 0; pointer-events: none; }
+.modes input:checked + span { color: var(--ink); }
+.modes label:has(input:checked) { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.modes label:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
+#moment { min-height: 34px; height: 34px; max-height: 160px; resize: none; padding-top: 6px; font-family: var(--serif); font-size: 14px; }
+#note-topics { grid-column: 2; }
+#compose-hint { grid-column: 2 / 4; margin: -2px 0 0; font-size: 12px; }
+#acted:empty { display: none; }
+#acted { font-size: 12.5px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); white-space: pre-wrap; }
+#acted.err { background: var(--warn-bg); color: var(--warn-ink); }
+.tabs { display: flex; gap: 4px; padding: 6px 14px 0; border-bottom: 1px solid var(--line); align-items: flex-end; }
+.tabs button { background: none; border: 0; padding: 6px 4px 8px; margin-right: 10px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; }
+.tabs button:hover { color: var(--ink); }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 500; }
+.tabs .summary { margin-left: auto; color: var(--muted); font-size: 12.5px; padding-bottom: 8px; font-variant-numeric: tabular-nums; }
 #web { position: relative; flex: 1; min-height: 0; }
 canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 canvas.dragging { cursor: grabbing; }
-#tip { position: absolute; pointer-events: none; max-width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font-size: 12px; line-height: 1.4; box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; }
-#legend { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 11.5px; color: var(--muted); line-height: 1.7; max-width: 290px; }
-#legend .row { gap: 6px; }
+#tip { position: absolute; pointer-events: none; max-width: 320px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 13px; line-height: 1.4; box-shadow: 0 6px 20px rgba(0,0,0,.14); display: none; }
+#tip .meta { color: var(--muted); font-family: var(--sans); font-size: 12px; margin-bottom: 2px; }
+#legend { position: absolute; left: 14px; bottom: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font-size: 12px; color: var(--muted); line-height: 1.65; max-width: 300px; }
+#legend .row { gap: 7px; color: var(--ink); }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 40px; pointer-events: none; line-height: 1.5; }
 #list { flex: 1; overflow: auto; display: none; }
-#list .filter { position: sticky; top: 0; background: var(--bg); padding: 10px 12px; border-bottom: 1px solid var(--line); }
-#list .filter input { width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+#list .filter { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 10px 14px; border-bottom: 1px solid var(--line); }
 table { width: 100%; border-collapse: collapse; }
-td, th { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+td, th { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+th button { background: none; border: 0; padding: 0; cursor: pointer; color: inherit; font-weight: inherit; }
+th button:hover, th[aria-sort] button { color: var(--ink); }
+th[aria-sort="ascending"] button::after { content: " \2191"; }
+th[aria-sort="descending"] button::after { content: " \2193"; }
 tr.mem { cursor: pointer; }
 tr.mem:hover td { background: var(--panel); }
-tr.mem.sel td { background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+tr.mem.sel td { background: var(--panel); box-shadow: inset 0 -1px var(--line); }
+tr.mem.sel td:first-child { box-shadow: inset 3px 0 var(--ink); }
+tr.mem .content { font-family: var(--serif); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 td.id, td.when { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .superseded { color: var(--faint); }
 .superseded .content { text-decoration: line-through; text-decoration-color: var(--faint); }
-.chip { display: inline-flex; gap: 5px; align-items: center; font-size: 11.5px; padding: 1px 7px 1px 5px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); margin: 0 4px 3px 0; white-space: nowrap; }
-.belief { font-size: 12px; white-space: nowrap; }
+.chip { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; padding: 1px 8px 1px 6px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); margin: 0 4px 3px 0; white-space: nowrap; }
+.belief { font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .belief b { font-weight: 600; }
-.w-very-likely { color: var(--c2); } .w-likely { color: var(--c0); } .w-uncertain { color: var(--c1); } .w-doubtful { color: var(--bad); }
-#side .placeholder { color: var(--muted); line-height: 1.5; }
-.content-big { font-size: 15.5px; line-height: 1.5; margin: 6px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.status { font-size: 12px; padding: 6px 9px; border-radius: 7px; margin: 8px 0; }
+.w-very-likely { color: var(--very-likely); } .w-likely { color: var(--likely); } .w-uncertain { color: var(--uncertain); } .w-doubtful { color: var(--bad); }
+
+/* -- the right: one memory, recall, or a panel opened from the header -------------- */
+.placeholder { color: var(--muted); line-height: 1.5; }
+.panel-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.panel-head h2 { margin: 0; font-size: 15px; }
+.panel-head .linkish { margin-left: auto; }
+.content-big { font-family: var(--serif); font-size: 17px; line-height: 1.5; margin: 8px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.status { font-size: 12.5px; padding: 7px 10px; border-radius: 7px; margin: 8px 0; }
 .status.old { background: var(--bg); border: 1px dashed var(--faint); color: var(--muted); }
 .status.conflict { background: var(--warn-bg); color: var(--warn-ink); }
-.label { display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; font-size: 13px; margin: 4px 0; }
-.label > span:first-child { color: var(--muted); }
-.ref { display: block; width: 100%; text-align: left; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin: 0 0 6px; cursor: pointer; line-height: 1.4; }
-.ref:hover { border-color: var(--accent); }
-.ref .meta { color: var(--muted); font-size: 11.5px; margin-top: 3px; display: flex; gap: 10px; flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; font-size: 13px; margin: 12px 0 4px; }
+.facts > dt { color: var(--muted); }
+.facts > dd { margin: 0; }
+.ref { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); margin: 0 0 6px; cursor: pointer; line-height: 1.4; }
+.ref:hover { border-color: var(--faint); }
+.ref .content { font-family: var(--serif); font-size: 14px; }
+.ref .meta { color: var(--muted); font-size: 12px; margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .bar { display: inline-block; height: 5px; border-radius: 3px; background: var(--muted); vertical-align: middle; margin-right: 5px; }
-.ev { display: grid; grid-template-columns: 82px 1fr; gap: 2px 10px; font-size: 12.5px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.ev { display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 2px 12px; font-size: 13px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .ev .k { font-weight: 600; text-transform: capitalize; }
-.ev .when { color: var(--muted); grid-column: 2; font-size: 11.5px; }
-blockquote { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--line); color: var(--ink); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
-blockquote cite { display: block; color: var(--muted); font-style: normal; font-size: 11.5px; margin-bottom: 3px; }
-pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; line-height: 1.45; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 9px; margin: 0; max-height: 260px; overflow: auto; }
-.err { color: var(--bad); }
-.acts { display: flex; gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
-.act-form { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0 10px; background: var(--bg); }
-.act-form input[type=text] { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); margin-top: 6px; }
-.act-form textarea { background: var(--panel); }
-.act-form .row { gap: 8px; }
-.btn.danger { background: var(--bad); color: #fff; border-color: transparent; }
-#acted:empty { display: none; }
-#acted { font-size: 12.5px; padding: 7px 9px; border-radius: 7px; margin: 0 0 8px; border: 1px solid var(--line); background: var(--bg); white-space: pre-wrap; }
-#acted.err { background: var(--warn-bg); color: var(--warn-ink); }
-#signin { max-width: 420px; margin: 12vh auto; padding: 0 16px; }
-#signout { margin-left: auto; }
-#mind-pick { font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: inherit; }
-.close { float: right; }
+.ev .when { color: var(--muted); grid-column: 2; font-size: 12px; }
+.ev.dated { grid-template-columns: 136px minmax(0, 1fr); }
+.ev.dated .when { grid-column: 1; }
+blockquote { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--line); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; }
+blockquote cite { display: block; color: var(--muted); font-style: normal; font-size: 12px; margin-bottom: 3px; }
+pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0; max-height: 260px; overflow: auto; }
+#signin { max-width: 420px; margin: 14vh auto; padding: 0 16px; }
+#signin h2 { font-family: var(--serif); font-size: 22px; font-weight: 600; }
 @media (max-width: 1000px) {
-  body { display: block; }
+  body { display: block; height: auto; }
+  header { flex-wrap: wrap; height: auto; padding: 8px 12px; }
   main { grid-template-columns: minmax(0, 1fr); }
-  aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: none; }
-  #center { height: 70vh; }
+  #left, #right { border: 0; border-bottom: 1px solid var(--line); }
+  #center { height: 75vh; }
+  #composer { grid-template-columns: minmax(0, 1fr) auto; }
+  #composer .modes { grid-column: 1 / 3; justify-self: start; }
+  #note-topics, #compose-hint { grid-column: 1 / 3; }
 }
 </style>
 </head>
@@ -148,100 +218,103 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11.5px; l
 <header>
   <h1>Tapestry</h1>
   <select id="mind-pick" hidden aria-label="Mind"></select>
-  <span class="mind" id="mind">opening…</span>
+  <span id="mind">opening…</span>
+  <span id="mind-path"></span>
   <span class="badge" id="mode" title="Looking never changes the mind. To change what it remembers, ask your agent.">read-only</span>
-  <button class="linkish" id="signout" hidden>Sign out</button>
+  <nav aria-label="Panels">
+    <button type="button" data-panel="knodules" aria-controls="knodules-wrap" aria-pressed="false" hidden>Knodules</button>
+    <button type="button" data-panel="changes" aria-controls="changes-wrap" aria-pressed="false" hidden>Changes</button>
+    <button type="button" data-panel="account" aria-controls="account-wrap" aria-pressed="false" hidden>Account</button>
+    <button type="button" id="signout" hidden>Sign out</button>
+  </nav>
 </header>
 <div id="notices"></div>
 <div id="signin" hidden>
   <h2>Sign in</h2>
   <p class="hint">The minds on this server open to the GitHub account that owns them.</p>
-  <a class="btn primary" href="/signin">Sign in with GitHub</a>
+  <div class="buttons"><a class="btn primary" href="/signin">Sign in with GitHub</a></div>
 </div>
 <main>
-  <aside>
-    <div id="acted" role="status"></div>
-    <h2 class="row"><span>Topics</span>
-      <span class="topic-sort"><button class="linkish" id="new-topic" hidden>New</button><button class="linkish" data-topic-sort="size">Largest</button><button class="linkish" data-topic-sort="name">A–Z</button></span></h2>
-    <input id="topic-filter" class="topic-filter" placeholder="Find a topic" hidden>
-    <label class="topic all-topics"><input type="checkbox" id="all" aria-label="Include every topic"><span class="name"><span id="all-label">All topics</span></span></label>
+  <aside id="left" aria-label="Topics">
+    <h2 class="heading"><span>Topics</span>
+      <span class="tools"><button class="linkish" id="new-topic" type="button" hidden>New</button><button class="linkish" type="button" data-topic-sort="size">Largest</button><button class="linkish" type="button" data-topic-sort="name">A–Z</button></span></h2>
+    <input id="topic-filter" type="text" aria-label="Find a topic" placeholder="Find a topic…" autocomplete="off" spellcheck="false" hidden>
+    <label class="all-topics"><input type="checkbox" id="all"><span id="all-label">All topics</span></label>
     <div id="topic-form"></div>
     <div id="topics"></div>
-    <p class="hint">Click a topic to see only it. Tick more to add them. A topic shown alone says what it holds, and shows the topics under it.</p>
+    <p class="hint">Click a topic to see only it; tick others to add them. A topic shown alone says what it holds, and shows the topics under it.</p>
     <label class="check"><input type="checkbox" id="superseded"> Show superseded memories</label>
 
     <div id="working-wrap" hidden>
-      <h2 class="row"><span>Working memory</span><span class="topic-sort"><button class="linkish" id="keep" hidden>Keep in view</button></span></h2>
+      <h2 class="heading"><span>Working memory</span><span class="tools"><button class="linkish" id="keep" type="button" hidden>Keep in view</button></span></h2>
       <div id="working-form"></div>
       <div id="working"></div>
       <p class="hint">Kept in view by the agent for the topics ticked above. Not memories: nothing here is believed or recalled.</p>
     </div>
+  </aside>
 
-    <details id="account-wrap" hidden>
-      <summary>Account</summary>
-      <div class="hint" id="account-who"></div>
-      <div id="account-minds"></div>
-      <form id="new-mind" class="row">
-        <input id="new-mind-name" placeholder="New mind's name, such as link" autocomplete="off">
-        <button class="btn" type="submit">Create</button>
-      </form>
-      <h2>History</h2>
-      <div id="account-history"></div>
-    </details>
+  <section id="center" aria-label="Memories">
+    <form id="composer">
+      <div class="modes" id="compose-modes" role="radiogroup" aria-label="What to do with it">
+        <label><input type="radio" name="mode" value="recall" checked><span>Try recall</span></label>
+        <label id="note-mode" hidden><input type="radio" name="mode" value="note"><span>Note</span></label>
+      </div>
+      <textarea id="moment" rows="1" aria-label="A moment, as you might say it to the agent" placeholder="A moment, as you might say it to the agent…"></textarea>
+      <button class="btn primary" id="compose-go" type="submit">Recall</button>
+      <input id="note-topics" type="text" aria-label="Topics for the note" placeholder="Topics, comma separated; empty for the general topic" autocomplete="off" spellcheck="false" hidden>
+      <p class="hint" id="compose-hint"></p>
+    </form>
+    <div id="acted" role="status"></div>
+    <div class="tabs" role="tablist" aria-label="View">
+      <button role="tab" id="tab-web" aria-selected="true" aria-controls="web" data-view="web">Web</button>
+      <button role="tab" id="tab-list" aria-selected="false" aria-controls="list" tabindex="-1" data-view="list">List</button>
+      <span class="summary" id="summary"></span>
+    </div>
+    <div id="web" role="tabpanel" aria-labelledby="tab-web">
+      <canvas id="canvas" aria-label="The web of memories and their associations. The list view holds the same memories."></canvas>
+      <div class="empty" id="empty" hidden></div>
+      <div id="legend"></div>
+      <div id="tip" class="says-it"></div>
+    </div>
+    <div id="list" role="tabpanel" aria-labelledby="tab-list">
+      <div class="filter"><input id="filter" type="text" aria-label="Filter these memories by their words" placeholder="Filter these memories by their words…" autocomplete="off"></div>
+      <table><thead><tr>
+        <th data-sort="id"><button type="button">#</button></th><th data-sort="content"><button type="button">Memory</button></th><th>Topics</th>
+        <th data-sort="belief"><button type="button">Belief</button></th>
+        <th data-sort="surfaced"><button type="button" title="How many times recall has brought it to an agent. Not belief.">Surfaced</button></th>
+        <th data-sort="created_at"><button type="button">Learned</button></th></tr></thead><tbody id="rows"></tbody></table>
+    </div>
+  </section>
 
-    <details id="knodules-wrap" hidden>
-      <summary>Knodules</summary>
+  <div id="right">
+    <aside id="side" aria-label="Detail"><p class="placeholder">Pick a memory to see what it says, how much it's believed and why, and where its associations lead.</p></aside>
+    <section id="knodules-wrap" aria-label="Knodules" hidden>
+      <div class="panel-head"><h2>Knodules</h2><button class="linkish" type="button" data-close>Close</button></div>
       <div id="knodules"></div>
       <div class="acts"><button class="linkish" id="import-knodule" type="button">Import a knodule…</button><button class="linkish" id="export-knodule" type="button">Export a topic…</button></div>
       <input type="file" id="knodule-file" accept=".json,application/json" hidden>
       <div id="knodule-form"></div>
       <p class="hint">A knodule is a topic published for other minds to mount. Importing a newer version of one mounted here updates it. Exporting with the file of an earlier version publishes the next version.</p>
-    </details>
-
-    <details id="changes-wrap" hidden>
-      <summary>Changes the agent made</summary>
+    </section>
+    <section id="changes-wrap" aria-label="Changes" hidden>
+      <div class="panel-head"><h2>Changes</h2><button class="linkish" type="button" data-close>Close</button></div>
+      <p class="hint" style="margin:0 0 12px">Topics described, moved or merged, memories refiled and associations made by hand, newest first. Undo one here, or ask the agent to undo everything a session changed.</p>
       <div id="changes"></div>
-      <p class="hint">Topics described, moved or merged, memories refiled and associations made by hand, newest first. Ask the agent to undo one, or everything a session changed.</p>
-    </details>
-
-    <div id="note-wrap" hidden>
-      <h2>Note</h2>
-      <form id="note">
-        <textarea id="note-text" placeholder="A fact to remember, as a standalone statement"></textarea>
-        <input id="note-topics" class="topic-filter" style="margin-top:6px" placeholder="Topics, comma separated; empty for the general topic">
-        <button class="btn primary" type="submit">Remember</button>
+    </section>
+    <section id="account-wrap" aria-label="Account" hidden>
+      <div class="panel-head"><h2>Account</h2><button class="linkish" type="button" data-close>Close</button></div>
+      <div class="hint" id="account-who" style="margin:0 0 12px"></div>
+      <div id="account-minds"></div>
+      <form id="new-mind">
+        <label class="field"><span>New mind</span><input id="new-mind-name" type="text" placeholder="link" autocomplete="off" spellcheck="false"></label>
+        <div class="buttons"><button class="btn" type="submit">Create</button></div>
       </form>
-      <p class="hint">Recorded as something you said, with today's date, as if you had told your agent.</p>
-    </div>
-
-    <h2>Try recall</h2>
-    <form id="recall">
-      <textarea id="moment" placeholder="A moment, as you might say it to the agent"></textarea>
-      <button class="btn primary" type="submit">Try recall</button>
-    </form>
-    <p class="hint">Shows what the agent would be given before that turn, searching the general topic and the topics ticked above, as if the session had opened them.</p>
-  </aside>
-
-  <section id="center">
-    <div class="tabs" role="tablist">
-      <button role="tab" aria-selected="true" data-view="web">Web</button>
-      <button role="tab" aria-selected="false" data-view="list">List</button>
-      <span class="summary" id="summary"></span>
-    </div>
-    <div id="web">
-      <canvas id="canvas"></canvas>
-      <div class="empty" id="empty" hidden></div>
-      <div id="legend"></div>
-      <div id="tip"></div>
-    </div>
-    <div id="list">
-      <div class="filter"><input id="filter" placeholder="Filter these memories by their words"></div>
-      <table><thead><tr><th data-sort="id">#</th><th data-sort="content">Memory</th><th>Topics</th><th data-sort="belief">Belief</th><th data-sort="surfaced" title="How many times recall has brought it to an agent. Not belief.">Surfaced</th><th data-sort="created_at">Learned</th></tr></thead><tbody id="rows"></tbody></table>
-    </div>
-  </section>
-
-  <aside id="side"><p class="placeholder">Pick a memory to see what it says, how much it's believed and why, and where its associations lead.</p></aside>
+      <h2>History</h2>
+      <div id="account-history"></div>
+    </section>
+  </div>
 </main>
+<p id="said" class="sr-only" aria-live="polite"></p>
 
 <script>
 "use strict";
@@ -299,14 +372,17 @@ async function act(name, args, done) {
 const topicList = (text) => text.split(",").map((t) => t.trim()).filter((t) => t && t !== "general");
 function form(where, fields, submit, label, cancel) {
   const f = h("form", { class: "act-form" }, ...fields,
-    h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, label || "Save"),
+    h("div", { class: "buttons" }, h("button", { class: "btn primary", type: "submit" }, label || "Save"),
       h("button", { class: "btn", type: "button", onclick: () => { fill(where); if (cancel) cancel(); } }, "Cancel")));
   f.addEventListener("submit", async (e) => { e.preventDefault(); if (!(await submit(f)).error) fill(where); });
   fill(where, f);
   const first = f.querySelector("textarea, input"); if (first) first.focus();
   return f;
 }
-const field = (name, attrs, value) => attrs.rows ? h("textarea", { name, ...attrs }, value || "") : h("input", { type: "text", name, value: value || "", ...attrs });
+function field(name, { label, note, ...attrs }, value) {
+  const control = attrs.rows ? h("textarea", { name, ...attrs }, value || "") : h("input", { type: "text", name, value: value || "", autocomplete: "off", ...attrs });
+  return h("label", { class: "field" }, h("span", {}, label, note ? h("small", {}, ` ${note}`) : null), control);
+}
 
 const store = {
   get(k, d) { try { const v = localStorage.getItem("tapestry." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -337,12 +413,14 @@ async function loadStatus() {
   const s = await api("/api/status");
   MIND = s.minds.length ? s.mind : "";
   state.canChange = s.can_change;
-  $("#mind").textContent = s.path ? `${s.mind} · ${s.path}` : (s.minds.length > 1 ? "" : s.mind);
+  $("#mind").textContent = s.minds.length > 1 ? "" : s.mind;
+  $("#mind-path").textContent = s.path || ""; $("#mind-path").title = s.path || "";
   $("#mind-pick").hidden = s.minds.length < 2;
   fill($("#mind-pick"), s.minds.map((n) => h("option", { value: n, selected: n === s.mind ? "" : null }, n)));
   $("#mode").textContent = s.can_change ? "owner" : "read-only";
   $("#mode").title = s.can_change ? "Looking never changes the mind. What you change here is recorded as from you." : $("#mode").title;
-  $("#note-wrap").hidden = $("#new-topic").hidden = $("#keep").hidden = !s.can_change;
+  $("#note-mode").hidden = $("#new-topic").hidden = $("#keep").hidden = !s.can_change;
+  if (!s.can_change) compose("recall");
   document.title = `${s.mind} · Tapestry`;
   state.topics = s.topics;
   const known = new Set(s.topics.map((t) => t.name));
@@ -391,17 +469,15 @@ function renderTopics() {
   document.querySelectorAll("[data-topic-sort]").forEach((b) => b.classList.toggle("cur", b.dataset.topicSort === state.topicSort));
   fill($("#topics"), rows.length ? rows.map(([t, depth]) => h("div", {
       class: `topic${covered(t.name) ? " on" : ""}${t.memories ? "" : " empty-topic"}`,
-      style: depth ? `margin-left:${depth * 14}px` : null,
-      title: `${t.name}: ${t.description || "No description"}${t.knodule ? ` (knodule ${t.knodule})` : ""}`,
-      onclick: (e) => {
-        if (e.target.tagName === "INPUT") return;
-        if (e.metaKey || e.ctrlKey || e.shiftKey) { e.preventDefault(); toggle(t.name); } else pick([t.name]);
-      } },
+      style: depth ? `margin-left:${depth * 14}px` : null },
     h("input", { type: "checkbox", "aria-label": `Include ${t.name}`, checked: covered(t.name) ? "" : null,
                  disabled: covered(t.name) && !state.picked.has(t.name) ? "" : null, onchange: () => toggle(t.name) }),
-    h("span", { class: "name" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }),
+    h("button", { class: "name", type: "button", "aria-pressed": String(t.name === only),
+                  title: `Show only ${t.name}: ${t.description || "No description"}${t.knodule ? ` (knodule ${t.knodule})` : ""}`,
+                  onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) toggle(t.name); else pick([t.name]); } },
+      h("span", { class: "dot", style: `background:${topicColor(t.name)}` }),
       h("span", { class: "tname" }, q || !depth ? t.name : t.name.slice(above(t.name).length + 1)),
-      t.knodule ? h("span", { class: "badge", title: `Knodule ${t.knodule}` }, "knodule") : null),
+      t.knodule ? h("span", { class: "badge" }, "knodule") : null),
     h("span", { class: "count" }, t.memories.toLocaleString()),
     // Square root, so a topic of a few memories still shows beside one of a thousand.
     h("span", { class: "size" }, h("i", { style: `width:${t.memories ? Math.max(2, 100 * Math.sqrt(t.memories / most)) : 0}%;background:${topicColor(t.name)}` })),
@@ -412,9 +488,8 @@ function renderTopics() {
 
 function describeTopic(t) {
   const where = $("#topic-form");
-  form(where, [h("div", { class: "hint" }, t ? `What ${t.name} holds, in one line` : "A new topic: its name, and what it will hold"),
-      t ? null : field("name", { placeholder: "name, or parent/name" }),
-      field("description", { placeholder: "What it holds" }, t ? t.description : "")],
+  form(where, [t ? null : field("name", { label: "Name", note: "parent/name puts it under another", spellcheck: "false" }),
+      field("description", { label: t ? `What ${t.name} holds` : "What it will hold", note: "in one line" }, t ? t.description : "")],
     (f) => act("tapestry_topics", { action: "describe", topic: t ? t.name : f.elements.name.value, description: f.elements.description.value },
       () => t ? `Described ${t.name}.` : `Made the topic ${f.elements.name.value}.`));
 }
@@ -428,10 +503,11 @@ function toggle(name) {
 async function loadChanges() {
   let r;
   try { r = await api("/api/changes"); } catch (e) { return; }
-  $("#changes-wrap").hidden = !r.changes.length;
-  fill($("#changes"), r.changes.map((c) => h("div", { class: `working${c.stands ? "" : " undone"}` },
-    h("div", { class: "meta" }, `#${c.change} · ${c.ago}${c.session ? ` · session ${c.session.slice(0, 8)}` : ""}${c.by === "user" ? " · by you" : ""}${c.stands ? "" : " · undone"}`,
-      state.canChange && c.stands ? h("button", { class: "linkish", style: "margin-left:auto", onclick: () => act("tapestry_changes", { action: "undo", change: c.change, reason: "undone in the viewer" }, () => `Undid change #${c.change}.`) }, "Undo") : null),
+  $('[data-panel="changes"]').hidden = !r.changes.length;
+  fill($("#changes"), r.changes.map((c) => h("div", { class: `kept${c.stands ? "" : " undone"}` },
+    h("div", { class: "meta" }, h("span", {}, `#${c.change}`), h("span", {}, c.ago), c.session ? h("span", {}, `session ${c.session.slice(0, 8)}`) : null,
+      c.by === "user" ? h("span", {}, "by you") : null, c.stands ? null : h("span", {}, "undone"),
+      state.canChange && c.stands ? h("span", { class: "tools" }, h("button", { class: "linkish", type: "button", onclick: () => act("tapestry_changes", { action: "undo", change: c.change, reason: "undone in the viewer" }, () => `Undid change #${c.change}.`) }, "Undo")) : null),
     h("div", { class: "says" }, c.did + (c.reason ? `\n${c.reason}` : "")))));
 }
 
@@ -443,19 +519,20 @@ async function loadMemories() {
   } catch (e) { return showEmpty(`The mind couldn't be read: ${e.message}`, true); }
   state.memories = r.memories; state.byId = new Map(r.memories.map((m) => [m.id, m])); state.links = r.associations;
   const n = r.memories.length, a = r.associations.length;
-  $("#summary").textContent = `${n} ${n === 1 ? "memory" : "memories"} · ${a} ${a === 1 ? "association" : "associations"}`
-    + (r.leading_elsewhere ? ` · ${r.leading_elsewhere} more lead into topics not shown` : "");
+  $("#summary").textContent = `${plural(n, "memory", "memories")}, ${plural(a, "association", "associations")}`
+    + (r.leading_elsewhere ? `; ${r.leading_elsewhere.toLocaleString()} more lead into topics not shown` : "");
   graph.set(r.memories, r.associations);
   renderList();
   const kept = r.working || [];
   $("#working-wrap").hidden = !kept.length && !state.canChange;
-  fill($("#working"), kept.map((w) => h("div", { class: "working" },
-    h("div", { class: "meta" }, h("span", { class: "dot", style: `background:${topicColor(w.topic)}` }),
-      `${w.topic} · written ${w.written}${w.until ? ` · ends ${new Date(w.until * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : ""}`,
-      state.canChange ? h("span", { style: "margin-left:auto; display:flex; gap:8px" },
-        h("button", { class: "linkish", onclick: () => form($("#working-form"), [field("content", { rows: 3 }, w.content), field("until", { placeholder: "Ends: a day (2026-12-01), a time, or never; empty keeps its end" })],
+  fill($("#working"), kept.map((w) => h("div", { class: "kept" },
+    h("div", { class: "meta" }, h("span", { class: "dot", style: `background:${topicColor(w.topic)}` }), h("span", {}, w.topic), h("span", {}, `written ${w.written}`),
+      w.until ? h("span", {}, `ends ${stamp(w.until)}`) : null,
+      state.canChange ? h("span", { class: "tools" },
+        h("button", { class: "linkish", type: "button", onclick: () => form($("#working-form"), [field("content", { label: "What to keep in view", rows: 3 }, w.content),
+            field("until", { label: "Ends", note: "a day such as 2026-12-01, a time, or never; empty keeps its end" })],
           (f) => act("tapestry_working", { action: "rewrite", id: `w${w.id}`, content: f.elements.content.value, until: f.elements.until.value }, () => "Rewritten.")) }, "Rewrite"),
-        h("button", { class: "linkish", onclick: () => act("tapestry_working", { action: "remove", id: `w${w.id}` }, () => "Removed from view.") }, "Remove")) : null),
+        h("button", { class: "linkish", type: "button", onclick: () => act("tapestry_working", { action: "remove", id: `w${w.id}` }, () => "Removed from view.") }, "Remove")) : null),
     h("div", { class: "says" }, w.content))));
   if (!state.picked.size) showEmpty("Pick a topic to see its memories.");
   else if (!n) showEmpty("No memories in these topics.");
@@ -488,19 +565,21 @@ const graph = (() => {
     const shown = new Set(nodes.map((n) => n.id));
     for (const n of nodes) remembered.set(n.id, { x: n.x, y: n.y });
     const inflow = new Map();
-    for (const l of links) inflow.set(l.to, (inflow.get(l.to) || 0) + l.strength);
+    for (const l of links) for (const id of l.between) inflow.set(id, (inflow.get(id) || 0) + l.strength);
     nodes = memories.map((m, i) => {
       const was = remembered.get(m.id), a = i * 2.39996, d = 14 * Math.sqrt(i + 1);
       return { id: m.id, m, x: was ? was.x : Math.cos(a) * d, y: was ? was.y : Math.sin(a) * d, vx: 0, vy: 0,
                r: 4.5 + 3 * Math.sqrt(inflow.get(m.id) || 0), fixed: false };
     });
     byId = new Map(nodes.map((n) => [n.id, n]));
-    edges = links.filter((l) => byId.has(l.from) && byId.has(l.to)).map((l) => ({ s: byId.get(l.from), t: byId.get(l.to), w: l.strength }));
+    edges = links.filter((l) => l.between.every((id) => byId.has(id))).map((l) => ({ s: byId.get(l.between[0]), t: byId.get(l.between[1]), w: l.strength }));
     extra = [];
     for (const m of memories) {
       if (m.superseded_by && byId.has(m.superseded_by)) extra.push({ s: byId.get(m.id), t: byId.get(m.superseded_by), kind: "super" });
       for (const c of m.conflicts || []) if (c > m.id && byId.has(c)) extra.push({ s: byId.get(m.id), t: byId.get(c), kind: "conflict" });
     }
+    for (const n of nodes) n.degree = 0;
+    for (const e of [...edges, ...extra]) { e.s.degree++; e.t.degree++; }
     if (nodes.length !== shown.size || nodes.some((n) => !shown.has(n.id))) { fit(true); refit = true; }
     heat(1);
   }
@@ -556,11 +635,14 @@ const graph = (() => {
         n.vx += x / d * f; n.vy += y / d * f;
       }
     }
+    // Past a few associations a memory's pulls, added up, overshoot within a tick and throw the web
+    // apart, so each pull weakens with the associations at its ends, and moves the end with fewer more.
     for (const e of [...edges, ...extra]) {
-      const x = e.t.x - e.s.x, y = e.t.y - e.s.y, d = Math.sqrt(x * x + y * y) || 1;
-      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.04 + 0.1 * e.w) * alpha;
+      const x = e.t.x + e.t.vx - e.s.x - e.s.vx, y = e.t.y + e.t.vy - e.s.y - e.s.vy, d = Math.sqrt(x * x + y * y) || 1;
+      const ds = e.s.degree, dt = e.t.degree, share = 2 * dt / (ds + dt);
+      const want = e.kind ? 50 : 30 + 30 * (1 - e.w), k = (e.kind ? 0.05 : 0.08 + 0.2 * e.w) * Math.min(1, 8 / Math.min(ds, dt)) * alpha;
       const f = (d - want) * k / d;
-      e.s.vx += x * f; e.s.vy += y * f; e.t.vx -= x * f; e.t.vy -= y * f;
+      e.s.vx += x * f * share; e.s.vy += y * f * share; e.t.vx -= x * f * (2 - share); e.t.vy -= y * f * (2 - share);
     }
     for (const n of nodes) {
       n.vx -= n.x * 0.03 * alpha; n.vy -= n.y * 0.03 * alpha;
@@ -609,9 +691,9 @@ const graph = (() => {
     const dimmed = (id) => (sel != null && id !== sel && !near.has(id)) || (state.lit.size && !state.lit.has(id) && id !== sel);
     for (const e of edges) {
       const [ax, ay] = toScreen(e.s), [bx, by] = toScreen(e.t), on = sel != null && (e.s.id === sel || e.t.id === sel);
-      const a = (on ? 0.85 : 0.18 + 0.5 * e.w) * (dimmed(e.s.id) && dimmed(e.t.id) ? 0.25 : 1);
+      const a = (on ? 0.95 : Math.min(1, 0.33 + 0.6 * e.w)) * (dimmed(e.s.id) && dimmed(e.t.id) ? 0.25 : 1);
       ctx.strokeStyle = `rgba(${edgeRGB},${a})`; ctx.lineWidth = (0.6 + 2.6 * e.w) * (on ? 1.4 : 1);
-      arrow(ax, ay, bx, by, e.t.r * view.k, true);
+      segment(ax, ay, bx, by, e.s.r * view.k, e.t.r * view.k);
     }
     for (const e of extra) {
       const [ax, ay] = toScreen(e.s), [bx, by] = toScreen(e.t);
@@ -630,10 +712,16 @@ const graph = (() => {
       const lit = state.lit.get(n.id);
       if (n.id === sel || lit) {
         ctx.beginPath(); ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
-        ctx.strokeStyle = n.id === sel ? css("--ring") : css("--accent"); ctx.lineWidth = n.id === sel || lit === "highlight" ? 2.6 : 1.2;
+        ctx.strokeStyle = n.id === sel ? css("--ring") : css("--lit"); ctx.lineWidth = n.id === sel || lit === "highlight" ? 2.6 : 1.2;
         ctx.setLineDash(lit === "association" ? [3, 2] : []); ctx.stroke(); ctx.setLineDash([]);
       }
     }
+  }
+
+  function segment(ax, ay, bx, by, ra, rb) {
+    const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    if (d <= ra + rb) return;
+    ctx.beginPath(); ctx.moveTo(ax + ux * ra, ay + uy * ra); ctx.lineTo(bx - ux * rb, by - uy * rb); ctx.stroke();
   }
 
   function arrow(ax, ay, bx, by, rt, head) {
@@ -675,7 +763,7 @@ const graph = (() => {
     const n = at(e.offsetX, e.offsetY);
     canvas.style.cursor = n ? "pointer" : "";
     if (!n) { tip.style.display = "none"; return; }
-    tip.replaceChildren(h("div", { style: "color:var(--muted);margin-bottom:2px" }, `#${n.id} · ${n.m.topics.join(", ")}`),
+    tip.replaceChildren(h("div", { class: "meta" }, `#${n.id}, in ${n.m.topics.join(", ")}`),
       n.m.content.length > 220 ? n.m.content.slice(0, 220) + "…" : n.m.content);
     tip.style.display = "block";
     const tx = Math.min(e.offsetX + 14, W - 330), ty = Math.min(e.offsetY + 14, H - tip.offsetHeight - 8);
@@ -703,8 +791,8 @@ function legend() {
     .map((t) => h("div", { class: "row" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }), t.name));
   fill($("#legend"), ...topicRows,
     h("div", { style: "margin-top:4px" }, "Fainter: less believed. Dashed ring: superseded."),
-    h("div", {}, "Arrow: an association, thicker when stronger. Red line: a conflict."),
-    state.lit.size ? h("div", { style: "margin-top:4px;color:var(--accent)" }, "Recall: thick ring, a highlight; thin ring, another match; dotted ring, brought to mind by an association.") : null);
+    h("div", {}, "Line: an association, thicker when stronger. Red line: a conflict."),
+    state.lit.size ? h("div", { style: "margin-top:4px" }, "Recall: thick grey ring, a highlight; thin ring, another match; dotted ring, brought to mind by an association.") : null);
 }
 
 // -- the list ---------------------------------------------------------------------
@@ -713,7 +801,10 @@ function renderList() {
   const val = (m) => key === "belief" ? (m.belief ? m.belief.p : -1) : m[key];
   const rows = state.memories.filter((m) => !q || m.content.toLowerCase().includes(q))
     .sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0) * dir);
-  $("#rows").replaceChildren(...rows.map((m) => h("tr", { class: `mem${m.superseded_by || m.withdrawn ? " superseded" : ""}${m.id === state.selected ? " sel" : ""}`, onclick: () => select(m.id) },
+  document.querySelectorAll("th[data-sort]").forEach((th) => th.dataset.sort === key ? th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending") : th.removeAttribute("aria-sort"));
+  $("#rows").replaceChildren(...rows.map((m) => h("tr", { class: `mem${m.superseded_by || m.withdrawn ? " superseded" : ""}${m.id === state.selected ? " sel" : ""}`,
+      tabindex: "0", "aria-selected": String(m.id === state.selected), onclick: () => select(m.id),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m.id); } } },
     h("td", { class: "id" }, `#${m.id}`),
     h("td", {}, h("div", { class: "content" }, m.content), m.superseded_by ? h("div", { class: "hint" }, `superseded by #${m.superseded_by}`) : null,
       m.withdrawn ? h("div", { class: "hint" }, "withdrawn: no source says it any more") : null,
@@ -736,38 +827,40 @@ async function select(id) {
   try { history.replaceState(null, "", id == null ? location.pathname + location.search : `#m${id}`); } catch {}
   graph.draw(); renderList();
   if (id == null) return;
+  showPanel(null);
   const side = $("#side");
   let m;
   try { m = await api(`/api/memory/${id}`); } catch (e) { fill(side, h("p", { class: "err" }, e.message)); return; }
   if (state.selected !== id) return;
   if (m.error) return fill(side, h("p", { class: "err" }, m.error));
-  if (m.forgotten) return fill(side, h("h2", {}, `#${id}`), h("p", { class: "placeholder" }, "This memory was forgotten. Nothing is left of what it said."));
-  const strength = (s) => h("span", { title: "Association strength: how strongly one brings the other to mind. Not belief." },
+  if (m.forgotten) return fill(side, h("div", { class: "panel-head" }, h("h2", {}, `Memory #${id}`)), h("p", { class: "placeholder" }, "This memory was forgotten. Nothing is left of what it said."));
+  const strength = (s) => h("span", { title: "Association strength: how strongly either brings the other to mind. Not belief." },
     h("span", { class: "bar", style: `width:${Math.round(6 + 40 * s)}px` }), `strength ${s.toFixed(2)}`);
   const section = (title, items) => items.length ? [h("h2", {}, title), ...items] : [];
-  fill(side, 
-    h("button", { class: "linkish close", onclick: () => { select(null); fill(side, h("p", { class: "placeholder" }, "Pick a memory to see it.")); } }, "Close"),
-    h("h2", {}, `Memory #${m.id}`),
+  const fact = (term, ...said) => [h("dt", {}, term), h("dd", {}, ...said)];
+  fill(side,
+    h("div", { class: "panel-head" }, h("h2", {}, `Memory #${m.id}`),
+      h("button", { class: "linkish", type: "button", onclick: () => { select(null); fill(side, h("p", { class: "placeholder" }, "Pick a memory to see it.")); } }, "Close")),
     h("div", {}, chips(m.topics)),
     h("div", { class: "content-big" }, m.content),
     state.canChange ? memoryActs(m) : null,
     m.superseded_by ? h("div", { class: "status old" }, "Superseded. It is kept in history and never recalled as current.") : null,
     m.withdrawn ? h("div", { class: "status old" }, "Withdrawn: no source says it any more. It is kept in history and never recalled as current.") : null,
     m.conflicts.length ? h("div", { class: "status conflict" }, `In conflict with ${m.conflicts.map((c) => "#" + c.id).join(", ")}. Recall shows them together.`) : null,
-    h("div", { class: "label" }, h("span", {}, "Belief"), h("span", {}, beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null)),
-    h("div", { class: "label" }, h("span", {}, "Learned"), h("span", {}, m.learned)),
-    h("div", { class: "label" }, h("span", {}, "Surfaced"), h("span", { title: "How many times recall has brought it to an agent: as a highlight before a prompt, or in the agent's own lookup. Not belief." },
-      m.surfaced ? `${m.surfaced.toLocaleString()} ${m.surfaced === 1 ? "time" : "times"}, last ${m.surfaced_last}` : "never")),
-    m.volatility ? h("div", { class: "label" }, h("span", {}, "Changes"), h("span", {}, m.volatility)) : null,
-    m.knodule ? h("div", { class: "label" }, h("span", {}, "Knodule"), h("span", {}, m.knodule)) : null,
+    h("dl", { class: "facts" },
+      fact("Belief", beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null),
+      fact("Learned", m.learned),
+      fact("Surfaced", h("span", { title: "How many times recall has brought it to an agent: as a highlight before a prompt, or in the agent's own lookup. Not belief." },
+        m.surfaced ? `${plural(m.surfaced, "time", "times")}, last ${m.surfaced_last}` : "never")),
+      m.volatility ? fact("Changes", m.volatility) : null,
+      m.knodule ? fact("Knodule", m.knodule) : null),
     ...section("Superseded by", m.superseded_by ? [ref(m.superseded_by)] : []),
     ...section("Supersedes", m.supersedes.map((x) => ref(x))),
     ...section("Conflicts with", m.conflicts.map((x) => ref(x))),
-    ...section("Brings to mind", m.leads_to.map((x) => ref(x, strength(x.strength)))),
-    ...section("Brought to mind by", m.led_from.map((x) => ref(x, strength(x.strength)))),
+    ...section("Associated with", m.associated.map((x) => ref(x, strength(x.strength)))),
     h("h2", {}, "Evidence"),
-    ...m.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: "k" }, e.kind), h("span", {}, e.source + (e.note ? ` · ${e.note}` : "")),
-      h("span", { class: "when" }, `${e.ago} · ${e.when}`))),
+    ...m.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: "k" }, e.kind), h("span", {}, e.source + (e.note ? `, ${e.note}` : "")),
+      h("span", { class: "when" }, `${e.ago}, ${e.when}`))),
     ...section("Where it came from", m.came_from.map((w) => h("blockquote", {}, h("cite", {}, `${w.source}, ${w.when}`), w.text))));
   side.scrollTop = 0;
   if (graph.has(id) && state.view === "web") graph.draw();
@@ -777,21 +870,23 @@ function memoryActs(m) {
   const where = h("div");
   const current = !m.superseded_by && !m.withdrawn;
   const buttons = h("div", { class: "acts" },
-    current ? h("button", { class: "linkish", onclick: () => form(where, [h("div", { class: "hint" }, "What is true now. This memory stops being recalled; its history stays."), field("content", { rows: 3 }, m.content)],
+    current ? h("button", { class: "linkish", type: "button", onclick: () => form(where, [field("content", { label: "What is true now", rows: 3 }, m.content),
+        h("p", { class: "hint" }, "This memory stops being recalled; its history stays.")],
       (f) => act("tapestry_note", { content: f.elements.content.value, topics: m.topics.filter((t) => t !== "general"), supersedes: m.id },
-        (r) => `Corrected: #${r.saved} supersedes #${m.id}.`).then((r) => { if (!r.error) select(r.saved); return r; })) }, "Correct") : null,
-    h("button", { class: "linkish", onclick: () => form(where, [h("div", { class: "hint" }, "Its topics, comma separated; empty for the general topic"), field("topics", {}, m.topics.filter((t) => t !== "general").join(", "))],
+        (r) => `Corrected: #${r.saved} supersedes #${m.id}.`).then((r) => { if (!r.error) select(r.saved); return r; }), "Correct") }, "Correct") : null,
+    h("button", { class: "linkish", type: "button", onclick: () => form(where, [field("topics", { label: "Topics", note: "comma separated; empty for the general topic", spellcheck: "false" }, m.topics.filter((t) => t !== "general").join(", "))],
       (f) => {
         const now = new Set(m.topics.filter((t) => t !== "general")), next = new Set(topicList(f.elements.topics.value));
         const add = [...next].filter((t) => !now.has(t)), remove = [...now].filter((t) => !next.has(t));
         if (!add.length && !remove.length) return { error: "nothing to change" };
         return act("tapestry_file", { memories: [m.id], add, remove, reason: "filed in the viewer" }, () => `Filed #${m.id}.`).then((r) => { if (!r.error) select(m.id); return r; });
-      }) }, "File"),
-    h("button", { class: "linkish", onclick: () => form(where, [field("other", { placeholder: "The other memory's #number" }), field("reason", { placeholder: "Why they belong together (or don't)" }),
-        h("label", { class: "check" }, h("select", { name: "how" }, h("option", {}, "link"), h("option", {}, "strengthen"), h("option", {}, "weaken")))],
+      }, "File") }, "File"),
+    h("button", { class: "linkish", type: "button", onclick: () => form(where, [field("other", { label: "The other memory", placeholder: "#123", inputmode: "numeric" }),
+        h("label", { class: "field" }, h("span", {}, "How"), h("select", { name: "how" }, h("option", {}, "link"), h("option", {}, "strengthen"), h("option", {}, "weaken"))),
+        field("reason", { label: "Why", note: "they belong together, or don't" })],
       (f) => act("tapestry_associate", { memories: [m.id, f.elements.other.value.replace("#", "").trim()], how: f.elements.how.value, reason: f.elements.reason.value },
-        () => `Associated #${m.id} and #${f.elements.other.value.replace("#", "").trim()}.`).then((r) => { if (!r.error) select(m.id); return r; })) }, "Link"),
-    h("button", { class: "linkish", style: "color:var(--bad)", onclick: async () => {
+        () => `Associated #${m.id} and #${f.elements.other.value.replace("#", "").trim()}.`).then((r) => { if (!r.error) select(m.id); return r; }), "Link") }, "Link"),
+    h("button", { class: "linkish danger", type: "button", onclick: async () => {
       let r;
       try { r = await api("/api/act", { name: "tapestry_forget", arguments: { memory: m.id } }); } catch (e) { r = { error: e.message }; }
       if (r.error) { $("#acted").className = "err"; $("#acted").textContent = `Not changed: ${r.error}`; return; }
@@ -799,29 +894,49 @@ function memoryActs(m) {
         h("div", {}, `Forget #${m.id} completely? It can't be undone.`),
         h("div", { class: "hint" }, `Its evidence and associations go with it${r.would_also_forget ? `, and ${r.would_also_forget} ${r.would_also_forget === 1 ? "memory" : "memories"} inferred only from it` : ""}.`
           + (r.would_become_current_again && r.would_become_current_again.length ? ` ${r.would_become_current_again.map((i) => "#" + i).join(", ")} would become current again.` : "")),
-        h("div", { class: "row" },
-          h("button", { class: "btn danger", onclick: async () => {
+        h("div", { class: "buttons" },
+          h("button", { class: "btn danger", type: "button", onclick: async () => {
             const done = await act("tapestry_forget", { memory: m.id, confirmed: true }, (x) => `Forgot ${x.memories} ${x.memories === 1 ? "memory" : "memories"}.`);
             if (!done.error) { select(null); fill($("#side"), h("p", { class: "placeholder" }, "Forgotten. Nothing is left of what it said.")); }
           } }, "Forget it"),
-          h("button", { class: "btn", onclick: () => fill(where) }, "Keep it"))));
+          h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Keep it"))));
     } }, "Forget"));
   return h("div", {}, buttons, where);
 }
 
-$("#note").addEventListener("submit", async (e) => {
+const MODES = {
+  recall: { go: "Recall", label: "A moment, as you might say it to the agent",
+            hint: "What the agent would be given before that turn, searching the topics ticked." },
+  note: { go: "Remember", label: "A fact to remember, as a standalone statement",
+          hint: "Recorded as something you said today, as if you had told your agent." },
+};
+function compose(mode) {
+  state.compose = mode;
+  const m = MODES[mode];
+  document.querySelector(`#composer input[value="${mode}"]`).checked = true;
+  $("#moment").setAttribute("aria-label", m.label); $("#moment").placeholder = m.label + "…";
+  $("#compose-go").textContent = m.go; $("#compose-hint").textContent = m.hint;
+  $("#note-topics").hidden = mode !== "note";
+}
+document.querySelectorAll('#composer input[name="mode"]').forEach((r) => r.addEventListener("change", () => { compose(r.value); $("#moment").focus(); }));
+$("#moment").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight + 2}px`; });
+$("#moment").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#composer").requestSubmit(); }
+});
+$("#composer").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const content = $("#note-text").value.trim();
-  if (!content) return;
-  const r = await act("tapestry_note", { content, topics: topicList($("#note-topics").value) }, (x) => `Remembered as #${x.saved}, in ${x.topics.join(", ")}.`);
-  if (!r.error) { $("#note-text").value = ""; select(r.saved); }
+  const text = $("#moment").value.trim();
+  if (!text) return;
+  if (state.compose === "recall") return recall(text);
+  const r = await act("tapestry_note", { content: text, topics: topicList($("#note-topics").value) }, (x) => `Remembered as #${x.saved}, in ${x.topics.join(", ")}.`);
+  if (!r.error) { $("#moment").value = ""; $("#moment").style.height = ""; select(r.saved); }
 });
 $("#new-topic").addEventListener("click", () => describeTopic(null));
 $("#keep").addEventListener("click", () => form($("#working-form"),
-  [field("content", { rows: 3, placeholder: "What to keep in view, such as where a piece of work was left" }),
-   field("topic", { placeholder: "Topic; empty for every session" }, [...state.picked].filter((t) => t !== "general").length === 1 ? [...state.picked].find((t) => t !== "general") : ""),
-   field("until", { placeholder: "Ends: a day (2026-12-01) or a time; empty for no end" })],
-  (f) => act("tapestry_working", { action: "write", content: f.elements.content.value, topic: f.elements.topic.value, until: f.elements.until.value }, () => "Kept in view.")));
+  [field("content", { label: "What to keep in view", note: "such as where a piece of work was left", rows: 3 }),
+   field("topic", { label: "Topic", note: "empty for every session", spellcheck: "false" }, [...state.picked].filter((t) => t !== "general").length === 1 ? [...state.picked].find((t) => t !== "general") : ""),
+   field("until", { label: "Ends", note: "a day such as 2026-12-01, or a time; empty for no end" })],
+  (f) => act("tapestry_working", { action: "write", content: f.elements.content.value, topic: f.elements.topic.value, until: f.elements.until.value }, () => "Kept in view."), "Keep in view"));
 $("#mind-pick").addEventListener("change", (e) => {
   MIND = e.target.value; store.set("picked", null); state.picked = new Set(); select(null);
   fill($("#side"), h("p", { class: "placeholder" }, "Pick a memory to see it."));
@@ -832,14 +947,27 @@ $("#signout").addEventListener("click", async () => {
   location.reload();
 });
 
+// -- panels ------------------------------------------------------------------------
+function showPanel(name) {
+  state.panel = name;
+  document.querySelectorAll("[data-panel]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.panel === name));
+    $(`#${b.dataset.panel}-wrap`).hidden = b.dataset.panel !== name;
+  });
+  $("#side").hidden = name != null;
+}
+document.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => showPanel(state.panel === b.dataset.panel ? null : b.dataset.panel)));
+document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => showPanel(null)));
+
 // -- knodules (only where the viewer was given the owner's rights) --------------------
 // A knodule's file goes with the page both ways, so nothing is read from or written to the
 // machine serving the viewer.
 function renderKnodules() {
-  $("#knodules-wrap").hidden = !state.canChange;
+  $('[data-panel="knodules"]').hidden = !state.canChange;
   const mounted = state.topics.filter((t) => t.knodule);
-  fill($("#knodules"), mounted.length ? mounted.map((t) => h("div", { class: "working" },
-      h("div", { class: "meta" }, t.name, h("button", { class: "linkish", style: "margin-left:auto", type: "button", onclick: chooseKnodule }, "Update from a file…")),
+  fill($("#knodules"), mounted.length ? mounted.map((t) => h("div", { class: "kept" },
+      h("div", { class: "meta" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }), h("span", {}, t.name),
+        h("span", { class: "tools" }, h("button", { class: "linkish", type: "button", onclick: chooseKnodule }, "Update from a file…"))),
       h("div", { class: "says" }, t.knodule)))
     : h("p", { class: "hint" }, "No knodule is mounted in this mind."));
 }
@@ -872,13 +1000,13 @@ $("#knodule-file").addEventListener("change", async (e) => {
   let k, r;
   try { k = await readJson(file); r = await api("/api/act", { name: "tapestry_knodule", arguments: { action: "mount", knodule: k } }); }
   catch (err) { r = { error: err.message }; }
-  if (r.error) return fill(where, h("div", { class: "act-form" }, h("div", { class: "err" }, `Not mounted: ${r.error}`), close));
-  if (!r.name) return fill(where, h("div", { class: "act-form" }, h("div", {}, r.note || "Nothing to change."), close));
+  if (r.error) return fill(where, h("div", { class: "act-form" }, h("div", { class: "err" }, `Not mounted: ${r.error}`), h("div", { class: "buttons" }, close)));
+  if (!r.name) return fill(where, h("div", { class: "act-form" }, h("div", {}, r.note || "Nothing to change."), h("div", { class: "buttons" }, close)));
   const facts = (k.memories || []).map((m) => m.content);
   fill(where, h("div", { class: "act-form" },
     h("div", {}, h("b", {}, `${r.name} v${r.version}`), r.was ? ` updates v${r.was}, mounted now` : ""),
     h("div", { class: "hint" }, `Published by ${r.publisher}.`),
-    r.description ? h("div", { class: "says", style: "margin-top:6px" }, r.description) : null,
+    r.description ? h("p", { style: "margin:8px 0 0" }, r.description) : null,
     h("div", { class: "hint" }, `${plural(r.memories, "memory", "memories")}, into the topic ${r.topic}: `
       + `${r.adds.toLocaleString()} new, ${r.confirms.toLocaleString()} already held, ${r.replaces.toLocaleString()} replacing earlier ones.`
       + (r.keeps_as_your_own ? ` ${plural(r.keeps_as_your_own, "memory it no longer holds stays", "memories it no longer holds stay")} as your own.` : "")
@@ -886,7 +1014,7 @@ $("#knodule-file").addEventListener("change", async (e) => {
     r.would_forget ? [h("div", { class: "err", style: "margin-top:6px" }, `It would forget ${plural(r.would_forget.length, "memory", "memories")} that nothing else supports:`),
                       h("ol", { class: "knodule-says" }, r.would_forget.map((m) => h("li", {}, m)))] : null,
     facts.length ? says(facts, `Preview its ${plural(facts.length, "memory", "memories")}`) : null,
-    h("div", { class: "row" },
+    h("div", { class: "buttons" },
       h("button", { class: "btn primary", type: "button", onclick: async () => {
         const done = await act("tapestry_knodule", { action: "mount", knodule: k, confirmed: true },
           (x) => `Mounted ${x.name} v${x.version} in ${x.topic}.`);
@@ -902,13 +1030,12 @@ $("#export-knodule").addEventListener("click", () => {
   const only = state.picked.size === 1 ? [...state.picked][0] : "";
   let follows = null;
   const f = h("form", { class: "act-form" }, h("div", { class: "hint" }, "Publish a topic, and the topics under it, as a knodule file. You see every memory that would go first."),
-      h("select", { name: "topic", "aria-label": "Topic" }, own.map((t) => h("option", { value: t.name, selected: t.name === only ? "" : null }, t.name))),
-      field("publisher", { placeholder: "Publisher, as the knodule will say" }, store.get("publisher", state.login || "")),
-      field("name", { placeholder: "Name; empty for the topic's" }),
-      h("div", { class: "hint" }, "For a new version, the file of the version it follows:"),
-      h("input", { type: "file", accept: ".json,application/json", "aria-label": "Earlier version",
-                   onchange: (e) => { follows = e.target.files[0] || null; } }),
-      h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Show what would go"),
+      h("label", { class: "field" }, h("span", {}, "Topic"), h("select", { name: "topic" }, own.map((t) => h("option", { value: t.name, selected: t.name === only ? "" : null }, t.name)))),
+      field("publisher", { label: "Publisher", note: "as the knodule will say" }, store.get("publisher", state.login || "")),
+      field("name", { label: "Name", note: "empty for the topic's", spellcheck: "false" }),
+      h("label", { class: "field" }, h("span", {}, "Earlier version", h("small", {}, " for a new version, the file of the one it follows")),
+        h("input", { type: "file", accept: ".json,application/json", onchange: (e) => { follows = e.target.files[0] || null; } })),
+      h("div", { class: "buttons" }, h("button", { class: "btn primary", type: "submit" }, "Show what would go"),
         h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Cancel")));
   fill(where, f);
   f.addEventListener("submit", async (e) => {
@@ -925,12 +1052,12 @@ $("#export-knodule").addEventListener("click", () => {
     const close = h("button", { class: "btn", type: "button", onclick: () => fill(where) }, "Cancel");
     fill(where, h("div", { class: "act-form" },
       h("div", {}, h("b", {}, `${r.name} v${r.version}`), ` from ${args.topic}, published by ${r.publisher}`),
-      r.description ? h("div", { class: "says", style: "margin-top:6px" }, r.description) : null,
+      r.description ? h("p", { style: "margin:8px 0 0" }, r.description) : null,
       h("div", { class: "hint" }, `Topics: ${r.topics.join(", ")}.`
         + (r.left_out_from_other_knodules ? ` ${plural(r.left_out_from_other_knodules, "memory mounted from another knodule is", "memories mounted from other knodules are")} left out.` : "")),
-      h("div", { style: "margin-top:6px" }, `Every memory that would go (${r.memories.toLocaleString()}), including any also filed in other topics:`),
+      h("div", { style: "margin-top:8px" }, `Every memory that would go (${r.memories.toLocaleString()}), including any also filed in other topics:`),
       h("ol", { class: "knodule-says" }, r.says.map((m) => h("li", {}, m))),
-      h("div", { class: "row" },
+      h("div", { class: "buttons" },
         h("button", { class: "btn primary", type: "button", onclick: async () => {
           const done = await act("tapestry_knodule", { ...args, confirmed: true },
             (x) => `Published ${x.name} v${x.version}, ${plural(x.knodule.memories.length, "memory", "memories")}.`);
@@ -947,22 +1074,22 @@ const stamp = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium"
 async function loadAccount(r) {
   r = r || await api("/api/account");
   if (r.error) throw new Error(r.error);
-  $("#account-wrap").hidden = false;
+  $('[data-panel="account"]').hidden = false;
   $("#account-who").textContent = `Signed in with GitHub as ${r.login}.`;
   state.login = r.login;
-  fill($("#account-minds"), r.minds.map((m) => h("div", { class: "working" },
-    h("div", { class: "meta" }, m.name, m.name !== MIND ? h("button", { class: "linkish", style: "margin-left:auto",
+  fill($("#account-minds"), r.minds.map((m) => h("div", { class: "kept" },
+    h("div", { class: "meta" }, h("b", { style: "color:var(--ink)" }, m.name), m.name !== MIND ? h("button", { class: "linkish", type: "button", style: "margin-left:auto",
       onclick: () => { MIND = m.name; store.set("picked", null); state.picked = new Set(); start(); } }, "Open") : null),
     ...(m.keys.length ? m.keys.map((k) => h("div", { class: `says${k.revoked_at ? " undone" : ""}` },
-      `${k.id} · ${k.name} · ${k.access === "write" ? "reads and writes" : "reads only"}`
-        + (k.revoked_at ? ` · revoked ${stamp(k.revoked_at)}` : ""),
-      k.revoked_at ? null : h("button", { class: "linkish", style: "margin-left:8px", onclick: async () => {
+      `${k.id}, ${k.name}: ${k.access === "write" ? "reads and writes" : "reads only"}`
+        + (k.revoked_at ? `, revoked ${stamp(k.revoked_at)}` : ""),
+      k.revoked_at ? null : h("button", { class: "linkish", type: "button", style: "margin-left:8px", onclick: async () => {
         const out = await api("/api/revoke", { key: k.id });
         if (out.error) return fill($("#acted"), h("span", { class: "err" }, out.error));
         loadAccount(out);
       } }, "Revoke")))
       : [h("div", { class: "says" }, "No agent holds a key to it.")]))));
-  fill($("#account-history"), r.history.map((e) => h("div", { class: "says" }, `${stamp(e.at)} · ${e.what}`)));
+  fill($("#account-history"), r.history.map((e) => h("div", { class: "ev dated" }, h("span", { class: "when" }, stamp(e.at)), h("span", {}, e.what))));
   return r;
 }
 $("#new-mind").addEventListener("submit", async (e) => {
@@ -975,23 +1102,24 @@ $("#new-mind").addEventListener("submit", async (e) => {
 });
 
 // -- try recall ---------------------------------------------------------------------
-$("#recall").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const moment = $("#moment").value.trim(), side = $("#side");
-  if (!moment) return;
+async function recall(moment) {
+  const side = $("#side");
+  showPanel(null);
   const topics = [...state.picked].filter((t) => t !== "general");
   fill(side, h("p", { class: "placeholder" }, "Recalling…"));
   let r;
   try { r = await api(`/api/recall?q=${encodeURIComponent(moment)}&topics=${encodeURIComponent(topics.join(","))}`); }
   catch (err) { return fill(side, h("p", { class: "err" }, err.message)); }
-  if (r.error) { state.lit = new Map(); graph.draw(); legend(); return fill(side, h("h2", {}, "Try recall"), h("p", { class: "err" }, r.error)); }
+  if (r.error) { state.lit = new Map(); graph.draw(); legend(); return fill(side, h("div", { class: "panel-head" }, h("h2", {}, "Try recall")), h("p", { class: "err" }, r.error)); }
   const top = new Set(r.highlights.map((x) => x.id));
   state.lit = new Map(r.found.map((x) => [x.id, top.has(x.id) ? "highlight" : x.brought_by != null ? "association" : "match"]));
   state.selected = null; graph.draw(); renderList(); legend();
   const item = (x) => ref(x, x.brought_by != null ? h("span", {}, `brought to mind by #${x.brought_by}`) : h("span", { title: "How well it matches the moment. Not belief." }, `match: ${x.match}`));
-  fill(side, 
-    h("button", { class: "linkish close", onclick: () => { state.lit = new Map(); graph.draw(); legend(); fill(side, h("p", { class: "placeholder" }, "Pick a memory to see it.")); } }, "Clear"),
-    h("h2", {}, "Try recall"),
+  $("#said").textContent = `Recall found ${plural(r.found.length, "memory", "memories")}, ${plural(r.highlights.length, "highlight", "highlights")}.`;
+  fill(side,
+    h("div", { class: "panel-head" }, h("h2", {}, "Try recall"),
+      h("button", { class: "linkish", type: "button", onclick: () => { state.lit = new Map(); graph.draw(); legend(); fill(side, h("p", { class: "placeholder" }, "Pick a memory to see it.")); } }, "Clear")),
+    h("p", { class: "says-it", style: "margin:0 0 6px" }, moment),
     h("div", { class: "hint" }, `Searched ${r.searched.join(", ")}.`),
     h("h2", {}, "What the agent would be given before this turn"),
     r.as_given ? h("pre", { class: "given" }, r.as_given) : h("p", { class: "placeholder" }, "Nothing. No memory clearly bears on this moment, and no topic suggests itself."),
@@ -1000,16 +1128,25 @@ $("#recall").addEventListener("submit", async (e) => {
     h("h2", {}, "A deliberate lookup would find"),
     ...(r.found.length ? r.found.map(item) : [h("p", { class: "placeholder" }, "Nothing related.")]));
   side.scrollTop = 0;
-});
+}
 
 // -- wiring -----------------------------------------------------------------------
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function showView(b) {
   state.view = b.dataset.view;
-  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  tabs.forEach((x) => { x.setAttribute("aria-selected", String(x === b)); x.tabIndex = x === b ? 0 : -1; });
   $("#web").style.display = state.view === "web" ? "" : "none";
   $("#list").style.display = state.view === "list" ? "block" : "none";
-}));
-document.querySelectorAll("th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+}
+tabs.forEach((b, i) => {
+  b.addEventListener("click", () => showView(b));
+  b.addEventListener("keydown", (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (step) { const next = tabs[(i + step + tabs.length) % tabs.length]; showView(next); next.focus(); }
+  });
+});
+document.querySelectorAll("th[data-sort] button").forEach((b) => b.addEventListener("click", () => {
+  const th = b.closest("th");
   const key = th.dataset.sort; state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : (key === "content" ? 1 : -1) }; renderList();
 }));
 $("#filter").addEventListener("input", renderList);
@@ -1027,7 +1164,7 @@ async function start() {
       const account = await loadAccount();
       $("#signin").hidden = true; $("main").hidden = false; $("#signout").hidden = false;
       if (!account.minds.length) {
-        $("#mind").textContent = ""; $("#account-wrap").open = true;
+        $("#mind").textContent = ""; showPanel("account");
         return showEmpty("You have no minds here yet. Create one under Account.", false);
       }
       if (!account.minds.some((m) => m.name === MIND)) MIND = account.minds[0].name;
@@ -1046,6 +1183,7 @@ async function start() {
     $("#mind").textContent = "couldn't be read"; showEmpty(`The mind couldn't be read: ${e.message}`, true);
   }
 }
+compose("recall");
 start();
 </script>
 </body>
