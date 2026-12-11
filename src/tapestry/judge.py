@@ -465,7 +465,8 @@ class ApiDrawer(ClaudeDrawer):
         usage = response.usage
         self.model = f"claude-api:{response.model}"
         self.last = {"cost_usd": round((usage.input_tokens * HAIKU_USD_IN + usage.output_tokens * HAIKU_USD_OUT) / 1e6, 6),
-                     "wall_s": time.monotonic() - t0, "model": self.model, "output_tokens": usage.output_tokens}
+                     "wall_s": time.monotonic() - t0, "model": self.model, "input_tokens": usage.input_tokens,
+                     "output_tokens": usage.output_tokens}
         text = next((b.text for b in response.content if b.type == "text"), "")
         answer = json.loads(text)
         if not isinstance(answer, dict) or not isinstance(answer.get("facts"), list):
@@ -487,8 +488,8 @@ class ApiDrawer(ClaudeDrawer):
         usage = response.usage
         self.model = f"claude-api:{response.model}"
         self.last = {"cost_usd": round((usage.input_tokens * HAIKU_USD_IN + usage.output_tokens * HAIKU_USD_OUT) / 1e6, 6),
-                     "wall_s": time.monotonic() - t0, "model": self.model, "output_tokens": usage.output_tokens,
-                     "prompt": READ_PROMPT}
+                     "wall_s": time.monotonic() - t0, "model": self.model, "input_tokens": usage.input_tokens,
+                     "output_tokens": usage.output_tokens, "prompt": READ_PROMPT}
         return _facts(json.loads(next((b.text for b in response.content if b.type == "text"), "")), "Claude")
 
 

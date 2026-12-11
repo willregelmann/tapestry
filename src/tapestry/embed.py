@@ -13,12 +13,15 @@ import os
 from pathlib import Path
 
 import numpy as np
+from opentelemetry import trace
 
 DIM = 384
 MODEL_TAG = "MiniLM-L6-v2-int8@4278337fd0ff"
 MODEL_SHA = "4278337fd0ff3c68bfb6291042cad8ab363e1d9fbc43dcb499fe91c871902474"
 TOKENIZER_SHA = "be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037"
 CHUNK = 256
+
+tracer = trace.get_tracer("tapestry.embed")
 
 
 def default_model_dir() -> Path:
@@ -73,6 +76,10 @@ class Encoder:
         return pooled / np.clip(np.linalg.norm(pooled, axis=1, keepdims=True), 1e-9, None)
 
     def __call__(self, texts: list[str]) -> np.ndarray:
+        with tracer.start_as_current_span("embed", attributes={"texts": len(texts)}):
+            return self._encode(texts)
+
+    def _encode(self, texts: list[str]) -> np.ndarray:
         vecs = []
         for t in texts:
             ids = self._tok.encode(t).ids

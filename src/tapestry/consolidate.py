@@ -23,6 +23,8 @@ import datetime as dt
 import hashlib
 from typing import Protocol
 
+from opentelemetry import trace
+
 from tapestry import belief
 from tapestry.episode import Episode, passage, waiting
 from tapestry.mind import GENERAL, Mind, above, says, topic_name
@@ -33,6 +35,8 @@ KNOWN = 40              # the most memories a model is shown beside a window
 READING_CHARS = 8_000   # what one call reads of a source: measured against 48k in bench.study
 KNOWN_PER_PASSAGE = 4   # the memories nearest each passage of a reading that it is shown
 SAME = 0.9              # a fact read this close in meaning to one held is that fact, whatever the model said
+
+tracer = trace.get_tracer("tapestry.consolidate")
 
 SAID_BY = {"user": "user", "agent": "agent", "inferred": "inference"}
 
@@ -86,8 +90,10 @@ def draw_episode(mind: Mind, ep: Episode, drawer: Drawer) -> dict:
         known = _known(mind, ep, window)
         known_ids = {i for i, _ in known}
         date = dt.datetime.fromtimestamp(window[0]["ts"], dt.timezone.utc).strftime("%A %Y-%m-%d")
-        answer = drawer.draw(place=ep.place, date=date, topics=mind.topics(), known=known,
-                             turns=[(i, t["source"], _shown(t["text"])) for i, t in enumerate(window, 1)])
+        with tracer.start_as_current_span("draw") as span:
+            answer = drawer.draw(place=ep.place, date=date, topics=mind.topics(), known=known,
+                                 turns=[(i, t["source"], _shown(t["text"])) for i, t in enumerate(window, 1)])
+            span.set_attributes(_spent(drawer))
         described = {}
         for nt in answer.get("new_topics") or []:
             try:
@@ -192,8 +198,10 @@ def draw_reading(mind: Mind, ep: Episode, drawer) -> dict:
         known_ids = {i for i, _ in known} | replaceable
         at = window[0]["ts"]
         date = dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%d")
-        facts = drawer.read(about=about, title=ep.title or ep.address, date=date, known=known,
-                            before=said_before, passages=[(i, _shown(t["text"])) for i, t in enumerate(window, 1)])
+        with tracer.start_as_current_span("read") as span:
+            facts = drawer.read(about=about, title=ep.title or ep.address, date=date, known=known,
+                                before=said_before, passages=[(i, _shown(t["text"])) for i, t in enumerate(window, 1)])
+            span.set_attributes(_spent(drawer))
         born: list[tuple[int, set[str]]] = []
         for fact in facts:
             content = str(fact.get("content") or "").strip()
@@ -234,6 +242,12 @@ def draw_reading(mind: Mind, ep: Episode, drawer) -> dict:
     if waiting_turns:
         ep.mark_drawn(waiting_turns[-1]["seq"])
     return stats
+
+
+def _spent(drawer: Drawer) -> dict:
+    """What the drawer says its last call used, for that call's span."""
+    last = getattr(drawer, "last", None) or {}
+    return {k: v for k in ("model", "input_tokens", "output_tokens", "cost_usd") if (v := last.get(k)) is not None}
 
 
 def _above(name: str) -> list[str]:

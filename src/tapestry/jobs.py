@@ -16,10 +16,15 @@ import sys
 import traceback
 from pathlib import Path
 
+from opentelemetry import trace
+
 from tapestry import consolidate, episode
 from tapestry import judge as judges
 from tapestry import unrecorded
 from tapestry.mind import Mind
+
+tracer = trace.get_tracer("tapestry.jobs")
+
 
 def behind_notice(reasons: list[str]) -> str:
     """What the next session is told when background work failed partway."""
@@ -78,11 +83,21 @@ def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
     happened, for the log. Never raises.
 
     One run at a time for each mind: `lock` is that mind's, beside its state, so a job for one
-    mind never stops another mind's (home's own, for the mind that lives there)."""
+    mind never stops another mind's (home's own, for the mind that lives there). The run is one
+    span, marked as an error when any of its work failed."""
+    with tracer.start_as_current_span("background work") as span:
+        return _run(span, home, open_mind, behind, drawer, lock)
+
+
+def _run(span: trace.Span, home: Path, open_mind, behind: unrecorded.Ledger, drawer, lock: Path | None) -> str:
+    def failed(why: str, error: Exception) -> None:
+        behind.add(why)
+        span.record_exception(error)
+        span.set_status(trace.StatusCode.ERROR, why)
     try:
         drawer = judges.drawer(home) if drawer is CONFIGURED else drawer
     except judges.JudgeUnavailable as e:
-        behind.add(str(e))
+        failed(str(e), e)
         return f"failed: {e}"
     home.mkdir(parents=True, exist_ok=True)
     lock_path = lock or home / "jobs.lock"
@@ -95,7 +110,7 @@ def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
         try:
             mind = open_mind()
         except Exception as e:
-            behind.add(f"background work couldn't open the mind ({type(e).__name__}: {e})")
+            failed(f"background work couldn't open the mind ({type(e).__name__}: {e})", e)
             return f"failed: {type(e).__name__}: {e}"
         done = []
         try:
@@ -106,9 +121,11 @@ def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
                     done.append(f"no model chosen for {what}")
                     continue
                 try:
-                    done.append(f"{name}: {work()}")
+                    result = work()
+                    span.set_attributes({f"{name}.{k}": v for k, v in result.items()})
+                    done.append(f"{name}: {result}")
                 except Exception as e:
-                    behind.add(f"{what} failed ({type(e).__name__}: {e})")
+                    failed(f"{what} failed ({type(e).__name__}: {e})", e)
                     # The session is told only the message; the log keeps where it was raised,
                     # since a detached job can't be watched and may not fail the same way twice.
                     done.append(f"{name} failed: {type(e).__name__}: {e}\n{traceback.format_exc()}")

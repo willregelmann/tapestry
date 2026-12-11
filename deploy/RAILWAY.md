@@ -15,6 +15,11 @@ One Railway project, `tapestry`, with one environment, `production`, and one ser
   runs as root (`RAILWAY_RUN_UID=0`).
 - The deploy health check is `/v1/health`, set on the service rather than in a file.
 - Backups are Railway's scheduled backups of the volume, set in the volume's settings in the UI.
+- Tracing is on for the service (`railway trace enable --service tapestry`), so Railway sets the
+  `OTEL_*` variables on each deploy and the server sends its spans to Railway's receiver. It sends
+  only traces; Railway's receiver takes no metrics or logs. Logs are one line of JSON each, which
+  Railway reads for the level and for attributes to filter on, such as `@status:>=500` or
+  `@duration_ms:>500`, and each names its `trace_id`.
 
 Its variables:
 

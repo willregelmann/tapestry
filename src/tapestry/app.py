@@ -7,8 +7,11 @@ synchronous and each mind is used by one request at a time, so it runs in worker
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
+import os
+import time
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -19,6 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult, TextContent
 from mcp_types import Tool as MCPTool
+from opentelemetry import propagate, trace
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -29,6 +33,7 @@ from tapestry.server import Server
 from tapestry.signin import SCOPE, SESSION_COOKIE, Approvals, GitHub, Pages, cookies
 
 logger = logging.getLogger("tapestry.server")
+tracer = trace.get_tracer("tapestry.server")
 
 # What a host that reaches only the tools is told in place of `guide.GUIDE`: it is shown nothing
 # before a prompt, and nothing is drawn from its conversations.
@@ -142,29 +147,74 @@ def create_app(server: Server, base_url: str, github: GitHub) -> Starlette:
     host = urlsplit(base_url).netloc
     app = mcp.streamable_http_app(transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True, allowed_hosts=[host], allowed_origins=[base_url]))
-    return _logged(app)
+    return _observed(app)
 
 
 def _json(code: int, out: dict) -> Response:
     return JSONResponse(out, status_code=code, headers=viewer.headers())
 
 
-def _logged(app):
-    """Logs each request's method, path and status, never its query: a sign-in's code travels there."""
-    async def logged(scope, receive, send):
+def _observed(app):
+    """Each request is one span, continuing the trace the edge started, and one log line with its
+    method, path, status and duration. Neither records the query: a sign-in's code travels there."""
+    async def observed(scope, receive, send):
         if scope["type"] != "http":
             return await app(scope, receive, send)
-        status = {}
+        method, path, status = scope["method"], scope["path"], {}
 
         async def sending(message):
             if message["type"] == "http.response.start":
                 status["code"] = message["status"]
             await send(message)
-        try:
-            await app(scope, receive, sending)
-        finally:
-            logger.info("%s %s %s", scope["method"], scope["path"], status.get("code", "-"))
-    return logged
+        edge = propagate.extract({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]})
+        started = time.monotonic()
+        with tracer.start_as_current_span(f"{method} {path}", context=edge, kind=trace.SpanKind.SERVER,
+                                          attributes={"http.request.method": method, "url.path": path}) as span:
+            try:
+                await app(scope, receive, sending)
+            finally:
+                code = status.get("code")
+                if code is not None:
+                    span.set_attribute("http.response.status_code", code)
+                if code is None or code >= 500:
+                    span.set_status(trace.StatusCode.ERROR)
+                logger.info("%s %s %s", method, path, code or "-", extra={
+                    "method": method, "path": path, "status": code,
+                    "duration_ms": round((time.monotonic() - started) * 1000, 1)})
+    return observed
+
+
+class JsonLines(logging.Formatter):
+    """Each record as one line of JSON, the form Railway reads a log's level, message and attributes
+    from, with the trace and span it was written in."""
+
+    PLAIN = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
+
+    def format(self, record: logging.LogRecord) -> str:
+        line = {"time": dt.datetime.fromtimestamp(record.created, dt.timezone.utc).isoformat(timespec="milliseconds"),
+                "level": record.levelname.lower(), "logger": record.name, "message": record.getMessage()}
+        context = trace.get_current_span().get_span_context()
+        if context.is_valid:
+            line["trace_id"], line["span_id"] = f"{context.trace_id:032x}", f"{context.span_id:016x}"
+        line.update((k, v) for k, v in vars(record).items() if k not in self.PLAIN)
+        if record.exc_info:
+            line["exception"] = self.formatException(record.exc_info)
+        return json.dumps(line, default=str)
+
+
+def export_traces() -> str | None:
+    """Send spans over OTLP to the endpoint OpenTelemetry's own variables name, and say where; None
+    when OTEL_EXPORTER_OTLP_ENDPOINT names none, and then spans go nowhere."""
+    if not (endpoint := os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")):
+        return None
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    provider = TracerProvider(resource=Resource.create())
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    trace.set_tracer_provider(provider)
+    return endpoint
 
 
 def listen(app, host: str, port: int) -> uvicorn.Server:
