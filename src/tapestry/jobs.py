@@ -46,8 +46,12 @@ def judge_pending(mind: Mind, judge: judges.Judge, *, limit: int = 25) -> int:
     return done
 
 
-def waiting_notice(mind: Mind, home: Path) -> str:
-    """What a session is told when conversations are waiting for a model nobody chose."""
+CHOOSE_HERE = "with `tapestry judge-with claude`, or in the plugin's settings"
+
+
+def waiting_notice(mind: Mind, home: Path, choose: str = CHOOSE_HERE) -> str:
+    """What a session is told when conversations are waiting for a model nobody chose, and
+    `choose`: where its owner chooses one."""
     n = len(episode.waiting(mind))
     if not n:
         return ""
@@ -58,8 +62,8 @@ def waiting_notice(mind: Mind, home: Path) -> str:
         return ""   # the job reports that itself, as background work that is behind
     return (f"[{n} past conversation{'s are' if n != 1 else ' is'} waiting for the facts {'they' if n != 1 else 'it'}"
             " taught to be drawn into memory, because no model has been chosen to draw them. Until one is,"
-            " only what you note with tapestry_note is remembered from them. The owner chooses with"
-            " `tapestry judge-with claude`, or in the plugin's settings.]")
+            " only what you note with tapestry_note is remembered from them. The owner chooses"
+            f" {choose}.]")
 
 
 CONFIGURED = object()

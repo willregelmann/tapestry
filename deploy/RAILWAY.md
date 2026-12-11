@@ -24,6 +24,7 @@ Its variables:
 | `RAILWAY_DOCKERFILE_PATH` | `deploy/Dockerfile` |
 | `RAILWAY_RUN_UID` | `0` |
 | `TAPESTRY_BASE_URL` | The public domain, from which the GitHub callback `BASE_URL/signin/github` is made |
+| `ANTHROPIC_API_KEY` | The Claude API key that background work draws facts with, for an account that chooses Claude through the API under Account in the viewer. Billed to the key's owner. Entered in Railway's UI |
 | `TAPESTRY_GITHUB_CLIENT_ID`, `TAPESTRY_GITHUB_CLIENT_SECRET` | `${{shared.TAPESTRY_GITHUB_CLIENT_ID}}` and `${{shared.TAPESTRY_GITHUB_CLIENT_SECRET}}`, references to the project's shared variables |
 
 ## The GitHub OAuth App

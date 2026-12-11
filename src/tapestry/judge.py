@@ -560,24 +560,40 @@ def choose(home: Path, which: str) -> str:
     return DISCLOSURE[which]
 
 
+def _jev_key(home: Path) -> "str | Path | None":
+    plugin_key = os.environ.get(PLUGIN_JEV_KEY, "").strip()
+    if plugin_key:
+        return plugin_key
+    key = Path(os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key")
+    return key if key.is_file() else None
+
+
+def unavailable(home: Path, which: str) -> str | None:
+    """Why `which` can't run here, or None when it can."""
+    if which == "claude" and shutil.which("claude") is None:
+        return "the claude command isn't on the path"
+    if which == "claude-api":
+        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+            return "ANTHROPIC_API_KEY isn't set"
+        try:
+            import anthropic  # noqa: F401
+        except ImportError:
+            return "the anthropic package isn't installed (pip install 'tapestry[server]')"
+    if which == "jev" and _jev_key(home) is None:
+        key = os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key"
+        return f"there is no key: set it in the plugin's settings or put it at {key}"
+    return None
+
+
 def drawer(home: Path) -> "ClaudeDrawer | ApiDrawer | None":
     """The model this machine draws facts with, or None. Only Claude can, and only when chosen.
     Raises JudgeUnavailable when the owner chose it and it can't run."""
     which = choice(home)
-    if which == "claude-api":
-        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-            raise JudgeUnavailable("the model is set to claude-api, but ANTHROPIC_API_KEY isn't set")
-        try:
-            import anthropic  # noqa: F401
-        except ImportError:
-            raise JudgeUnavailable("the model is set to claude-api, but the anthropic package isn't "
-                                   "installed (pip install 'tapestry[server]')") from None
-        return ApiDrawer()
-    if which != "claude":
+    if which not in ("claude", "claude-api"):
         return None
-    if shutil.which("claude") is None:
-        raise JudgeUnavailable("the model is set to claude, but the claude command isn't on the path")
-    return ClaudeDrawer()
+    if why := unavailable(home, which):
+        raise JudgeUnavailable(f"the model is set to {which}, but {why}")
+    return ApiDrawer() if which == "claude-api" else ClaudeDrawer()
 
 
 def configured(home: Path) -> Judge | None:
@@ -591,6 +607,14 @@ def configured(home: Path) -> Judge | None:
     which = choice(home)
     if which in ("none", "claude-api"):   # the API key draws facts only; conflict judging is stopped
         return None
+    if which in ("claude", "jev") and (why := unavailable(home, which)):
+        raise JudgeUnavailable(f"the judge is set to {which}, but {why}")
+    if which == "claude":
+        return ClaudeJudge()
+    key = _jev_key(home)
+    if key is None:
+        return None
+    return JevJudge(key=key) if isinstance(key, str) else JevJudge(key)
     key = Path(os.environ.get("TAPESTRY_JEV_KEY_FILE") or home / "jev.key")
     plugin_key = os.environ.get(PLUGIN_JEV_KEY, "").strip()
     if which == "claude":

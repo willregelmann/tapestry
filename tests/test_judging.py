@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from tapestry import belief, jobs, judge, render, unrecorded
+from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
 
@@ -238,6 +239,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
     monkeypatch.delenv(judge.PLUGIN_JEV_KEY, raising=False)
     monkeypatch.setattr(judge.shutil, "which", lambda name: "/bin/claude")
+    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     return tmp_path
 
 
@@ -296,6 +299,28 @@ def test_the_judge_command_records_the_choice_and_shows_where_memories_go(home, 
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
     assert cli.main(["judge-with", "claude"]) == 0
     assert "Claude" in capsys.readouterr().out and judge.choice(home) == "claude"
+
+
+def test_a_model_that_cannot_run_here_is_never_chosen(home, monkeypatch):
+    """docs/interfaces/COMMANDS.md: choosing it says why, and changes nothing."""
+    from tapestry import cli
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    judge.choose(home, "none")
+    assert cli.main(["judge-with", "claude-api"]) == 1 and cli.main(["judge-with", "jev"]) == 1
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
+    assert cli.main(["judge-with", "claude"]) == 1
+    assert judge.choice(home) == "none"
+
+
+def test_a_mind_on_a_server_has_its_model_chosen_there_never_on_the_machine(home, monkeypatch, capsys):
+    """docs/interfaces/JOBS.md: jobs run where the mind lives, with the model its owner chose."""
+    from tapestry import cli
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.setenv(cc.SERVER_OPTION, "https://tapestry.example")
+    assert cli.main(["judge-with", "claude"]) == 1
+    assert "https://tapestry.example" in capsys.readouterr().err and judge.choice(home) is None
 
 
 # -- the plugin's own settings ---------------------------------------------------

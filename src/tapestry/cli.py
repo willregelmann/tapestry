@@ -144,6 +144,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "judge-with":
         from tapestry.hosts import claude_code as cc
+        if srv := cc.server():
+            print(f"tapestry judge-with: this machine's mind is on {srv['url']}, where background work runs, so "
+                  "choose its model under Account in the viewer there. Nothing was changed.", file=sys.stderr)
+            return 1
+        if why := judge.unavailable(cc.home(), args.which):
+            print(f"tapestry judge-with: {args.which} can't run here: {why}. Nothing was changed.", file=sys.stderr)
+            return 1
         print(judge.choose(cc.home(), args.which))
         if os.environ.get(judge.PLUGIN_JUDGE):
             print(f"Note: the plugin's own setting ({os.environ[judge.PLUGIN_JUDGE]}) takes precedence "

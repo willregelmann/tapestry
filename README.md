@@ -31,7 +31,9 @@ tapestry judge-with jev      # TypeSafe's Jev, through the Vercel AI Gateway: ch
 tapestry judge-with none     # nothing is sent; only what the agent notes is remembered
 ```
 
-Each command prints exactly what is sent where. Having a Jev key in place, in either way, counts as choosing Jev. If the model you chose can't run, the next session is told that background work is behind.
+Each command prints exactly what is sent where, and refuses a model that can't run on this machine. Having a Jev key in place, in either way, counts as choosing Jev. If the model you chose stops being able to run, the next session is told that background work is behind.
+
+A mind on a Tapestry server is drawn on the server, so its model is chosen there, under Account in the server's viewer, which shows what each model sends where and which can't run on that server.
 
 ### Looking at your memory
 

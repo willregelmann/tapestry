@@ -11,7 +11,7 @@ import urllib.parse
 
 import pytest
 
-from tapestry import app, mcp_server, remote, server, signin
+from tapestry import app, judge, mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -887,3 +887,42 @@ def test_any_mcp_host_reaches_the_tools_through_sign_in(srv):
     assert ash.db.execute("SELECT count(*) FROM recalled").fetchone()[0] == 0
     assert served(srv, "will").mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
     assert http(srv, "POST", "/mcp", {"Content-Type": "application/json"}, b"{}")[0] == 401
+
+
+def test_a_person_chooses_their_model_here_and_never_one_that_cannot_run_on_the_server(srv, monkeypatch):
+    """docs/interfaces/COMMANDS.md: a model that can't run where the owner's minds live is never
+    chosen. docs/interfaces/JOBS.md: jobs run where the mind lives, with the model its owner chose."""
+    _, session = owner_session(srv)
+    monkeypatch.setattr(judge.shutil, "which", lambda name: None)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    code, out = view(srv, "/api/model", session, {"model": "claude"})
+    assert code == 400 and "nothing was changed" in out["error"]
+    code, account = view(srv, "/api/account", session)
+    assert account["model"]["chosen"] is None
+    assert {c["name"]: bool(c["unavailable"]) for c in account["model"]["choices"]} == \
+        {"claude": True, "claude-api": True, "jev": True, "none": False}
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "a-test-key")
+    code, account = view(srv, "/api/model", session, {"model": "claude-api"})
+    assert code == 200 and account["model"]["chosen"] == "claude-api" and not account["model"]["unavailable"]
+    assert "claude-api" in account["history"][0]["what"]
+    home = srv["app"].account_home(srv["owner"]["id"])
+    assert isinstance(judge.drawer(home), judge.ApiDrawer)
+
+    _, theirs = sign_in(srv, github_id=7)
+    assert view(srv, "/api/account", theirs)[1]["model"]["chosen"] is None
+
+
+def test_a_served_mind_with_conversations_waiting_says_to_choose_a_model_on_the_server(srv, monkeypatch):
+    """docs/interfaces/JOBS.md: with no model chosen, the next session is told what is waiting and
+    where the owner chooses one."""
+    _, session = owner_session(srv)
+    s = served(srv, "will")
+    with s.lock:
+        ep = s.mind.episode("s1", "atlas")
+        ep.add_turn("t1", "user", "We use ruff for lint.")
+        ep.end()
+    code, status = view(srv, "/api/status?mind=will", session)
+    said = " ".join(status["notices"])
+    assert "1 past conversation is waiting" in said and server.CHOOSE in said and "judge-with" not in said
