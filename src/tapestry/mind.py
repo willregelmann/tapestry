@@ -301,6 +301,7 @@ class Mind:
     file read while another writes)."""
 
     via: str | None = None
+    reads_only: bool = False   # opened with `reading`: the store refuses every write
 
     def __init__(self, path: Path | str, *, encode: Encode, model_tag: str) -> None:
         self.path = Path(path)
@@ -355,7 +356,7 @@ class Mind:
         if not path.is_file():
             raise Unreadable(f"there is no mind at {path}")
         self = cls.__new__(cls)
-        self.path, self._encode, self._model_tag = path, encode, model_tag
+        self.path, self._encode, self._model_tag, self.reads_only = path, encode, model_tag, True
         self.db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None,
                                   check_same_thread=False, timeout=30)
         self.db.execute("PRAGMA query_only=ON")
@@ -373,6 +374,11 @@ class Mind:
                              + ("Look at it with the newer version." if newer else
                                 "Start a session with this version once to bring it up to date, then look again."))
         return self
+
+    def refused(self, error: Exception) -> bool:
+        """Whether `error` is the store refusing a write because this mind was opened for reading."""
+        return (self.reads_only and isinstance(error, sqlite3.OperationalError)
+                and error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_READONLY)   # the low byte is the kind of error
 
     def episode(self, session_id: str, place: str | None = None):
         """The episode of this session, begun if it's new (docs/primitives/EPISODE.md)."""
@@ -518,7 +524,7 @@ class Mind:
         evidence (docs/primitives/MEMORY.md), so nothing but the viewer reads it. A request that may
         not write, such as one through a read-only key, leaves nothing, this count included."""
         ids = list(dict.fromkeys(memory_ids))
-        if not ids or self.db.execute("PRAGMA query_only").fetchone()[0]:
+        if not ids or self.reads_only:
             return
         at = time.time() if at is None else at
         self.db.executemany("INSERT INTO surfaced VALUES (?, 1, ?) ON CONFLICT(memory_id)"
