@@ -40,9 +40,6 @@ _CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inlin
 ACTS = {"tapestry_note": None, "tapestry_forget": None, "tapestry_file": None, "tapestry_associate": None,
         "tapestry_topics": {"describe", "move"}, "tapestry_working": {"write", "rewrite", "remove"},
         "tapestry_changes": {"undo"}, "tapestry_knodule": {"publish", "mount"}}
-# Arguments that name a file. A knodule's file crosses with the page, inline, so the viewer never
-# reads or writes a file on the machine serving it (docs/interfaces/VIEWER.md).
-_FILES = ("path", "follows")
 
 Act = Callable[[str, dict], dict]
 
@@ -79,8 +76,6 @@ class Viewer:
         actions = ACTS[name]
         if actions is not None and args.get("action") not in actions:
             return {"error": f"{name} here does {', '.join(sorted(actions))}; nothing was changed"}
-        if named := [a for a in _FILES if args.get(a)]:
-            return {"error": f"the viewer sends files with the page, never as {', '.join(named)}; nothing was changed"}
         if name == "tapestry_note":
             args = {**args, "source": "user"}   # what the owner writes here is the owner's word
         return self._act(name, args)

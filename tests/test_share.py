@@ -235,48 +235,27 @@ def test_a_topic_with_a_knodule_mounted_in_it_cant_be_removed_from_under_it(publ
         change.move(mind, "herbs", "yard")
 
 
-def test_the_tool_does_nothing_until_the_user_has_seen_it_and_agreed(publisher, mind, tmp_path):
+def test_the_tool_does_nothing_until_the_user_has_seen_it_and_agreed(publisher, mind):
     from tapestry import tools
     publisher.remember("Tomatoes go in the south bed after the last frost.", source="user",
                        topics=["garden", "will"])
-    out = tmp_path / "g.json"
     pub = tools.Session(publisher, [])
     seen = json.loads(pub.call("tapestry_knodule", {"action": "publish", "topic": "garden",
-                                                    "publisher": "Will", "path": str(out)}))
-    assert seen["published"] is False and not out.exists()
+                                                    "publisher": "Will"}))
+    assert seen["published"] is False and "knodule" not in seen
     assert seen["says"] == ["Tomatoes go in the south bed after the last frost."]
-    assert json.loads(pub.call("tapestry_knodule", {"action": "publish", "topic": "garden", "publisher": "Will",
-                                                    "path": str(out), "confirmed": True}))["published"]
+    k = json.loads(pub.call("tapestry_knodule", {"action": "publish", "topic": "garden", "publisher": "Will",
+                                                 "confirmed": True}))["knodule"]
     s = tools.Session(mind, [])
-    seen = json.loads(s.call("tapestry_knodule", {"action": "mount", "path": str(out)}))
+    seen = json.loads(s.call("tapestry_knodule", {"action": "mount", "knodule": k}))
     assert seen["mounted"] is False and "not verified" in seen["publisher"] and mind.memories(["garden"]) == []
-    assert json.loads(s.call("tapestry_knodule", {"action": "mount", "path": str(out), "confirmed": True}))["mounted"]
+    assert json.loads(s.call("tapestry_knodule", {"action": "mount", "knodule": k, "confirmed": True}))["mounted"]
     assert [k["name"] for k in json.loads(s.call("tapestry_knodule", {}))["knodules"]] == ["garden"]
     seen = json.loads(s.call("tapestry_knodule", {"action": "remove", "name": "garden"}))
     assert seen["would_forget"] == ["Tomatoes go in the south bed after the last frost."]
     assert len(mind.memories(["garden"])) == 1
     json.loads(s.call("tapestry_knodule", {"action": "remove", "name": "garden", "confirmed": True}))
     assert mind.memories(["garden"]) == []
-
-
-def test_a_mind_on_a_server_reads_and_writes_knodule_files_on_this_machine(publisher, mind, tmp_path, monkeypatch):
-    from tapestry import mcp_server, remote, tools
-    served = {"publisher": tools.Session(publisher, []), "mind": tools.Session(mind, [])}
-    calls = []
-    def on_the_server(server, what, body, **kw):
-        calls.append(body["arguments"])
-        return {"text": served[server["mind"]].call(body["name"], body["arguments"])}
-    monkeypatch.setattr(remote, "call", on_the_server)
-    publisher.remember("Tomatoes go in the south bed after the last frost.", source="user", topics=["garden"])
-    out = tmp_path / "g.json"
-    got = json.loads(mcp_server.Remote({"mind": "publisher"}, None, None).call(
-        "tapestry_knodule", {"action": "publish", "topic": "garden", "publisher": "Will",
-                             "path": str(out), "confirmed": True}))
-    assert got["path"] == str(out) and Knodule.load(out).name == "garden"
-    assert all("path" not in c for c in calls)
-    got = json.loads(mcp_server.Remote({"mind": "mind"}, None, None).call(
-        "tapestry_knodule", {"action": "mount", "path": str(out), "confirmed": True}))
-    assert got["mounted"] and len(mind.memories(["garden"])) == 1
 
 
 def test_the_viewer_shows_where_a_knodule_is_mounted_and_which_memories_came_from_it(publisher, tmp_path):

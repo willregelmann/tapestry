@@ -41,7 +41,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from tapestry import guide, jobs, remote, render, served, tools, unrecorded
+from tapestry import guide, jobs, knodule_files, remote, render, served, tools, unrecorded
 from tapestry.mind import Mind
 
 logger = logging.getLogger(__name__)
@@ -228,7 +228,7 @@ def _sender_for(outbox: remote.Outbox, server: dict) -> _Sender:
         return s
 
 
-TOOLS = tools.SCHEMAS
+TOOLS = knodule_files.SCHEMAS
 
 
 def _config_home() -> Path:
@@ -546,8 +546,9 @@ class TapestryProvider(_Base):
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any], **kwargs) -> str:
         if self._server:
             try:
-                return fence_safe(self._ask("tool", {"session": self._session_id or None, "place": None,
-                                                     "name": tool_name, "arguments": args or {}})["text"])
+                return fence_safe(knodule_files.call(
+                    lambda name, args: self._ask("tool", {"session": self._session_id or None, "place": None,
+                                                          "name": name, "arguments": args})["text"], tool_name, args))
             except remote.Unreachable as e:
                 return json.dumps({"error": f"{e}; nothing was searched or saved"})
         if self._reader is None:
@@ -555,5 +556,5 @@ class TapestryProvider(_Base):
                                         f"saved ({self._init_failed or 'not initialized'})"})
         with self._lock:
             episode = self._reader.episode(self._session_id) if self._session_id else None
-            return tools.Session(self._reader, self._open, episode=episode,
-                                 escape=fence_safe).call(tool_name, args)
+            session = tools.Session(self._reader, self._open, episode=episode, escape=fence_safe)
+            return knodule_files.call(session.call, tool_name, args)

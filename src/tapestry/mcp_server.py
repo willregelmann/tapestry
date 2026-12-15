@@ -13,7 +13,7 @@ import os
 import sys
 from typing import Any
 
-from tapestry import tools
+from tapestry import knodule_files, tools
 
 PROTOCOL = "2025-06-18"
 
@@ -27,36 +27,11 @@ class Remote:
 
     def call(self, name: str, args: dict) -> str:
         from tapestry import remote
-        local, path = name == "tapestry_knodule", None
         try:
-            if local:
-                args, path = _knodule_inline(args)
-            text = remote.call(self.server, "tool", {"session": self.session, "place": self.place,
+            return remote.call(self.server, "tool", {"session": self.session, "place": self.place,
                                                      "name": name, "arguments": args})["text"]
         except remote.Unreachable as e:
             return json.dumps({"error": f"{e}; nothing was searched or saved"})
-        except (OSError, ValueError) as e:
-            return json.dumps({"error": f"{e}; nothing was changed"})
-        if local and path:
-            out = json.loads(text)
-            if isinstance(out.get("knodule"), dict):
-                from tapestry.knodule import Knodule
-                Knodule.parse(out.pop("knodule")).dump(path)
-                text = json.dumps({**out, "path": path})
-        return text
-
-
-def _knodule_inline(args: dict) -> tuple[dict, str | None]:
-    """A knodule's files are on this machine and its mind is on the server, so what is read goes
-    inline, and where a published one is written stays here."""
-    args, path = dict(args), None
-    for key, inline in (("follows", "follows_knodule"),) + ((("path", "knodule"),) if args.get("action") == "mount" else ()):
-        if (args.get(key) or "").strip():
-            with open(args.pop(key)) as f:
-                args[inline] = json.load(f)
-    if args.get("action") == "publish":
-        path = (args.pop("path", None) or "").strip() or None
-    return args, path
 
 
 class Server:
@@ -97,11 +72,11 @@ class Server:
             result = {}
         elif method == "tools/list":
             result = {"tools": [{"name": t["name"], "description": t["description"],
-                                 "inputSchema": t["parameters"]} for t in tools.SCHEMAS]}
+                                 "inputSchema": t["parameters"]} for t in knodule_files.SCHEMAS]}
         elif method == "tools/call":
             p = msg.get("params") or {}
             try:
-                text = self._tools().call(p.get("name", ""), p.get("arguments") or {})
+                text = knodule_files.call(self._tools().call, p.get("name", ""), p.get("arguments"))
                 is_error = "error" in json.loads(text)
             except Exception as e:
                 text = json.dumps({"error": f"tapestry isn't available ({type(e).__name__}: {e}); "
