@@ -12,12 +12,50 @@ are kept by the host.
 from __future__ import annotations
 
 import fcntl
+import hashlib
+import json
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from tapestry.served import OpenTopics
 from tapestry.unrecorded import Ledger
+
+
+KEPT = 30 * 86400   # what one session left behind is of no use to another, so it is cleared out
+
+
+class OpenTopics:
+    """The topics each session opened beyond its place, kept by session in `folder`
+    (docs/primitives/TOPIC.md: opened for one session, never another)."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+
+    def _file(self, session: str) -> Path:
+        return self.folder / hashlib.sha256(session.encode()).hexdigest()[:24]
+
+    def get(self, session: str | None, place: str | None) -> list[str]:
+        names = [place] if place else []
+        try:
+            extra = json.loads(self._file(session).read_text()) if session else []
+        except (OSError, ValueError):
+            extra = []
+        return names + [n for n in extra if n not in names]
+
+    def save(self, session: str | None, place: str | None, names: list[str]) -> None:
+        if not session:
+            return
+        f = self._file(session)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps([n for n in names if n != place]))
+        old = time.time() - KEPT
+        for other in f.parent.iterdir():
+            try:
+                if other.stat().st_mtime < old:
+                    other.unlink()
+            except OSError:
+                pass
 
 
 class State:

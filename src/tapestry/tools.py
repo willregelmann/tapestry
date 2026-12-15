@@ -262,12 +262,12 @@ _KNODULE_ARGS = {a for t in SCHEMAS if t["name"] == "tapestry_knodule" for a in 
 
 class Session:
     """What a tool call needs: the mind, the session's open topics, the place it happens
-    in, its episode when the host keeps one, and how to show text to this host."""
+    in, and its episode when the host keeps one."""
 
     def __init__(self, mind: Mind, open_topics: list[str], *,
                  place: str | None = None, episode: Episode | None = None,
                  on_change: Callable[[list[str]], None] | None = None,
-                 escape: Callable[[str], str] = lambda s: s, by: str = "agent",
+                 by: str = "agent",
                  read: Callable[[str], dict] = lambda url: sources.read(url)) -> None:
         self.mind = mind
         self.by = by          # who makes the calls: the agent, or the owner in the viewer
@@ -275,7 +275,6 @@ class Session:
         self.place = place
         self.episode = episode
         self._changed = on_change
-        self._escape = escape
         self._read_source = read
 
     def searched(self, extra: list[str] = ()) -> list[str]:
@@ -296,14 +295,7 @@ class Session:
     def _kept(self, topics: list[str]) -> list[str]:
         """The working memory of these topics and what is under them, as it's shown."""
         now = time.time()
-        return [self._escape(render.working_line(w, now)) for w in working.held(self.mind, topics, now=now)]
-
-    def _escaped(self, found: Any) -> Any:
-        """Whatever a memory or a description says, anywhere in a result, as this host is shown text."""
-        if isinstance(found, dict):
-            return {k: self._escape(v) if k in ("says", "description") and isinstance(v, str)
-                    else self._escaped(v) for k, v in found.items()}
-        return [self._escaped(v) for v in found] if isinstance(found, list) else found
+        return [render.working_line(w, now) for w in working.held(self.mind, topics, now=now)]
 
     def _logged(self, args: dict[str, Any]) -> dict:
         """What every change this session makes is recorded with."""
@@ -330,7 +322,7 @@ class Session:
             return {"error": f"{e}; nothing was read"}
         ep = Episode.read(self.mind, self.episode.id, address=page["url"], title=page["title"],
                           topic=topic, place=self.place, passages=page["sections"])
-        return {"read": self._escape(page["title"]), "url": page["url"], "passages": len(page["sections"]),
+        return {"read": page["title"], "url": page["url"], "passages": len(page["sections"]),
                 "topic": topic, "reading": ep.id,
                 "note": "Read. What it says is drawn into memory after this session ends; recall won't find it until then."}
 
@@ -368,7 +360,7 @@ class Session:
             return {"error": f"a knodule is passed whole here, and this takes no {', '.join(sorted(extra))}; "
                              "nothing was changed"}
         action, confirmed = args.get("action") or "list", args.get("confirmed") is True
-        says = lambda ids: [self._escape(self.mind.content(m)) for m in ids]
+        says = lambda ids: [self.mind.content(m) for m in ids]
         given = lambda arg: Knodule.parse(args[arg]) if args.get(arg) is not None else None
         try:
             if action == "publish":
@@ -382,9 +374,9 @@ class Session:
                                                follows=given("follows_knodule"))
                 if not confirmed:
                     return {"published": False, "name": k.name, "version": k.version, "publisher": k.publisher,
-                            "description": self._escape(k.description),
+                            "description": k.description,
                             "topics": [k.name + ("/" + t["name"] if t["name"] else "") for t in k.topics],
-                            "memories": len(k.memories), "says": [self._escape(m["content"]) for m in k.memories],
+                            "memories": len(k.memories), "says": [m["content"] for m in k.memories],
                             **({"left_out_from_other_knodules": left_out} if left_out else {}),
                             "note": "Nothing has been published. These are every memory that would go, "
                                     "including any also filed in other topics. Tell the user and ask; "
@@ -400,7 +392,7 @@ class Session:
                     return {"mounted": False, "note": f"{k.name} v{k.version} is mounted already; nothing changed"}
                 shown = {"name": k.name, "version": k.version, "was": plan.was, "topic": plan.topic,
                          "publisher": f"{k.publisher} (as the knodule says; not verified)",
-                         "description": self._escape(k.description), "memories": len(k.memories),
+                         "description": k.description, "memories": len(k.memories),
                          "adds": len(plan.new), "confirms": len(plan.repeated) + len(plan.adopted),
                          "replaces": len(plan.replaced),
                          **({"would_forget": says(plan.forgotten)} if plan.forgotten else {}),
@@ -427,8 +419,7 @@ class Session:
                 share.remove(self.mind, plan)
                 return {"removed": True, "name": name, "forgotten": len(plan.forgotten),
                         "kept_as_your_own": len(plan.kept)}
-            return {"knodules": [{**k, "description": self._escape(k["description"]),
-                                  "publisher": f"{k['publisher']} (as the knodule says)",
+            return {"knodules": [{**k, "publisher": f"{k['publisher']} (as the knodule says)",
                                   "published": render.learned(k["published_at"])}
                                  for k in share.mounted(self.mind)]}
         except (Invalid, KeyError, ValueError) as e:
@@ -472,7 +463,7 @@ class Session:
             shown = render.budgeted(hits, render.PROMPT_BUDGET, via_tool=False)
             if self.by == "agent":
                 self.mind.surface(h.id for h in hits[:render.fitting(hits, render.PROMPT_BUDGET)])
-            return {**result, "memories": self._escape(shown)}
+            return {**result, "memories": shown}
         if name == "tapestry_why":
             mid = self._memory_id(args.get("memory"))
             if mid is None:
@@ -513,7 +504,7 @@ class Session:
             plan = self.mind.forgetting(mid)
             if args.get("confirmed") is not True:
                 return {"forgotten": False, "memory": mid,
-                        "says": self._escape(self.mind.content(mid)),
+                        "says": self.mind.content(mid),
                         "would_also_forget": len(plan.ids) - 1,
                         "would_become_current_again": plan.restored,
                         "note": "Nothing has been forgotten yet. Tell the user what will go and ask; "
@@ -663,7 +654,7 @@ class Session:
                     return change.undo_session(self.mind, args["session"], **mine)
                 return {"error": "undo needs a change's number or a session; nothing was changed"}
             limit = args.get("limit") if isinstance(args.get("limit"), int) else 20
-            return {"changes": [{**c, "at": render.ago(c["at"], time.time()), "reason": self._escape(c["reason"])}
+            return {"changes": [{**c, "at": render.ago(c["at"], time.time())}
                                 for c in change.log(self.mind, limit=min(max(limit, 1), 100),
                                                     session=args.get("session") or None)],
                     "this_session": mine["session"]}
@@ -676,12 +667,12 @@ class Session:
             limit = args.get("limit")
             found = introspect.digest(self.mind, section=args.get("section") or None, topic=topic,
                                       limit=min(max(int(limit), 1), 30) if isinstance(limit, int) else 10)
-            return {**self._escaped(found),
+            return {**found,
                     "read": "every topic, open or not" if not topic else f"{topic} and what is under it",
                     "note": "Counted, not judged: each item is a place to look."}
         if name == "tapestry_working":
             action, now = args.get("action") or "list", time.time()
-            shown = lambda w: self._escape(render.working_line(w, now))
+            shown = lambda w: render.working_line(w, now)
             if action in ("rewrite", "remove"):
                 ref = str(args.get("id") or "").strip().lower().removeprefix("w")
                 if not (ref.isascii() and ref.isdigit()):

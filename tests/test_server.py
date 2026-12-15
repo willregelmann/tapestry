@@ -35,6 +35,8 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")
+    # What a hook leaves to a process of its own happens at once, in this one.
+    monkeypatch.setattr(cc, "_detached", lambda *argv: cli.main(list(argv)))
     home = tmp_path / "server"
     reg = server.Registry(home)
     owner = reg.open_account(OWNER, "will")
@@ -177,11 +179,10 @@ def hook(event, **kw):
 
 def tool(cwd, session, name, **args):
     s = mcp_server.Server(cwd=str(cwd), instance="none")
-    s._sid = None
     import os
     os.environ["CLAUDE_CODE_SESSION_ID"] = session
     try:
-        return json.loads(s._tools().call(name, args))
+        return json.loads(s.call(name, args))
     finally:
         del os.environ["CLAUDE_CODE_SESSION_ID"]
 
@@ -247,8 +248,10 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
                                               prompt="Atlas deploys to Fly.io?")
     refused = tool(repo, "s2", "tapestry_note", content="Atlas has 40 tests.", source="user")
     assert "reads only" in refused["error"]
-    with pytest.raises(remote.Unreachable, match="403"):
-        cc.ingest(str(transcript(tmp_path, ("user", "Remember this."))), str(repo), "s2")
+    cc.ingest(str(transcript(tmp_path, ("user", "Remember this."))), str(repo), "s2", end=True)
+    for what in ("turns", "end"):
+        with pytest.raises(remote.Unreachable, match="403"):
+            remote.call(remote.configured(cc.home()), what, {"session": "s2"})
     assert http(srv, "POST", "/v1/end", {"Authorization": f"Bearer {reader.token}", "Content-Type": "application/json"},
                 json.dumps({"session": "s1"}))[0] == 403
     m = served(srv, "will").mind
@@ -377,6 +380,105 @@ def test_a_server_that_cannot_be_reached_is_memory_unavailable_never_empty(tmp_p
     assert hook("UserPromptSubmit", session_id="s1", cwd=str(repo), prompt="where does atlas deploy?").startswith(
         "[MEMORY UNAVAILABLE")
     assert "couldn't be reached" in tool(repo, "s1", "tapestry_recall", query="atlas")["error"]
+
+
+@pytest.fixture
+def outage(monkeypatch):
+    """Cuts the machine off from its server while it is on."""
+    real, down = remote.call, {"now": False}
+
+    def call(server, what, body, **kw):
+        if down["now"]:
+            raise remote.Unreachable("the memory server at test couldn't be reached (outage)")
+        return real(server, what, body, **kw)
+    monkeypatch.setattr(remote, "call", call)
+    return lambda on: down.update(now=on)
+
+
+def said_in(srv, session, mind="will"):
+    return [t["text"] for t in served(srv, mind).mind.episode(session).turns()]
+
+
+def test_turns_claude_code_couldnt_send_are_kept_said_and_added_once_the_server_is_back(
+        tmp_path, monkeypatch, srv, repo, outage):
+    """docs/interfaces/HOOKS.md: a machine that can't reach its mind keeps the session's turns, and adds
+    them once it can. docs/primitives/MIND.md: it says so in every session until they're added."""
+    machine(tmp_path, monkeypatch, srv, "laptop")()
+    t = transcript(tmp_path, ("user", "We deploy atlas to Fly.io now."))
+    hook("Stop", session_id="s1", cwd=str(repo), transcript_path=str(t))
+    outage(True)
+    t = transcript(tmp_path, ("user", "We deploy atlas to Fly.io now."), ("assistant", "Noted."), ("user", "Goodbye."))
+    hook("SessionEnd", session_id="s1", cwd=str(repo), transcript_path=str(t))
+    for session in ("s2", "s3"):
+        told = hook("SessionStart", session_id=session, cwd=str(repo))
+        assert "MEMORY IS BEHIND: 2 turns" in told and "MEMORY UNAVAILABLE" in told
+    assert said_in(srv, "s1") == ["We deploy atlas to Fly.io now."]
+    outage(False)
+    hook("SessionStart", session_id="s4", cwd=str(repo))         # reaching it is enough
+    assert said_in(srv, "s1") == ["We deploy atlas to Fly.io now.", "Noted.", "Goodbye."]
+    assert served(srv, "will").mind.db.execute("SELECT ended_at IS NOT NULL FROM episodes WHERE id='s1'").fetchone() == (1,)
+    assert "MEMORY IS BEHIND" not in hook("SessionStart", session_id="s5", cwd=str(repo))
+
+
+def test_turns_kept_for_one_mind_are_never_added_to_another(tmp_path, monkeypatch, srv, repo, outage):
+    """docs/primitives/MIND.md: which mind a session attaches to never changes, so what it said is only ever that mind's."""
+    use = machine(tmp_path, monkeypatch, srv, "laptop")
+    use()
+    outage(True)
+    hook("Stop", session_id="s1", cwd=str(repo), transcript_path=str(transcript(tmp_path, ("user", "Will's secret."))))
+    outage(False)
+    connected(srv, cc.home(), "Claude Code on laptop", mind="ash")
+    assert "MEMORY IS BEHIND" not in hook("SessionStart", session_id="s2", cwd=str(repo))
+    assert said_in(srv, "s1", "ash") == [] and said_in(srv, "s1") == []
+    connected(srv, cc.home(), "Claude Code on laptop", mind="will")
+    hook("SessionStart", session_id="s3", cwd=str(repo))
+    assert said_in(srv, "s1", "ash") == [] and said_in(srv, "s1") == ["Will's secret."]
+
+
+def test_a_read_only_key_keeps_nothing_even_while_its_server_is_away(tmp_path, monkeypatch, srv, repo, outage):
+    """docs/interfaces/HOOKS.md: a read-only key keeps nothing."""
+    machine(tmp_path, monkeypatch, srv, "kiosk", read_only=True)()
+    outage(True)
+    hook("SessionEnd", session_id="s1", cwd=str(repo), transcript_path=str(transcript(tmp_path, ("user", "Remember this."))))
+    assert "Remember this." not in "".join(f.read_text() for f in cc.home().rglob("*") if f.is_file())
+    assert "MEMORY IS BEHIND" not in hook("SessionStart", session_id="s2", cwd=str(repo))
+
+
+def test_what_is_said_before_a_machines_key_is_approved_is_added_once_it_is(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/HOOKS.md: until the person approves it, a session is one that can't reach its mind."""
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "new"))
+    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    monkeypatch.setattr(cc, "connect_in_background", lambda url: None)
+    hook("SessionEnd", session_id="s1", cwd=str(repo), transcript_path=str(transcript(tmp_path, ("user", "Sam keeps bees."))))
+    assert "MEMORY IS BEHIND: 1 turn " in hook("SessionStart", session_id="s2", cwd=str(repo))
+    connected(srv, cc.home(), "Claude Code on new", mind="will")
+    hook("SessionStart", session_id="s3", cwd=str(repo))
+    assert said_in(srv, "s1") == ["Sam keeps bees."]
+
+
+def test_what_is_held_while_something_is_being_sent_is_sent_too(tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/MIND.md: held turns are added as soon as the machine reaches the mind."""
+    machine(tmp_path, monkeypatch, srv, "laptop")()
+    server_, outbox, real = remote.configured(cc.home()), remote.Outbox(cc.home() / "outbox.jsonl"), remote.call
+    turn = lambda n: {"session": "s1", "place": None, "turns": [{"key": f"t{n}", "source": "user", "text": f"turn {n}", "ts": n}]}
+
+    def call(server, what, body, **kw):
+        if body["turns"][0]["key"] == "t1":
+            outbox.add(turn(2), server)
+            outbox.send(server)         # another process, which finds this one sending
+        return real(server, what, body, **kw)
+    monkeypatch.setattr(remote, "call", call)
+    outbox.add(turn(1), server_)
+    outbox.send(server_)
+    assert said_in(srv, "s1") == ["turn 1", "turn 2"] and not outbox.pending()
+
+
+def test_recall_from_the_command_line_searches_the_mind_this_machine_reaches(tmp_path, monkeypatch, srv, repo, capsys):
+    """docs/primitives/MIND.md: every machine reaches the one mind, and none keeps a copy of its own."""
+    machine(tmp_path, monkeypatch, srv, "laptop")()
+    tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user")
+    assert cli.main(["recall", "Where does atlas deploy?", "--cwd", str(repo)]) == 0
+    assert "Atlas deploys to Fly.io." in capsys.readouterr().out
 
 
 def test_recall_through_the_server_is_what_the_same_mind_gives_on_this_machine(tmp_path, monkeypatch, srv, repo):
@@ -827,6 +929,8 @@ def test_recall_through_the_server_is_what_the_same_mind_gives_hermes_on_this_ma
 def test_turns_hermes_couldnt_send_are_held_said_and_added_once_the_server_is_back(tmp_path, srv, monkeypatch):
     """docs/primitives/MIND.md: a mind is behind only while a machine holds turns it couldn't add;
     that machine says so until they're added, and adds them as soon as it reaches the mind."""
+    from tapestry.hosts import hermes
+    from tests.test_hermes import toy_factory
     pi = hermes_on(tmp_path, srv, "pi")
     real = remote.call
     def down(server, what, body, **kw):
@@ -834,27 +938,28 @@ def test_turns_hermes_couldnt_send_are_held_said_and_added_once_the_server_is_ba
     monkeypatch.setattr(remote, "call", down)
     pi.sync_turn("We moved the hives on Tuesday.", "Noted.", session_id="h1")
     pi.sync_turn("Sam wants a second hive.", "Got it.", session_id="h1")
-    pi._sender.wait(5)
+    assert pi._later.settle(5)
     said = pi.prefetch("What about the hives?")
     assert "MEMORY IS BEHIND: 4 turns" in said and "MEMORY UNAVAILABLE" in said
     assert episode_turns(srv, "h1") == []
-    # A restart while the server is down loses nothing: the turns are on disk.
+    outbox = pi.home / "tapestry" / "outbox.jsonl"
+    assert outbox.stat().st_mode & 0o777 == 0o600
+    lines = outbox.read_text()
+    # A restart while the server is down loses nothing: the turns are on disk, and sent once it's back.
     pi.shutdown()
+    hermes._REACHED.clear()
     monkeypatch.setattr(remote, "call", real)
-    back = hermes_on(tmp_path, srv, "pi2")
-    back._sender = pi._sender.__class__(pi._sender.outbox, back._server)   # pi's own outbox, as after a restart
-    back._sender.kick()
-    assert back._sender.wait(10)
-    assert episode_turns(srv, "h1") == [("user", "We moved the hives on Tuesday."), ("agent", "Noted."),
-                                        ("user", "Sam wants a second hive."), ("agent", "Got it.")]
+    back = hermes.TapestryProvider(encoder_factory=toy_factory)
+    back.initialize("h2", hermes_home=str(pi.home), platform="cli")
+    assert back._later.settle(10)
+    said = [("user", "We moved the hives on Tuesday."), ("agent", "Noted."),
+            ("user", "Sam wants a second hive."), ("agent", "Got it.")]
+    assert episode_turns(srv, "h1") == said
     assert "MEMORY IS BEHIND" not in back.prefetch("What about the hives?")
-    assert pi._sender.outbox.path.stat().st_mode & 0o777 == 0o600
     # Sending again adds nothing twice.
-    for line in ('{"session": "h1", "place": null, "turns": [{"key": "%s", "source": "user", "text": "x", "ts": 1}]}'
-                 % served(srv, "ash").mind.db.execute("SELECT key FROM turns LIMIT 1").fetchone()[0],):
-        back._sender.outbox.add(json.loads(line))
-    back._sender.kick()
-    assert back._sender.wait(10) and len(episode_turns(srv, "h1")) == 4
+    outbox.write_text(lines)
+    back.prefetch("What about the hives?")
+    assert back._later.settle(10) and episode_turns(srv, "h1") == said and not outbox.read_text()
 
 
 def test_the_end_of_a_hermes_session_reaches_the_server_after_its_turns(tmp_path, srv):
@@ -878,7 +983,7 @@ def test_a_hermes_subagent_on_a_server_records_nothing_of_its_session(tmp_path, 
     m = served(srv, "ash").mind
     assert m.db.execute("SELECT count(*) FROM recalled WHERE episode='h2'").fetchone()[0] == 0
     assert m.db.execute("SELECT count(*) FROM turns WHERE episode='h2'").fetchone()[0] == 0
-    assert not sub._sender.outbox.pending()
+    assert not (sub.home / "tapestry" / "outbox.jsonl").exists()
 
 
 def test_hermes_on_a_server_that_cant_be_reached_is_memory_unavailable_never_empty(tmp_path, monkeypatch):
