@@ -7,6 +7,7 @@
 # memory is setting up rather than failing silently.
 #
 #   bin/tapestry install   build the runtime now (the hooks do this by themselves)
+#   bin/tapestry prune     remove old runtimes nothing runs from any more (so do they)
 #   bin/tapestry ...       run the tapestry CLI
 #   bin/tapestry --plugin-data DIR ...   the same, for a caller that can't set CLAUDE_PLUGIN_DATA
 #
@@ -24,10 +25,14 @@ DATA="${CLAUDE_PLUGIN_DATA:-$HOME_DIR}"        # the runtime: rebuilt from the p
 BUILT="$DATA/built-from"                       # names the runtime that is ready; written last
 # Each build gets its own directory and is used only once BUILT names it, so a build in progress,
 # or one that failed, is never run and an update never changes a runtime that is serving.
+# Every process run from a built runtime, and every process it starts, holds a shared lock on the
+# runtime's in-use file for as long as it lives (tapestry.cli), and an old runtime is deleted only
+# once it can be locked alone: a session's MCP server outlives updates and imports lazily.
 if [ -n "${TAPESTRY_PYTHON:-}" ]; then
   PY="$TAPESTRY_PYTHON"
 elif [ -s "$BUILT" ]; then
   PY="$DATA/runtime-$(cat "$BUILT")/bin/python"
+  export TAPESTRY_RUNTIME_LOCK="$DATA/runtime-$(cat "$BUILT")/in-use"
 else
   PY="$DATA/no-runtime-yet"
 fi
@@ -53,7 +58,30 @@ if [ "${1:-}" = "source-hash" ]; then
   exit 0
 fi
 
-if [ "${1:-}" = "install" ]; then
+# Delete each runtime BUILT doesn't name and no process holds. Run only under LOCK, so a runtime
+# an install is still building is never taken for an old one.
+prune() {
+  local current old
+  current="$DATA/runtime-$(cat "$BUILT" 2>/dev/null || true)"
+  for old in "$DATA"/runtime-*; do
+    [ -d "$old" ] && [ "$old" != "$current" ] || continue
+    if python3 - "$old/in-use" <<'PY'
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_CREAT, 0o644)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+PY
+    then
+      rm -rf "$old"
+    else
+      echo "$(date '+%F %T') keeping $old: a process still runs from it"
+    fi
+  done
+}
+
+if [ "${1:-}" = "install" ] || [ "${1:-}" = "prune" ]; then
   mkdir -p "$DATA/logs"
   if ! mkdir "$LOCK" 2>/dev/null; then
     if find "$LOCK" -maxdepth 0 -mmin "+$STALE_MINUTES" | grep -q .; then
@@ -65,6 +93,10 @@ if [ "${1:-}" = "install" ]; then
     fi
   fi
   trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+  if [ "$1" = "prune" ]; then
+    prune
+    exit 0
+  fi
   want="$(source_hash)"
   new="$DATA/runtime-$want"
   echo "$(date '+%F %T') building the runtime from $ROOT ($want)"
@@ -74,21 +106,21 @@ if [ "${1:-}" = "install" ]; then
   "$new/bin/python" -m tapestry.cli setup
   echo "$want" > "$BUILT.new"
   mv "$BUILT.new" "$BUILT"
-  for old in "$DATA"/runtime-*; do [ "$old" = "$new" ] || rm -rf "$old"; done
+  prune
   echo "$(date '+%F %T') ready"
   exit 0
 fi
 
-# Start the install in the background, unless one is already going.
-spawn_install() {
+# Start an install or a prune in the background, unless one is already going.
+spawn() {
   if [ -d "$LOCK" ] && ! find "$LOCK" -maxdepth 0 -mmin "+$STALE_MINUTES" | grep -q .; then
     return 0
   fi
   mkdir -p "$DATA/logs"
-  python3 - "${TAPESTRY_INSTALLER:-$ROOT/bin/tapestry}" "$LOG" <<'PY'
+  python3 - "${TAPESTRY_INSTALLER:-$ROOT/bin/tapestry}" "$LOG" "$1" <<'PY'
 import subprocess, sys
 with open(sys.argv[2], "a") as log:
-    subprocess.Popen([sys.argv[1], "install"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+    subprocess.Popen([sys.argv[1], sys.argv[3]], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                      start_new_session=True)
 PY
 }
@@ -103,9 +135,11 @@ if [ -z "${TAPESTRY_PYTHON:-}" ]; then
   case "$event" in
     SessionStart|UserPromptSubmit)
       if [ ! -x "$PY" ]; then
-        spawn_install
+        spawn install
       elif [ "$event" = "SessionStart" ] && [ "$(cat "$BUILT" 2>/dev/null || true)" != "$(source_hash)" ]; then
-        spawn_install       # an update: keep using what's there until the rebuild is done
+        spawn install       # an update: keep using what's there until the rebuild is done
+      elif [ "$event" = "SessionStart" ] && [ "$(ls -d "$DATA"/runtime-* | wc -l)" -gt 1 ]; then
+        spawn prune         # an old runtime that was still running when the last install finished
       fi ;;
   esac
 fi

@@ -30,7 +30,17 @@ import sys
 from tapestry import judge
 
 
+def _hold_runtime() -> None:
+    """Hold a shared lock on the launcher's runtime this process runs from, named by
+    TAPESTRY_RUNTIME_LOCK, for as long as the process lives. The launcher deletes an old runtime only
+    once it can lock it alone, and the variable passes to every process this one starts."""
+    if path := os.environ.get("TAPESTRY_RUNTIME_LOCK"):
+        import fcntl
+        fcntl.flock(os.open(path, os.O_RDONLY | os.O_CREAT, 0o644), fcntl.LOCK_SH)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _hold_runtime()
     ap = argparse.ArgumentParser(prog="tapestry", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
