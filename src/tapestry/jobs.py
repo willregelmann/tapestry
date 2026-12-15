@@ -9,19 +9,19 @@ while it holds a write, and does a capped amount per run, one run at a time.
 
 from __future__ import annotations
 
-import fcntl
 import os
 import subprocess
 import sys
 import traceback
 from pathlib import Path
+from typing import Callable
 
 from opentelemetry import trace
 
 from tapestry import consolidate, episode
 from tapestry import judge as judges
-from tapestry import unrecorded
 from tapestry.mind import Mind
+from tapestry.state import State
 
 tracer = trace.get_tracer("tapestry.jobs")
 
@@ -74,38 +74,29 @@ def waiting_notice(mind: Mind, draws: bool, choose: str = CHOOSE_HERE) -> str:
             f" only what you note with tapestry_note is remembered from them. {choose}]")
 
 
-CONFIGURED = object()
+def run(state: State, open_mind: Callable[[], Mind], choose: Callable[[], "judges.ClaudeDrawer | None"]) -> str:
+    """One background run on the mind `state` belongs to: old episodes go, and facts are drawn
+    from ended ones with the model `choose` gives, or none. Returns what happened, for the log.
+    Never raises.
 
-
-def run(home: Path, open_mind, behind: unrecorded.Ledger, *,
-        drawer=CONFIGURED, lock: Path | None = None) -> str:
-    """One background run: old episodes go, and facts are drawn from ended ones. Returns what
-    happened, for the log. Never raises.
-
-    One run at a time for each mind: `lock` is that mind's, beside its state, so a job for one
-    mind never stops another mind's (home's own, for the mind that lives there). The run is one
-    span, marked as an error when any of its work failed."""
+    One run at a time for each mind, so a job for one mind never stops another mind's. The run is
+    one span, marked as an error when any of its work failed."""
     with tracer.start_as_current_span("background work") as span:
-        return _run(span, home, open_mind, behind, drawer, lock)
+        return _run(span, state, open_mind, choose)
 
 
-def _run(span: trace.Span, home: Path, open_mind, behind: unrecorded.Ledger, drawer, lock: Path | None) -> str:
+def _run(span: trace.Span, state: State, open_mind, choose) -> str:
     def failed(why: str, error: Exception) -> None:
-        behind.add(why)
+        state.behind.add(why)
         span.record_exception(error)
         span.set_status(trace.StatusCode.ERROR, why)
     try:
-        drawer = judges.drawer(home) if drawer is CONFIGURED else drawer
+        drawer = choose()
     except judges.JudgeUnavailable as e:
         failed(str(e), e)
         return f"failed: {e}"
-    home.mkdir(parents=True, exist_ok=True)
-    lock_path = lock or home / "jobs.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+    with state.alone(wait=False) as alone:
+        if not alone:
             return "another job is already running"
         try:
             mind = open_mind()

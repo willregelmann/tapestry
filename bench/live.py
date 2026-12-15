@@ -37,6 +37,7 @@ from tapestry import judge as judges
 from tapestry import sample
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
+from tapestry.state import State
 
 RESULTS = Path(__file__).resolve().parent / "results.jsonl"
 CUTS = (0.3, 0.5, 0.7)
@@ -212,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
             items = [it for it in picked if it["moment"]]
             gone = len(picked) - len(items)
         else:
-            items, gone = rated(mind, args.samples or cc.home() / "state" / "samples.jsonl")
+            items, gone = rated(mind, args.samples or State(args.mind or cc.mind_path()).samples)
     finally:
         mind.close()
     print(f"{len(items)} {'unrated' if args.unrated else 'rated'} highlights to judge; "

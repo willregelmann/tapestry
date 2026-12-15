@@ -43,6 +43,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from tapestry import guide, jobs, knodule_files, remote, render, served, tools, unrecorded
 from tapestry.mind import Mind
+from tapestry.state import State
 
 logger = logging.getLogger(__name__)
 
@@ -124,9 +125,7 @@ class _Store:
 
     def __init__(self, db_path: Path, encode: Callable, model_tag: str) -> None:
         self.reader = Mind(db_path, encode=encode, model_tag=model_tag)
-        self.unrecorded = unrecorded.Ledger(Path(db_path).with_name("unrecorded.jsonl"))
-        self.state = Path(db_path).with_name("state")
-        self.behind = unrecorded.Ledger(self.state / "behind.jsonl")
+        self.state = State(db_path)
         self.lock = threading.RLock()  # serializes use of the shared read connection
         self.writes: "queue.Queue[Any]" = queue.Queue()
         self._db_path, self._encode, self._model_tag = db_path, encode, model_tag
@@ -160,7 +159,7 @@ class _Store:
                     write(mind)
                 except Exception as e:  # it already happened; the agent is told on its next prefetch
                     logger.error("tapestry could not record %s: %s", what, e)
-                    self.unrecorded.add(f"{what} couldn't be recorded ({type(e).__name__}: {e})")
+                    self.state.unrecorded.add(f"{what} couldn't be recorded ({type(e).__name__}: {e})")
         finally:
             mind.close()
 
@@ -365,7 +364,7 @@ class TapestryProvider(_Base):
             return self._remote_block()
         if not self._reader:
             return guide.GUIDE
-        behind = jobs.behind_notice(self._store.behind.take()) if self._store else ""
+        behind = jobs.behind_notice(self._store.state.behind.take()) if self._store else ""
         try:
             with self._lock:
                 # A Hermes session has no place, so its hints are about the mind as a whole.
@@ -398,7 +397,7 @@ class TapestryProvider(_Base):
         if self._reader is None:
             return self._unavailable_marker(f"tapestry failed to start ({self._init_failed})") \
                 if self._init_failed else ""
-        gap = unrecorded.notice(self._store.unrecorded.take()) if self._store else ""
+        gap = unrecorded.notice(self._store.state.unrecorded.take()) if self._store else ""
         shown: list[int] = []
         def record(ids: list[int]) -> None:
             shown.extend(ids)
@@ -524,10 +523,9 @@ class TapestryProvider(_Base):
         self._enqueue("the end of the session", lambda m: m.episode(sid).end())
         self._store.flush(timeout=30)
         try:
-            jobs.start(self._store.state / "jobs.log", "--mind", str(self._db_path),
-                       "--state", str(self._store.state))
+            jobs.start(self._store.state.folder / "jobs.log", "--mind", str(self._db_path))
         except Exception as e:
-            self._store.behind.add(f"couldn't start background work ({type(e).__name__}: {e})")
+            self._store.state.behind.add(f"couldn't start background work ({type(e).__name__}: {e})")
 
     def on_memory_write(self, action: str, target: str, content: str,
                         metadata: Optional[Dict[str, Any]] = None) -> None:

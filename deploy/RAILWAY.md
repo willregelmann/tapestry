@@ -11,7 +11,8 @@ One Railway project, `tapestry`, with one environment, `production`, and one ser
 - Its public domain is `https://tapestry-production-9877107a.up.railway.app`, routed to port 8650.
   Railway's edge gives it TLS, so Caddy isn't used here.
 - The volume `tapestry-volume` is mounted at `/data`, the server's home: its minds, `control.db`
-  with the accounts, keys, viewer sessions and the hashes of what each key's client holds, and each account's state under `accounts/`. Railway mounts a volume owned by root, so the service
+  with the accounts, keys, viewer sessions and the hashes of what each key's client holds, and each
+  mind's state beside its file (`tapestry.state`). Railway mounts a volume owned by root, so the service
   runs as root (`RAILWAY_RUN_UID=0`).
 - The deploy health check is `/v1/health`, set on the service rather than in a file.
 - Backups are Railway's scheduled backups of the volume, set in the volume's settings in the UI.

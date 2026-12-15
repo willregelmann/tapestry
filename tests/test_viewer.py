@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from tapestry import recall, render, unrecorded, viewer
+from tapestry import recall, render, viewer
 from tapestry.mind import Mind, Unreadable
+from tapestry.state import State
 from tests.test_mind import toy_encode
 
 
@@ -51,11 +52,10 @@ def written(tmp_path):
 @pytest.fixture
 def view(written, tmp_path):
     path, ids = written
-    behind = unrecorded.Ledger(tmp_path / "behind.jsonl")
+    behind = State(path).behind
     behind.add("drawing facts from s1 failed (the model timed out)")
     mind = Mind.reading(path, encode=toy_encode, model_tag="toy")
-    server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(
-        behind, unrecorded.Ledger(tmp_path / "unrecorded.jsonl"), tmp_path)))
+    server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(State(path), tmp_path)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 

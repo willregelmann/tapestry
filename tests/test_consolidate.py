@@ -6,8 +6,9 @@ import json
 
 import pytest
 
-from tapestry import consolidate, episode, jobs, judge, unrecorded
+from tapestry import consolidate, episode, jobs, judge
 from tapestry.mind import Mind
+from tapestry.state import State
 from tests.test_mind import toy_encode
 
 
@@ -194,10 +195,10 @@ def test_a_drawing_that_fails_is_told_to_the_next_session_and_the_turns_wait(tmp
     class Broken(Scripted):
         def draw(self, **kw):
             raise RuntimeError("claude exited 1")
-    behind = unrecorded.Ledger(tmp_path / "behind.jsonl")
+    state = State(mind.path)
     reopen = lambda: Mind(mind.path, encode=toy_encode, model_tag="toy")
-    out = jobs.run(tmp_path, reopen, behind, drawer=Broken())
-    assert "drawing failed" in out and "claude exited 1" in jobs.behind_notice(behind.take())
+    out = jobs.run(state, reopen, Broken)
+    assert "drawing failed" in out and "claude exited 1" in jobs.behind_notice(state.behind.take())
     assert [e.id for e in episode.waiting(mind)] == ["s1"]
 
 
@@ -210,8 +211,7 @@ def test_the_job_log_says_where_a_failed_drawing_was_raised(tmp_path, mind):
 
         def answer_that_breaks(self):
             raise TypeError("'>' not supported between instances of 'float' and 'NoneType'")
-    out = jobs.run(tmp_path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"),
-                   unrecorded.Ledger(tmp_path / "behind.jsonl"), drawer=Broken())
+    out = jobs.run(State(mind.path), lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"), Broken)
     assert "answer_that_breaks" in out
 
 
@@ -313,8 +313,7 @@ def test_a_job_draws_from_ended_conversations_beside_one_still_going_and_never_f
     going = mind.episode("going", "atlas")
     going.add_turn("going:0", "user", "Atlas moved to Render this morning.", time.time())
     drawer = Scripted({"facts": [fact("Atlas deploys to Fly.io.")]})
-    out = jobs.run(tmp_path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"),
-                   unrecorded.Ledger(tmp_path / "b"), drawer=drawer)
+    out = jobs.run(State(mind.path), lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"), lambda: drawer)
     assert "drawing: {'episodes': 1" in out
     assert [s["turns"][0][2] for s in drawer.shown] == ["We deploy atlas to Fly.io now."]
     assert going.drawn_through == 0 and memories(mind) == ["Atlas deploys to Fly.io."]
@@ -436,15 +435,15 @@ def test_the_users_answers_in_one_conversation_count_once(mind):
 
 
 def test_one_job_runs_at_a_time_for_each_mind_and_another_minds_job_never_stops_it(tmp_path, mind):
-    # docs/interfaces/JOBS.md: only one runs at a time. A Hermes agent's mind and the Claude Code
-    # user's share a machine: while one is drawn, the other's job still runs.
-    import fcntl
+    # docs/interfaces/JOBS.md: only one runs at a time on a mind. Two minds in one folder, such as
+    # two owners' on one machine: while one is drawn, the other's job still runs.
     ended(mind, "done")
     reopen = lambda: Mind(mind.path, encode=toy_encode, model_tag="toy")
-    ledger = unrecorded.Ledger(tmp_path / "b")
-    with open(tmp_path / "jobs.lock", "w") as other:               # the machine's other mind, running
-        fcntl.flock(other, fcntl.LOCK_EX)
-        out = jobs.run(tmp_path, reopen, ledger, lock=tmp_path / "hermes" / "jobs.lock",
-                       drawer=Scripted({"facts": [fact("Atlas deploys to Fly.io.")]}))
-        assert "drawing: {'episodes': 1" in out
-        assert jobs.run(tmp_path, reopen, ledger, drawer=Scripted()) == "another job is already running"
+    drawer = Scripted({"facts": [fact("Atlas deploys to Fly.io.")]})
+    with State(mind.path.with_name("other.db")).alone():
+        assert "drawing: {'episodes': 1" in jobs.run(State(mind.path), reopen, lambda: drawer)
+    link = tmp_path / "elsewhere" / "link.db"
+    link.parent.mkdir()
+    link.symlink_to(mind.path)
+    with State(link).alone():                     # the same mind, reached another way
+        assert jobs.run(State(mind.path), reopen, Scripted) == "another job is already running"

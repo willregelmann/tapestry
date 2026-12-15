@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from tapestry import belief, change, episode, jobs, recall, render, share, unrecorded, working
 from tapestry.mind import GENERAL, Mind, RecallFailed, Recalled
+from tapestry.state import State
 
 # A deliberate lookup in the viewer finds as many as the agent's own tool may ask for.
 LOOKUP = 20
@@ -177,11 +178,11 @@ def _belief(b: belief.Belief | None, now: float) -> dict | None:
     return {"word": b.word, "p": round(min(b.p, 0.99), 2), "why": belief.why(b, now)}
 
 
-def notices(behind: unrecorded.Ledger, gaps: unrecorded.Ledger, home: Path) -> Callable[[Mind], list[str]]:
+def notices(state: State, home: Path) -> Callable[[Mind], list[str]]:
     """What the next session will be told about work that is behind, read without telling it,
     so the session is still told."""
     def read(mind: Mind) -> list[str]:
-        return [n for n in (unrecorded.notice(gaps.peek()), jobs.behind_notice(behind.peek()),
+        return [n for n in (unrecorded.notice(state.unrecorded.peek()), jobs.behind_notice(state.behind.peek()),
                             jobs.waiting_notice(mind, jobs.draws(home))) if n]
     return read
 
