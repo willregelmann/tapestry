@@ -254,6 +254,93 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
     assert m.db.execute("SELECT count(*) FROM episodes WHERE id='s2'").fetchone()[0] == 0
 
 
+PUBLIC = "93.184.216.34"
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """The network, at the edge of the process: one site on the public web at PUBLIC, and one only
+    this machine reaches. `reached` is every address connected to on their behalf."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.startswith("/to/"):
+                self.send_response(302)
+                self.send_header("Location", urllib.parse.unquote(self.path[4:]))
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"Bees overwinter in a cluster.")
+
+        def log_message(self, *a):
+            pass
+    site = HTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    names = {"public.example": [[PUBLIC]], "inside.example": [["127.0.0.1"]], "both.example": [[PUBLIC, "127.0.0.1"]],
+             "changes.example": [[PUBLIC], ["127.0.0.1"]]}
+    look_up, connect, reached = socket.getaddrinfo, socket.create_connection, []
+    def getaddrinfo(host, port, *a, **kw):
+        if host not in names:
+            return look_up(host, port, *a, **kw)
+        answers = names[host]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))
+                for ip in (answers.pop(0) if len(answers) > 1 else answers[0])]
+    def create_connection(address, *a, **kw):
+        if address[0] == PUBLIC:
+            reached.append(PUBLIC)
+            return connect(site.server_address, *a, **kw)
+        if address[1] in (site.server_port, 80):
+            reached.append(address[0])
+        return connect(address, *a, **kw)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    yield {"port": site.server_port, "reached": reached}
+    site.shutdown()
+    site.server_close()
+
+
+def _read_on(srv, token, url):
+    code, _, body = http(srv, "POST", "/v1/tool", {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                         json.dumps({"session": "s1", "name": "tapestry_read", "arguments": {"url": url, "topic": "general"}}))
+    assert code == 200, body
+    return json.loads(json.loads(body)["text"])
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:{port}/", "http://localhost:{port}/", "http://[::1]:{port}/", "http://[::ffff:127.0.0.1]:{port}/",
+    "http://[64:ff9b::7f00:1]:{port}/", "http://10.0.0.1:{port}/", "http://169.254.169.254/", "http://[fd12::1]:{port}/",
+    "https://127.0.0.1:{port}/", "http://inside.example:{port}/", "http://both.example:{port}/wiki/Bees",
+    "http://public.example/to/http%3A%2F%2Finside.example%3A{port}%2F", "http://public.example/to/ftp%3A%2F%2F127.0.0.1%3A{port}%2F"])
+def test_a_server_never_fetches_what_only_its_own_network_reaches(tmp_path, monkeypatch, srv, web, url):
+    """docs/interfaces/TOOLS.md: a server fetches only what is on the public web."""
+    token = machine(tmp_path, monkeypatch, srv, "laptop").token
+    got = _read_on(srv, token, url.format(port=web["port"]))
+    assert "nothing was read" in got["error"]
+    assert set(web["reached"]) <= ({PUBLIC} if "/to/" in url else set())
+    assert served(srv, "will").mind.db.execute("SELECT count(*) FROM episodes WHERE kind='reading'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("url", ["http://public.example/bees", "http://changes.example/bees",
+                                 "http://public.example/to/http%3A%2F%2Fpublic.example%2Fbees"])
+def test_a_server_reads_a_source_on_the_public_web(tmp_path, monkeypatch, srv, web, url):
+    token = machine(tmp_path, monkeypatch, srv, "laptop").token
+    got = _read_on(srv, token, url)
+    assert got.get("passages") == 1, got
+    assert set(web["reached"]) == {PUBLIC}
+
+
+def test_a_mind_on_this_machine_reads_a_source_only_this_machine_reaches(tmp_path, web):
+    """docs/interfaces/TOOLS.md: a source is fetched from where the mind is."""
+    from tapestry import tools
+    m = Mind(tmp_path / "local.db", encode=toy_encode, model_tag="toy")
+    got = json.loads(tools.Session(m, [], episode=m.episode("s1", None)).call(
+        "tapestry_read", {"url": f"http://127.0.0.1:{web['port']}/bees"}))
+    assert got.get("passages") == 1, got
+    m.close()
+
+
 UNREACHABLE = {"url": "http://127.0.0.1:9", "client_id": "c", "token_endpoint": "http://127.0.0.1:9/token",
                "resource": "http://127.0.0.1:9/mcp", "access_token": "a", "refresh_token": "r",
                "expires_at": 4102444800}

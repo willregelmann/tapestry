@@ -54,7 +54,7 @@ from typing import Callable
 
 from opentelemetry import trace
 
-from tapestry import jobs, served, tools, unrecorded, viewer
+from tapestry import jobs, served, sources, tools, unrecorded, viewer
 from tapestry.mind import Mind
 
 logger = logging.getLogger("tapestry.server")
@@ -588,7 +588,8 @@ class Server:
         opened = self.open_topics(s.account_id)
         sess = tools.Session(s.mind, opened.get(conversation, place), place=place,
                              episode=s.mind.episode(session, place) if (session and writes) else None,
-                             on_change=lambda names: opened.save(conversation, place, names))
+                             on_change=lambda names: opened.save(conversation, place, names),
+                             read=sources.read_public)
         text = sess.call(body.get("name") or "", body.get("arguments") or {})
         if not writes and '"error"' in text and "readonly" in text:
             text = json.dumps({"error": "this key reads only; nothing was changed"})

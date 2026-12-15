@@ -1,6 +1,8 @@
 """Any source as passages: what a reading is made of, whatever was read (docs/primitives/EPISODE.md).
 
     read(url) -> {"title", "url", "sections": [(heading, text), ...]} or raises Unreadable
+    read_public(url) -> the same, for a machine that reads on others' behalf: only what is on the
+                        public web, never what its own machine or network can reach
 
 A source is anything with an address: a wiki page goes through its site's API, so its furniture
 is left out; an arXiv abstract or PDF is read as its HTML version; other HTML as sections under
@@ -11,15 +13,19 @@ Unreadable, with why, and is never returned empty.
 
 from __future__ import annotations
 
+import http.client
+import ipaddress
 import json
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import urllib.parse
 import urllib.request
 from html import unescape
 from html.parser import HTMLParser
+from typing import Callable
 
 AGENT = "tapestry/0 (reads a source an agent asked to learn from, once)"
 PASSAGE = 7_500   # the most one passage holds: under what a drawer is shown of one turn
@@ -88,13 +94,68 @@ class Unreadable(Exception):
     pass
 
 
-def _get(url: str) -> tuple[bytes, str, str]:
+# IPv6 ranges Python calls global that can lead to a private address: two that carry an IPv4
+# address inside them, and the retired site-local range.
+_LEADS_INSIDE = [ipaddress.ip_network(n) for n in ("64:ff9b::/96", "2002::/16", "fec0::/10")]
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%")[0])
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_global and not ip.is_multicast and not any(ip in n for n in _LEADS_INSIDE)
+
+
+class _PublicHTTP(http.client.HTTPConnection):
+    def connect(self) -> None:
+        # Connects to the address it checked: looking the name up again could give another one.
+        found = [where[:2] for *_, where in socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)]
+        if not all(_is_public(address) for address, _ in found):
+            raise OSError(f"{self.host} isn't on the public web")
+        for i, where in enumerate(found, 1):
+            try:
+                self.sock = socket.create_connection(where, self.timeout)
+                return
+            except OSError:
+                if i == len(found):
+                    raise
+
+
+class _PublicHTTPS(http.client.HTTPSConnection, _PublicHTTP):
+    """HTTPSConnection wraps whatever connection the next class makes, which is _PublicHTTP's."""
+
+
+class _PublicHandler(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTP, req)
+
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPS, req)
+
+
+def _public_opener() -> urllib.request.OpenerDirector:
+    """Every redirect is opened here too, so it is checked like the first address. Built by hand
+    because build_opener adds proxies and FTP, which would connect without the check."""
+    opener = urllib.request.OpenerDirector()
+    for handler in (_PublicHandler, urllib.request.HTTPRedirectHandler, urllib.request.HTTPDefaultErrorHandler,
+                    urllib.request.HTTPErrorProcessor, urllib.request.UnknownHandler):
+        opener.add_handler(handler())
+    return opener
+
+
+Fetch = Callable[[str], tuple[bytes, str, str]]
+
+
+def _fetch(url: str, open_: Callable = urllib.request.urlopen) -> tuple[bytes, str, str]:
     req = urllib.request.Request(url, headers={"User-Agent": AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=40) as r:
+        with open_(req, timeout=40) as r:
             return r.read(), r.headers.get("Content-Type", ""), r.geturl()
     except Exception as e:
         raise Unreadable(f"couldn't fetch {url}: {type(e).__name__}: {e}") from None
+
+
+def _fetch_public(url: str) -> tuple[bytes, str, str]:
+    return _fetch(url, _public_opener().open)
 
 
 def _split(sections: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -118,7 +179,7 @@ def _split(sections: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return out
 
 
-def _mediawiki(url: str) -> dict | None:
+def _mediawiki(url: str, fetch: Fetch) -> dict | None:
     """A wiki page through its site's own API, so the site's furniture is left out."""
     u = urllib.parse.urlparse(url)
     if "/wiki/" not in u.path:
@@ -128,7 +189,7 @@ def _mediawiki(url: str) -> dict | None:
         q = urllib.parse.urlencode({"action": "parse", "page": title, "prop": "text", "format": "json",
                                     "redirects": 1, "formatversion": 2})
         try:
-            body, _, _ = _get(f"{api}?{q}")
+            body, _, _ = fetch(f"{api}?{q}")
             parsed = json.loads(body).get("parse")
         except (Unreadable, ValueError):
             continue
@@ -170,16 +231,20 @@ def markdown(text: str, fallback: str) -> dict:
     return {"title": title or fallback, "sections": found}
 
 
-def read(url: str) -> dict:
+def read_public(url: str) -> dict:
+    return read(url, _fetch_public)
+
+
+def read(url: str, fetch: Fetch = _fetch) -> dict:
     url = url.strip()
     if not re.match(r"https?://", url):
         raise Unreadable(f"{url!r} is not a web address")
-    page = _mediawiki(url)
+    page = _mediawiki(url, fetch)
     if page is None:
         m = re.match(r"https?://(?:www\.)?arxiv\.org/(?:abs|pdf|html)/([^?#]+?)(?:\.pdf)?/?$", url)
         if m:
             url = f"https://arxiv.org/html/{m.group(1)}"
-        body, kind, final = _get(url)
+        body, kind, final = fetch(url)
         if "pdf" in kind or body[:5] == b"%PDF-":
             if not shutil.which("pdftotext"):
                 raise Unreadable("this is a PDF and pdftotext isn't installed")
