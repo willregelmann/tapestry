@@ -37,6 +37,9 @@ class Unreachable(Exception):
     """The server couldn't be reached, or refused this machine's key. Nothing was done."""
 
 
+KNOWN = ("mind_id", "access")   # what the server said this machine's key is, kept beside it
+
+
 def config_file(home: Path) -> Path:
     return home / "remote.json"
 
@@ -45,7 +48,9 @@ def configured(home: Path) -> dict | None:
     """The server this machine reaches its mind on, or None when the mind is on this machine."""
     try:
         c = json.loads(config_file(home).read_text())
-        return {"url": c["url"].rstrip("/"), "home": str(home)} if c.get("refresh_token") else None
+        if not c.get("refresh_token"):
+            return None
+        return {"url": c["url"].rstrip("/"), "home": str(home), **{k: c[k] for k in KNOWN if k in c}}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -196,7 +201,21 @@ def _connect(home: Path, url: str, name: str, browse: Callable[[str], object], s
                       "expires_at": time.time() + int(tokens.get("expires_in", 3600))})
     finally:
         lock.close()
-    return call({"url": url, "home": str(home)}, "whoami", {})
+    return _learn({"url": url, "home": str(home)})
+
+
+def _learn(server: dict) -> dict:
+    """Ask the server what this machine's key is, and keep what it says beside the key, so it is
+    still known when the server can't be reached."""
+    who = call(server, "whoami", {})
+    home = Path(server["home"])
+    lock = _lock(home)
+    try:
+        held = json.loads(config_file(home).read_text())
+        _write(home, {**held, **{k: who[k] for k in KNOWN if k in who}})
+    finally:
+        lock.close()
+    return who
 
 
 def disconnect(home: Path) -> bool:
@@ -239,17 +258,19 @@ BATCH = 200
 
 
 class Outbox:
-    """Turns, and ends of sessions, that this machine holds until it reaches the mind's server
+    """Turns, and ends of sessions, that this machine holds until it reaches the mind they belong to
     (docs/primitives/MIND.md: a mind is behind only while a machine holds turns it couldn't add).
 
-    Kept in a file of one JSON line each, so they outlive the process and a restart. Adding is
-    an append under a short lock, so it never waits on the network; one sender at a time, in any
-    process, sends them in order and drops each once the server has it. A turn sent twice is
-    added once, since the server keys turns.
+    Kept in a file of one JSON line each, so they outlive the process and a restart. Each line says
+    which mind it is for, so one held for a mind is never sent to another this machine is connected to
+    later. Adding is an append under a short lock, so it never waits on the network; one sender at a
+    time, in any process, sends them in order and drops each once the server has it. A turn sent twice
+    is added once, since the server keys turns.
     """
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self._why = path.with_name(path.name + ".why")   # why the last send stopped, for every process to say
 
     def _flock(self, suffix: str, *, wait: bool = True):
         import fcntl
@@ -262,72 +283,98 @@ class Outbox:
             return None
         return fh
 
-    def add(self, item: dict) -> None:
+    def add(self, item: dict, server: dict) -> None:
+        to = {k: server[k] for k in ("url", "mind_id") if k in server}
         lock = self._flock(".lock")
         try:
             # What was said is private, so only the owner of this machine's account can read it.
             fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a") as fh:
-                fh.write(json.dumps(item) + "\n")
+                fh.write(json.dumps({**item, "to": to}) + "\n")
         finally:
             lock.close()
 
-    def pending(self) -> list[dict]:
+    def _lines(self, server: dict | None) -> list[str]:
+        """The lines held for this server's mind, oldest first, or every line. A line matches on
+        what was known when it was held: before a key is approved, only the server's address is."""
         try:
-            return [json.loads(line) for line in self.path.read_text().splitlines() if line.strip()]
+            lines = [line for line in self.path.read_text().splitlines() if line.strip()]
         except FileNotFoundError:
             return []
+        return [line for line in lines if server is None or all(
+            server.get(k, v) == v for k, v in (json.loads(line).get("to") or {}).items())]
 
-    def waiting(self) -> int:
+    def pending(self, server: dict | None = None) -> list[dict]:
+        return [json.loads(line) for line in self._lines(server)]
+
+    def waiting(self, server: dict | None = None) -> int:
         """How many turns are waiting."""
-        return sum(len(i.get("turns") or []) for i in self.pending())
+        return sum(len(i.get("turns") or []) for i in self.pending(server))
 
-    def send(self, server: dict, *, timeout: float = 20.0) -> str | None:
-        """Send what is held, in order, until the server has it all or refuses. Returns why it
-        stopped short, or None. Another sender already at it counts as sending."""
+    def behind(self, server: dict) -> tuple[int, str | None]:
+        """How many turns a send couldn't deliver, and why. Turns merely on their way aren't behind."""
+        try:
+            return self.waiting(server), self._why.read_text()
+        except FileNotFoundError:
+            return 0, None
+
+    def _drop(self, sent: list[str]) -> None:
+        gone = set(sent)
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+            fh.write("".join(line + "\n" for line in self._lines(None) if line not in gone))
+        tmp.replace(self.path)
+
+    def send(self, server: dict, *, timeout: float = 60.0) -> None:
+        """Send what is held for this server's mind, in order, until it has it all or can't be
+        reached. Returns at once when another sender is at it, which sends what was just added too."""
         sender = self._flock(".send", wait=False)
         if sender is None:
-            return None
+            return
         try:
-            lock = self._flock(".lock")
-            try:
-                items = self.pending()
-            finally:
-                lock.close()
-            done, why = 0, None
-            while done < len(items):
-                item = items[done]
-                try:
-                    if item.get("end"):
-                        call(server, "end", {"session": item["session"], "place": item.get("place")}, timeout=timeout)
-                        n = 1
-                    else:
-                        # Consecutive turns of one session go together.
-                        n, turns = 0, []
-                        while (done + n < len(items) and not items[done + n].get("end")
-                               and items[done + n]["session"] == item["session"] and len(turns) < BATCH):
-                            turns += items[done + n]["turns"]
-                            n += 1
-                        call(server, "turns", {"session": item["session"], "place": item.get("place"), "turns": turns},
-                             timeout=timeout)
-                except Unreachable as e:
-                    why = str(e)
-                    break
-                done += n
-            if done:
-                # Only appends happen meanwhile, so what was sent is still the file's first lines.
+            while True:
                 lock = self._flock(".lock")
                 try:
-                    rest = self.path.read_text().splitlines(keepends=True)[done:]
-                    tmp = self.path.with_name(self.path.name + ".tmp")
-                    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
-                        fh.write("".join(rest))
-                    tmp.replace(self.path)
+                    if not (lines := self._lines(server)):
+                        self._why.unlink(missing_ok=True)
+                        sender.close()   # while nothing can be added, so nothing added is left for nobody
+                        return
                 finally:
                     lock.close()
-            return why
+                try:
+                    if "access" not in server:
+                        server = {**server, **_learn(server)}
+                        continue
+                    sent = lines if server["access"] == "read" else self._deliver(server, lines, timeout)
+                except Exception as e:
+                    self._why.write_text(str(e) if isinstance(e, Unreachable) else f"{type(e).__name__}: {e}")
+                    raise
+                lock = self._flock(".lock")
+                try:
+                    self._drop(sent)
+                finally:
+                    lock.close()
+        except Unreachable:
+            pass
         finally:
             sender.close()
+
+    @staticmethod
+    def _deliver(server: dict, lines: list[str], timeout: float) -> list[str]:
+        """Send the first of these, with the turns of the same session that follow it, up to a batch.
+        Returns the lines the server now has."""
+        first, *rest = [json.loads(line) for line in lines]
+        where = {k: v for k, v in first.items() if k not in ("to", "turns", "end")}
+        if first.get("end"):
+            call(server, "end", where, timeout=timeout)
+            return lines[:1]
+        turns, n = list(first["turns"]), 1
+        for item in rest:
+            if item.get("end") or item["session"] != first["session"] or len(turns) + len(item["turns"]) > BATCH:
+                break
+            turns, n = turns + item["turns"], n + 1
+        call(server, "turns", {**where, "turns": turns}, timeout=timeout)
+        return lines[:n]
 
 
 def behind_notice(waiting: int, why: str | None) -> str:

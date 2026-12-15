@@ -1,24 +1,24 @@
-"""What a mind does at each hook, wherever it lives (docs/interfaces/HOOKS.md).
+"""What a mind does at each moment a host hands over, wherever the mind lives (docs/interfaces/HOOKS.md).
 
-The Claude Code adapter calls these on a mind on its own machine, and the server calls the
-same ones on a mind it serves, so a session behaves the same whichever way it reaches its
-mind. Each takes the mind already opened and leaves opening, failing and notices that belong
-to one machine to its caller.
+A host on the mind's own machine and the server that serves it both hold an `Attached`, so a
+session behaves the same whichever way it reaches its mind. `tapestry.reach` is how a host gets to
+one. Opening the mind, and what to say when that fails, are left to whoever holds it.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
+import logging
 import time
-from pathlib import Path
-from typing import Callable, Union
+from dataclasses import dataclass
+from typing import Any, Callable, NamedTuple
 
-from tapestry import guide, recall, render, share, working
+from tapestry import guide, jobs, recall, render, share, sources, tools, unrecorded, working
 from tapestry.mind import Mind, RecallFailed
+from tapestry.state import State
+
+logger = logging.getLogger(__name__)
 
 PLACE_QUERY = "Where things stand in {place}: what was decided, what is unfinished, and who I am working with."
-KEPT = 30 * 86400   # what one session left behind is of no use to another, so it is cleared out
 
 
 def unavailable(why: str) -> str:
@@ -26,55 +26,44 @@ def unavailable(why: str) -> str:
             "evidence that memory holds nothing relevant; it wasn't consulted.]")
 
 
+def start_without(why: str) -> str:
+    """What a session starts with when its mind can't be consulted."""
+    return unavailable(why) + "\n\n" + guide.GUIDE
+
+
 READ_ONLY = ("[THIS SESSION READS MEMORY ONLY: its key may read this mind but not write to it, so "
              "nothing said here will be remembered, and noting, correcting or forgetting will be refused.]")
 
 
-class OpenTopics:
-    """The topics each session opened beyond its place, kept by session in `folder`
-    (docs/primitives/TOPIC.md: opened for one session, never another)."""
+@dataclass(frozen=True)
+class Where:
+    """The session a moment belongs to, and the place it happens in, if it has one.
 
-    def __init__(self, folder: Path) -> None:
-        self.folder = folder
+    `records` is off for a session whose turns the host doesn't want kept, such as a subagent's. A
+    host that reaches only the tools has a `conversation` in place of a session: it keeps its open
+    topics and has no episode."""
+    session: str | None
+    place: str | None = None
+    place_description: str | None = None
+    records: bool = True
+    conversation: str | None = None
 
-    def _file(self, session: str) -> Path:
-        return self.folder / hashlib.sha256(session.encode()).hexdigest()[:24]
+    def body(self) -> dict:
+        """As a request to a server names it."""
+        return {"session": self.session, "place": self.place, "place_description": self.place_description,
+                "record": self.records}
 
-    def get(self, session: str | None, place: str | None) -> list[str]:
-        names = [place] if place else []
-        try:
-            extra = json.loads(self._file(session).read_text()) if session else []
-        except (OSError, ValueError):
-            extra = []
-        return names + [n for n in extra if n not in names]
-
-    def save(self, session: str | None, place: str | None, names: list[str]) -> None:
-        if not session:
-            return
-        f = self._file(session)
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps([n for n in names if n != place]))
-        old = time.time() - KEPT
-        for other in f.parent.iterdir():
-            try:
-                if other.stat().st_mtime < old:
-                    other.unlink()
-            except OSError:
-                pass
+    @classmethod
+    def named(cls, body: dict) -> "Where":
+        return cls(session=body.get("session"), place=body.get("place"),
+                   place_description=body.get("place_description"), records=body.get("record") is not False,
+                   conversation=body.get("conversation"))
 
 
-# What a host does with the highlights a session was shown: True records them in the session's
-# episode now, a function is handed their ids to record its own way, False records nothing.
-Record = Union[bool, Callable[[list[int]], None]]
-
-
-def _recorded(mind: Mind, session: str | None, place: str | None, record: Record, ids: list[int]) -> None:
-    if not (session and ids and record):
-        return
-    if callable(record):
-        record(ids)
-    else:
-        mind.episode(session, place).add_recalled(ids)
+class Shown(NamedTuple):
+    """What recall puts before a turn: the text, empty when there is nothing, and how many highlights."""
+    text: str
+    highlights: int = 0
 
 
 def ensure_place(mind: Mind, place: str | None, description: str | None) -> None:
@@ -83,55 +72,111 @@ def ensure_place(mind: Mind, place: str | None, description: str | None) -> None
         mind.topic(place, description or f"The {place} project")
 
 
-def session_start(mind: Mind, *, place: str | None, opened: list[str], attached: str,
-                  notices: list[str] = (), read_only: bool = False) -> str:
-    """What a session starts with: notices, the guide, the topic directory, the working memory
-    in view and recall's hints for the session's place. Raises only when the mind itself
-    can't be read; a recall that fails is said in the text."""
-    topics = share.marked(mind, mind.topics())
-    try:
-        kept = render.working(working.in_view(mind, opened), time.time())
-    except Exception as e:
-        kept = "\n\n" + unavailable(f"working memory couldn't be read ({type(e).__name__}: {e})")
-    try:
-        query = PLACE_QUERY.format(place=f"the {place} project" if place else "my work")
-        shown = render.automatic(recall.session_start(mind, query, opened))
-        recalled = (f"\n\nAbout {f'the {place} project' if place else 'your work'} in memory:\n" + shown) if shown else ""
-    except RecallFailed as e:
-        recalled = "\n\n" + unavailable(f"recall for the session's place failed ({e})")
-    gap = "\n".join(n for n in (*notices, *([READ_ONLY] if read_only else [])) if n)
-    return ((gap + "\n\n") if gap else "") \
-        + f"Long-term memory (tapestry) is on, attached to the mind {attached}. Searching the general " \
-          f"topic{' plus ' + ', '.join(opened) if opened else ''}.\n\n" \
-        + guide.GUIDE + render.directory(topics, opened) + kept + recalled
+class Attached:
+    """An open mind with what is kept beside it, as the sessions attached to it use it."""
 
+    def __init__(self, mind: Mind, state: State, *, name: str, draws: Callable[[], bool],
+                 start_jobs: Callable[[], Any], choose: str = jobs.CHOOSE_HERE,
+                 read: Callable[[str], dict] = lambda url: sources.read(url)) -> None:
+        self.mind, self.state = mind, state
+        self.name = name              # what a session is told it is attached to
+        self._draws = draws           # whether a model was chosen to draw facts here, and who chooses one
+        self._choose = choose
+        self._start_jobs = start_jobs
+        self._read = read
 
-def before_turn(mind: Mind, *, session: str | None, place: str | None, prompt: str, opened: list[str],
-                notices: list[str] = (), record: Record = True) -> str | None:
-    """Recall's highlights and hints for this prompt, after any notices; None when there is
-    nothing to show. A recall that fails is said in the text."""
-    gap = "\n".join(n for n in notices if n)
-    gap = gap + "\n" if gap else ""
-    try:
-        auto = recall.before_turn(mind, prompt, opened)
-        _recorded(mind, session, place, record, [h.id for h in auto.highlights])
-    except RecallFailed as e:
-        return gap + unavailable(f"recall failed ({e})")
-    shown = render.automatic(auto)
-    if not shown:
-        return gap.strip() or None
-    return gap + "From long-term memory:\n" + shown
+    def _records(self, where: Where) -> bool:
+        return where.records and not self.mind.reads_only
 
+    def _opened(self, where: Where) -> list[str]:
+        if not self.mind.reads_only:
+            ensure_place(self.mind, where.place, where.place_description)
+        return self.state.open_topics.get(where.conversation or where.session, where.place)
 
-def add_turns(mind: Mind, *, session: str, place: str | None, turns: list[dict]) -> dict:
-    """Add what the user and the agent said to the session's episode. A turn added before,
-    under the same key, is added once (docs/primitives/EPISODE.md)."""
-    ep = mind.episode(session, place)
-    stats = {"added": 0, "already": 0}
-    for t in turns:
-        stats["added" if ep.add_turn(t["key"], t["source"], t["text"], t.get("ts")) else "already"] += 1
-    return stats
+    def _failures(self, where: Where) -> list[str]:
+        """What went wrong since a session was last told. Telling one that records clears it; one
+        that doesn't leaves it for one that does."""
+        clear = self._records(where)
+        return [unrecorded.notice(self.state.unrecorded.tell(clear)),
+                jobs.behind_notice(self.state.behind.tell(clear))]
 
+    def session_start(self, where: Where) -> str:
+        """What a session starts with: notices, the guide, the topic directory, the working memory
+        in view and recall's hints for the session's place. What can't be read is said in the text."""
+        notices = self._failures(where)
+        try:
+            notices.append(jobs.waiting_notice(self.mind, self._draws(), self._choose))
+            text = self._start(where)
+        except Exception as e:
+            logger.exception("a session's start couldn't be read")
+            text = start_without(f"memory couldn't be read ({type(e).__name__}: {e})")
+        if self.mind.reads_only:
+            notices.append(READ_ONLY)
+        gap = "\n".join(n for n in notices if n)
+        return (gap + "\n\n" if gap else "") + text
 
-def end(mind: Mind, *, session: str, place: str | None) -> None:
-    mind.episode(session, place).end()
+    def _start(self, where: Where) -> str:
+        mind, place, opened = self.mind, where.place, self._opened(where)
+        topics = share.marked(mind, mind.topics())
+        try:
+            kept = render.working(working.in_view(mind, opened), time.time())
+        except Exception as e:
+            kept = "\n\n" + unavailable(f"working memory couldn't be read ({type(e).__name__}: {e})")
+        try:
+            query = PLACE_QUERY.format(place=f"the {place} project" if place else "my work")
+            shown = render.automatic(recall.session_start(mind, query, opened))
+            recalled = (f"\n\nAbout {f'the {place} project' if place else 'your work'} in memory:\n" + shown) if shown else ""
+        except RecallFailed as e:
+            recalled = "\n\n" + unavailable(f"recall for the session's place failed ({e})")
+        return f"Long-term memory (tapestry) is on, attached to the mind {self.name}. Searching the general " \
+               f"topic{' plus ' + ', '.join(opened) if opened else ''}.\n\n" \
+            + guide.GUIDE + render.directory(topics, opened) + kept + recalled
+
+    def before_turn(self, where: Where, prompt: str) -> Shown:
+        """Recall's highlights and hints for this prompt, after any notices, with the highlights
+        recorded in the session's episode. A recall that fails is said in the text."""
+        # A session that leaves the notices was told them when it started.
+        gap = "\n".join(n for n in (self._failures(where) if self._records(where) else []) if n)
+        gap = gap + "\n" if gap else ""
+        try:
+            auto = recall.before_turn(self.mind, prompt, self._opened(where))
+        except Exception as e:
+            logger.exception("recall before a turn failed")
+            why = str(e) if isinstance(e, RecallFailed) else f"{type(e).__name__}: {e}"
+            return Shown(gap + unavailable(f"recall failed ({why})"))
+        ids = [h.id for h in auto.highlights]
+        if ids and where.session and self._records(where):
+            try:
+                self.mind.episode(where.session, where.place).add_recalled(ids)
+            except Exception as e:
+                logger.exception("what was recalled couldn't be recorded")
+                self.state.unrecorded.add(f"what was recalled couldn't be recorded ({type(e).__name__}: {e})")
+        shown = render.automatic(auto)
+        return Shown(gap + "From long-term memory:\n" + shown if shown else gap.strip(), len(ids))
+
+    def turns(self, where: Where, turns: list[dict]) -> dict:
+        """Add what the user and the agent said to the session's episode. A turn added before,
+        under the same key, is added once (docs/primitives/EPISODE.md)."""
+        self._opened(where)
+        ep = self.mind.episode(where.session, where.place)
+        stats = {"added": 0, "already": 0}
+        for t in turns:
+            stats["added" if ep.add_turn(t["key"], t["source"], t["text"], t.get("ts")) else "already"] += 1
+        return stats
+
+    def end(self, where: Where) -> None:
+        """End the session's episode, then let background work start."""
+        self.mind.episode(where.session, where.place).end()
+        try:
+            self._start_jobs()
+        except Exception as e:
+            logger.exception("background work couldn't start")
+            self.state.behind.add(f"couldn't start background work ({type(e).__name__}: {e})")
+
+    def tool(self, where: Where, name: str, args: dict | None) -> str:
+        """One call of one of the agent's tools."""
+        kept, at = self.state.open_topics, where.conversation or where.session
+        episode = self.mind.episode(where.session, where.place) if where.session and not self.mind.reads_only else None
+        return tools.Session(self.mind, self._opened(where), place=where.place, episode=episode,
+                             on_change=lambda names: kept.save(at, where.place, names),
+                             read=self._read).call(name, args)

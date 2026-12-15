@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tapestry import cli, jobs, mcp_server, render
+from tapestry import cli, episode, jobs, mcp_server, render
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -30,6 +30,8 @@ def temp_home(tmp_path, monkeypatch):
             m.topic(proj)
         return m
     monkeypatch.setattr(cc, "open_mind", open_mind)
+    # What a hook leaves to a process of its own happens at once, in this one.
+    monkeypatch.setattr(cc, "_detached", lambda *argv: cli.main(list(argv)))
     started = []
     monkeypatch.setattr(jobs, "start", lambda log: started.append(log))
     return started
@@ -50,7 +52,6 @@ def hook(event, **kw):
 
 def test_project_topic_is_the_git_root(repo):
     assert cc.project_topic(str(repo / "src")) == "atlas"
-    assert cc.open_topics(str(repo / "src")) == ["atlas"]
 
 
 def test_prompt_recalls_from_default_and_project_topics_only(repo, tmp_path):
@@ -97,7 +98,7 @@ def test_the_words_of_a_forgotten_fact_are_not_added_again_when_their_transcript
     mid = m.remember("Sam's locker code is 4417.", source="user", drawn_from=["cc:u1"])
     m.forget(mid)
     m.close()
-    assert cc.ingest(str(t), str(repo), "s1") == {"added": 0, "already": 1}
+    cc.ingest(str(t), str(repo), "s1")
     m = cc.open_mind(str(repo))
     assert m.episode("s1").turns() == []
     m.close()
@@ -113,6 +114,31 @@ def test_background_work_starts_when_a_session_ends_whatever_else_is_open(repo, 
     assert temp_home == []
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     assert len(temp_home) == 1
+
+
+def test_a_session_that_ends_has_its_last_words_added_before_its_episode_ends(repo, tmp_path, temp_home):
+    # docs/interfaces/HOOKS.md: the end of a session adds what is left, then closes the episode.
+    hook("SessionEnd", cwd=str(repo), session_id="s1", transcript_path=_transcript(tmp_path, "We use ruff for lint."))
+    m = cc.open_mind()
+    assert [e.id for e in episode.waiting(m)] == ["s1"] and len(m.episode("s1").turns()) == 1
+    m.close()
+    assert len(temp_home) == 1
+
+
+def test_turns_a_mind_couldnt_take_are_added_when_the_transcript_is_next_read(repo, tmp_path, monkeypatch):
+    # docs/primitives/MEMORY.md: a moment that can't be recorded is reported, never silently lost.
+    t, works = _transcript(tmp_path, "We use ruff for lint."), cc.open_mind
+    def broken(cwd=None):
+        raise OSError("disk is full")
+    monkeypatch.setattr(cc, "open_mind", broken)
+    hook("Stop", cwd=str(repo), session_id="s1", transcript_path=t)
+    monkeypatch.setattr(cc, "open_mind", works)
+    told = hook("SessionStart", cwd=str(repo), session_id="s2")["hookSpecificOutput"]["additionalContext"]
+    assert "disk is full" in told
+    hook("Stop", cwd=str(repo), session_id="s1", transcript_path=t)
+    m = cc.open_mind()
+    assert [x["text"] for x in m.episode("s1").turns()] == ["We use ruff for lint."]
+    m.close()
 
 
 def test_background_work_that_failed_is_told_to_the_next_session_once(repo):
@@ -177,8 +203,8 @@ def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
     ]
     t = tmp_path / "t.jsonl"
     t.write_text("\n".join(json.dumps(x) for x in lines) + "\nnot json\n")
-    assert cc.ingest(str(t), str(repo), "sess") == {"added": 2, "already": 0}
-    assert cc.ingest(str(t), str(repo), "sess") == {"added": 0, "already": 2}
+    cc.ingest(str(t), str(repo), "sess")
+    cc.ingest(str(t), str(repo), "sess")
     m = cc.open_mind(str(repo))
     ep = m.episode("sess")
     turns = [(t["source"], t["text"]) for t in ep.turns()]
@@ -290,6 +316,25 @@ def test_mcp_server_speaks_the_protocol(repo, monkeypatch):
     assert "Fly" in json.loads(got["result"]["content"][0]["text"])["memories"]
 
 
+def _describe(server, topic):
+    server.call("tapestry_topics", {"action": "describe", "topic": topic, "description": "The house automation setup."})
+
+
+def _opened(server):
+    """The topics the tools see as open now."""
+    return json.loads(server.call("tapestry_topics", {"action": "list"}))["open"]
+
+
+def _noted_in(server, text):
+    """The session a note made now belongs to."""
+    mid = json.loads(server.call("tapestry_note", {"content": text, "source": "user"}))["saved"]
+    m = cc.open_mind()
+    try:
+        return m.evidence(mid)[0]["episode"]
+    finally:
+        m.close()
+
+
 def _open(server, topic):
     return server.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "tapestry_topics", "arguments": {"action": "open", "topic": topic}}})
@@ -299,11 +344,11 @@ def test_a_topic_opened_in_a_session_is_open_in_that_session_and_no_other(repo, 
     monkeypatch.setenv("CLAUDE_PID", "4242")
     hook("SessionStart", cwd=str(repo), session_id="first")
     s = mcp_server.Server(cwd=str(repo), instance="4242")
-    s._tools().mind.topic("home-assistant", "The house automation setup.")
+    _describe(s, "home-assistant")
     _open(s, "home-assistant")
-    assert cc.open_topics(str(repo), "first") == ["atlas", "home-assistant"]
-    assert cc.open_topics(str(repo), "second") == ["atlas"]
-    assert cc.open_topics(str(repo)) == ["atlas"]
+    assert _opened(s) == ["atlas", "home-assistant"]
+    hook("SessionStart", cwd=str(repo), session_id="second")
+    assert _opened(s) == ["atlas"]
 
 
 def test_the_tools_follow_the_conversation_into_a_new_session_when_it_is_cleared(repo, monkeypatch):
@@ -311,12 +356,12 @@ def test_the_tools_follow_the_conversation_into_a_new_session_when_it_is_cleared
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "first")
     hook("SessionStart", cwd=str(repo), session_id="first")
     s = mcp_server.Server(cwd=str(repo), instance="4242")
-    s._tools().mind.topic("home-assistant", "The house automation setup.")
+    _describe(s, "home-assistant")
     _open(s, "home-assistant")
     hook("SessionStart", cwd=str(repo), session_id="second", source="clear")
-    assert s._tools().open == ["atlas"] and s._tools().episode.id == "second"
+    assert _opened(s) == ["atlas"] and _noted_in(s, "Atlas has 40 tests.") == "second"
     hook("SessionStart", cwd=str(repo), session_id="first", source="resume")
-    assert s._tools().open == ["atlas", "home-assistant"] and s._tools().episode.id == "first"
+    assert _opened(s) == ["atlas", "home-assistant"] and _noted_in(s, "Atlas uses pytest.") == "first"
 
 
 def test_another_running_claude_code_in_the_same_folder_keeps_its_own_session(repo, monkeypatch):
@@ -324,8 +369,8 @@ def test_another_running_claude_code_in_the_same_folder_keeps_its_own_session(re
     hook("SessionStart", cwd=str(repo), session_id="first")
     monkeypatch.setenv("CLAUDE_PID", "5151")
     hook("SessionStart", cwd=str(repo), session_id="other")
-    assert mcp_server.Server(cwd=str(repo), instance="4242")._tools().episode.id == "first"
-    assert mcp_server.Server(cwd=str(repo), instance="5151")._tools().episode.id == "other"
+    assert _noted_in(mcp_server.Server(cwd=str(repo), instance="4242"), "Atlas has 40 tests.") == "first"
+    assert _noted_in(mcp_server.Server(cwd=str(repo), instance="5151"), "Atlas uses pytest.") == "other"
 
 
 def test_session_start_lists_topics_with_descriptions(repo):
@@ -341,9 +386,9 @@ def test_a_note_carries_its_session_and_is_linked_to_what_else_was_noted_in_that
     # docs/primitives/ASSOCIATION.md: a fact is linked to the others from the same moment.
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
     s = mcp_server.Server(cwd=str(repo))
-    note = lambda text: json.loads(s._tools().call("tapestry_note", {"source": "user", "content": text}))["saved"]
+    note = lambda text: json.loads(s.call("tapestry_note", {"source": "user", "content": text}))["saved"]
     a, b = note("Atlas deploys to Fly.io."), note("Atlas's Fly app is atlas-prod.")
-    mind = s._tools().mind
+    mind = cc.open_mind()
     assert [e["episode"] for e in mind.evidence(a)] == ["s1", "s1"]   # observe, and filing under atlas
     assert set(mind.associations(b)) == {a}
 

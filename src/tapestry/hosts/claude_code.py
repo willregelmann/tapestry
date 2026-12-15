@@ -1,11 +1,10 @@
-"""Claude Code (and Agent SDK) adapter: hook handlers over one mind per user.
+"""Claude Code (and Agent SDK) adapter: its hooks as calls to the one mind its user's sessions share.
 
 Claude Code has no agent identity, so the mind belongs to the user
 (docs/interfaces/HOOKS.md). A session's place is the project it runs in, named
 after the repository's root folder, and the session opens that topic. Hooks run
-as short-lived processes, so this module holds no state between calls. The one
-piece of session state, extra topics the agent opened, is kept beside the mind
-(`tapestry.state`).
+as short-lived processes, so this module holds no state between calls. Where the
+mind is, and what happens when it can't be reached, is `tapestry.reach`'s.
 
 Moments:
     SessionStart      standing guidance, and recall for the session's place
@@ -13,8 +12,8 @@ Moments:
     Stop / PreCompact / SessionEnd
                       add the transcript's new user and assistant text to the
                       session's episode, in a detached process so the session
-                      never waits; SessionEnd also ends the episode and starts
-                      background jobs
+                      never waits; SessionEnd then ends the episode, which lets
+                      background work start
     PostToolUse       a write to Claude Code's own memory files is added to the
                       episode as something the agent wrote, after the transcript
                       so far, and facts are drawn from it like anything else
@@ -31,11 +30,14 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterator
 
-from tapestry import jobs, judge, remote, served, unrecorded
+from tapestry import jobs, judge, reach, remote, served, unrecorded
 from tapestry.mind import Mind
+from tapestry.reach import Here, There
+from tapestry.served import Attached, Where, unavailable
 from tapestry.state import State
 
 TRIVIAL = re.compile(
@@ -47,9 +49,7 @@ _HARNESS_TEXT = re.compile(r"^\s*(<(system-reminder|command-name|command-message
                            r"local-command-stdout|local-command-stderr|local-command-caveat|"
                            r"task-notification|user-memory-input|bash-input|bash-stdout|bash-stderr)\b"
                            r"|\[Request interrupted)")
-# What a session asks of its mind before its first turn (docs/capabilities/RECALL.md).
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*(\n|\Z)", re.DOTALL)
-PLACE_QUERY = served.PLACE_QUERY
 
 
 def home() -> Path:
@@ -70,9 +70,8 @@ def state() -> State:
 
 
 def ledger() -> unrecorded.Ledger:
-    """Moments this host couldn't record, waiting to be shown to the agent. They are kept beside the
-    mind they are missing from, or beside this machine's key when that mind is on a server."""
-    return unrecorded.Ledger(home() / "state" / "unrecorded.jsonl") if server() else state().unrecorded
+    """Moments this host couldn't record, waiting to be shown to the agent."""
+    return reached().unrecorded
 
 
 def project_topic(cwd: str | None) -> str | None:
@@ -122,17 +121,6 @@ def _keep(f: Path, text: str) -> None:
                 other.unlink()
         except OSError:
             pass
-
-
-def open_topics(cwd: str | None, session: str | None = None) -> list[str]:
-    """The project's topic, plus any the agent opened in this session. Topics are opened for a
-    session (docs/primitives/TOPIC.md), so nothing opened in one is open in another, whether in
-    the same folder or attached to another mind."""
-    return state().open_topics.get(session, project_topic(cwd))
-
-
-def save_open_topics(cwd: str | None, session: str | None, names: list[str]) -> None:
-    state().open_topics.save(session, project_topic(cwd), names)
 
 
 SERVER_OPTION = "CLAUDE_PLUGIN_OPTION_SERVER"
@@ -192,134 +180,77 @@ def open_mind(cwd: str | None = None) -> Mind:
     return mind
 
 
-def _episode(mind: Mind, inp: dict):
-    sid = inp.get("session_id")
-    return mind.episode(sid, project_topic(inp.get("cwd"))) if sid else None
+def _attach(mind: Mind) -> Attached:
+    return Attached(mind, state(), name=f"{owner()!r} ({mind_path()})", draws=lambda: jobs.draws(home()),
+                    start_jobs=_start_jobs)
 
 
-unavailable = served.unavailable
+def reached(*, in_background: bool = False) -> reach.Reach:
+    """This machine's way to the mind its sessions are attached to. What is held for a server is sent
+    by a process of its own, unless this one is already in the background."""
+    if srv := server():
+        return There(srv, home(), later=reach.now if in_background else lambda send: _detached("send"))
+    return Here(open_mind, _attach, state())
 
 
-def _where(inp: dict) -> dict:
-    """What the server needs to know of a session: which it is, and the place it happens in."""
-    cwd = inp.get("cwd")
-    return {"session": inp.get("session_id"), "place": project_topic(cwd),
-            "place_description": place_description(cwd)}
+def where(cwd: str | None, session: str | None) -> Where:
+    return Where(session=session, place=project_topic(cwd), place_description=place_description(cwd))
+
+
+def _where(inp: dict) -> Where:
+    return where(inp.get("cwd"), inp.get("session_id"))
 
 
 def _context(event: str, text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+def _detached(*argv: str) -> None:
+    """Run one tapestry command in a process of its own, so the session never waits for it."""
+    log = home() / "logs" / "ingest.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a") as fh:
+        subprocess.Popen([sys.executable, "-m", "tapestry.cli", *argv],
+                         stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, start_new_session=True)
+
+
 # -- hook handlers -------------------------------------------------------------
 
 def on_session_start(inp: dict) -> dict:
-    cwd, session = inp.get("cwd"), inp.get("session_id")
-    gaps = [unrecorded.notice(ledger().take())]
     srv = server()
-    if srv:
-        if "home" not in srv:
-            connect_in_background(srv["url"])
-        try:
-            text = remote.call(srv, "session-start", _where(inp), timeout=25)["text"]
-        except remote.Unreachable as e:
-            return _context("SessionStart", unavailable(str(e)))
-        gap = "\n".join(n for n in gaps if n)
-        return _context("SessionStart", (gap + "\n\n" if gap else "") + text)
-    opened = open_topics(cwd, session)
-    try:
-        mind = open_mind(cwd)
-        try:
-            text = served.session_start(
-                mind, place=project_topic(cwd), opened=opened,
-                attached=f"{owner()!r} ({mind_path()})",
-                notices=[*gaps, jobs.behind_notice(state().behind.take()), jobs.waiting_notice(mind, jobs.draws(home()))])
-        finally:
-            mind.close()
-    except Exception as e:
-        return _context("SessionStart", unavailable(f"tapestry couldn't open ({type(e).__name__}: {e})"))
-    return _context("SessionStart", text)
+    if srv and "home" not in srv:
+        connect_in_background(srv["url"])
+    with closing(reached()) as mind:
+        return _context("SessionStart", mind.session_start(_where(inp)))
 
 
 def on_prompt(inp: dict) -> dict | None:
     prompt = (inp.get("prompt") or "").strip()
     if not prompt or prompt.startswith("/") or TRIVIAL.match(prompt):
         return None
-    gaps = [unrecorded.notice(ledger().take())]
-    srv = server()
-    if srv:
-        try:
-            text = remote.call(srv, "before-turn", {**_where(inp), "prompt": prompt}, timeout=20).get("text")
-        except remote.Unreachable as e:
-            gap = "\n".join(n for n in gaps if n)
-            return _context("UserPromptSubmit", (gap + "\n" if gap else "") + unavailable(str(e)))
-        gap = "\n".join(n for n in gaps if n)
-        text = "\n".join(t for t in (gap, text) if t)
-        return _context("UserPromptSubmit", text) if text else None
-    gaps.append(jobs.behind_notice(state().behind.take()))
-    try:
-        mind = open_mind(inp.get("cwd"))
-    except Exception as e:
-        gap = "\n".join(n for n in gaps if n)
-        return _context("UserPromptSubmit", (gap + "\n" if gap else "")
-                        + unavailable(f"tapestry couldn't open ({type(e).__name__}: {e})"))
-    try:
-        text = served.before_turn(mind, session=inp.get("session_id"), place=project_topic(inp.get("cwd")),
-                                  prompt=prompt, opened=open_topics(inp.get("cwd"), inp.get("session_id")),
-                                  notices=gaps)
-    finally:
-        mind.close()
+    with closing(reached()) as mind:
+        text = mind.before_turn(_where(inp), prompt).text
     return _context("UserPromptSubmit", text) if text else None
 
 
 def on_transcript(inp: dict) -> None:
-    """Stop, PreCompact, SessionEnd: add to the episode in the background; never block the session."""
-    if inp.get("transcript_path") and not (server() and inp.get("hook_event_name") == "SessionEnd"):
-        _detached("ingest", inp)
-    return None
-
-
-def _detached(what: str, inp: dict) -> None:
-    """Run `tapestry ingest` (or, for a served mind at session end, ingest then end) in its own process."""
-    path = inp.get("transcript_path") or ""
-    log = home() / "logs" / "ingest.log"
-    try:
-        log.parent.mkdir(parents=True, exist_ok=True)
-        with open(log, "a") as fh:
-            subprocess.Popen([sys.executable, "-m", "tapestry.cli", "ingest", path,
-                              "--cwd", inp.get("cwd") or "", "--session", inp.get("session_id") or "",
-                              *(["--end"] if what == "end" else [])],
-                             stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, start_new_session=True)
-    except Exception as e:
-        ledger().add(f"couldn't start recording {path} ({type(e).__name__}: {e})")
+    """Stop and PreCompact: add what is new in the transcript, without the session waiting."""
+    if inp.get("transcript_path"):
+        _ingest_in_background(inp)
 
 
 def on_session_end(inp: dict) -> None:
-    """Record what is left, end the episode, then let background work start now that this
-    session is over. Turns still being recorded are drawn by a later run."""
-    on_transcript(inp)
-    srv = server()
-    if srv:
-        # The server starts its own background work once the episode has ended. The
-        # transcript is still being sent, so ending waits for that in the same process.
-        _detached("end", inp)
-        return None
+    """Add what is left, then end the episode. One process does both, in that order."""
+    if inp.get("session_id"):
+        _ingest_in_background(inp, "--end")
+
+
+def _ingest_in_background(inp: dict, *extra: str) -> None:
+    path = inp.get("transcript_path") or ""
     try:
-        mind = open_mind(inp.get("cwd"))
-        try:
-            ep = _episode(mind, inp)
-            if ep:
-                ep.end()
-        finally:
-            mind.close()
+        _detached("ingest", path, "--cwd", inp.get("cwd") or "", "--session", inp.get("session_id") or "", *extra)
     except Exception as e:
-        state().behind.add(f"couldn't end the episode ({type(e).__name__}: {e})")
-    try:
-        _follow_current_setting()
-        jobs.start(home() / "logs" / "jobs.log")
-    except Exception as e:
-        state().behind.add(f"couldn't start background work ({type(e).__name__}: {e})")
-    return None
+        ledger().add(f"couldn't start recording {path} ({type(e).__name__}: {e})")
 
 
 def _plugin_option(option: str) -> str:
@@ -335,6 +266,11 @@ def _plugin_option(option: str) -> str:
             chosen = (config.get("options") or {}).get(option)
             return chosen if isinstance(chosen, str) else ""
     return ""
+
+
+def _start_jobs() -> None:
+    _follow_current_setting()
+    jobs.start(home() / "logs" / "jobs.log")
 
 
 def _follow_current_setting() -> None:
@@ -378,23 +314,8 @@ def on_tool_use(inp: dict) -> None:
         return None
     note = {"key": "cc-memory:" + hashlib.sha256(f"{session}\0{fp}\0{body}".encode()).hexdigest(),
             "source": "agent", "text": body, "ts": time.time()}
-    srv = server()
-    if srv:
-        turns = (_transcript_turns(inp["transcript_path"]) if inp.get("transcript_path") else []) + [note]
-        try:
-            remote.call(srv, "turns", {**_where(inp), "turns": turns})
-        except remote.Unreachable as e:
-            ledger().add(f"a write to Claude Code's memory couldn't be added to the episode ({e})")
-        return None
-    mind = open_mind(inp.get("cwd"))
-    try:
-        ep = mind.episode(session, project_topic(inp.get("cwd")))
-        if inp.get("transcript_path"):
-            _add_transcript(ep, inp["transcript_path"])
-        ep.add_turn("cc-memory:" + hashlib.sha256(f"{session}\0{fp}\0{body}".encode()).hexdigest(),
-                    "agent", body)
-    finally:
-        mind.close()
+    with closing(reached()) as mind:
+        _add(mind, _where(inp), inp.get("transcript_path"), note)
     return None
 
 
@@ -469,36 +390,28 @@ def transcript_entries(path: str) -> Iterator[tuple[str, str, str, float]]:
                 ("user" if kind == "user" else "agent"), text, ts
 
 
-def ingest(path: str, cwd: str | None, session: str | None, end: bool = False) -> dict:
-    """Add what the user and the agent said to the session's episode. Never a memory:
-    facts are drawn from the episode later (docs/primitives/EPISODE.md)."""
+def ingest(path: str, cwd: str | None, session: str | None, end: bool = False) -> int:
+    """Add what the user and the agent said since the transcript was last read to the session's
+    episode, and end it when the session is over. Never a memory: facts are drawn from the episode
+    later (docs/primitives/EPISODE.md). Returns how many turns were new."""
     if not session:
         raise ValueError(f"no session id for {path}; an episode belongs to a session")
-    srv = server()
-    if srv:
-        where = {"session": session, "place": project_topic(cwd), "place_description": place_description(cwd)}
-        turns = _transcript_turns(path) if path else []
-        stats = {"added": 0, "already": 0}
-        for i in range(0, max(len(turns), 1), 200):
-            got = remote.call(srv, "turns", {**where, "turns": turns[i:i + 200]}, timeout=60)
-            stats = {k: stats[k] + got.get(k, 0) for k in stats}
-        if end:
-            remote.call(srv, "end", where)
-        return stats
-    mind = open_mind(cwd)
-    try:
-        return _add_transcript(mind.episode(session, project_topic(cwd)), path)
-    finally:
-        mind.close()
+    with closing(reached(in_background=True)) as mind:
+        try:
+            return _add(mind, where(cwd, session), path)
+        finally:
+            if end:
+                mind.end(where(cwd, session))
 
 
-def _transcript_turns(path: str) -> list[dict]:
-    return [{"key": f"cc:{uuid}", "source": source, "text": text, "ts": ts}
-            for uuid, source, text, ts in transcript_entries(path)]
-
-
-def _add_transcript(ep, path: str) -> dict:
-    stats = {"added": 0, "already": 0}
-    for uuid, source, text, ts in transcript_entries(path):
-        stats["added" if ep.add_turn(f"cc:{uuid}", source, text, ts) else "already"] += 1
-    return stats
+def _add(mind: reach.Reach, at: Where, path: str | None, *notes: dict) -> int:
+    """Add the part of the transcript not yet read, then any notes. How far it was read moves on only
+    once the turns are kept, so what couldn't be is read again next time."""
+    turns = [{"key": f"cc:{uuid}", "source": source, "text": text, "ts": ts}
+             for uuid, source, text, ts in (transcript_entries(path) if path else [])]
+    read = _kept("read", at.session)
+    last = read.read_text() if read.is_file() else None
+    new = turns[next((i + 1 for i, t in enumerate(turns) if t["key"] == last), 0):]
+    if (new or notes) and mind.turns(at, [*new, *notes]) and new:
+        _keep(read, new[-1]["key"])
+    return len(new)

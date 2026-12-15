@@ -37,6 +37,11 @@ class Ledger:
         except FileNotFoundError:
             return []
 
+    def tell(self, clear: bool) -> list[str]:
+        """Every reason recorded so far, for a session that clears them by being told, or one that
+        leaves them for another."""
+        return self.take() if clear else self.peek()
+
     def take(self) -> list[str]:
         """Every reason recorded so far, cleared so each failure is told once."""
         claimed = self.path.with_name(f"{self.path.name}.{os.getpid()}.{time.time_ns()}")

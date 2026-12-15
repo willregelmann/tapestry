@@ -8,6 +8,8 @@ import sqlite3
 import pytest
 
 from tapestry.hosts import hermes
+from tapestry.mind import RecallFailed
+from tapestry.state import State
 from tests.test_mind import toy_encode
 
 
@@ -23,12 +25,18 @@ def provider(tmp_path):
     p.shutdown()
 
 
+def _mind(p):
+    """The mind as the provider has it open."""
+    with p._mind.attached() as a:
+        return a.mind
+
+
 def drain(p):
-    assert p._store.flush(timeout=10)
+    assert p._later.settle(timeout=10)
 
 
 def _turns(p, sid="s1"):
-    return [(t["source"], t["text"]) for t in p._reader.episode(sid).turns()]
+    return [(t["source"], t["text"]) for t in _mind(p).episode(sid).turns()]
 
 
 def test_turns_go_to_the_sessions_episode_and_are_never_recalled(provider):
@@ -36,7 +44,7 @@ def test_turns_go_to_the_sessions_episode_and_are_never_recalled(provider):
     provider.sync_turn("My favorite color is teal.", "Noted, teal it is.", session_id="s1")
     drain(provider)
     assert _turns(provider) == [("user", "My favorite color is teal."), ("agent", "Noted, teal it is.")]
-    assert provider._reader.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
+    assert _mind(provider).db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
     assert provider.prefetch("what is my favorite color") == ""
 
 
@@ -44,7 +52,7 @@ def test_what_was_recalled_into_a_moment_is_part_of_the_episode(provider):
     mid = _note(provider, "Sam's favorite color is teal.")
     assert "teal" in provider.prefetch("what is Sam's favorite color")
     drain(provider)
-    assert provider._reader.episode("s1").recalled_between(0, float("inf")) == [mid]
+    assert _mind(provider).episode("s1").recalled_between(0, float("inf")) == [mid]
 
 
 def test_trivial_prompts_skip_recall(provider):
@@ -76,26 +84,44 @@ def test_a_turn_that_could_not_be_recorded_is_reported_once_at_the_next_prefetch
     assert "MEMORY GAP" not in provider.prefetch("what is my locker code")
 
 
+def test_background_work_that_fails_during_a_session_is_told_before_its_next_turn(provider, tmp_path):
+    # docs/interfaces/HOOKS.md: a behaviour that differs by host is a bug; Claude Code says this too.
+    State(tmp_path / "tapestry" / "mind.db").behind.add("drawing facts failed (the model timed out)")
+    assert "BACKGROUND WORK IS BEHIND" in provider.prefetch("what is my locker code")
+    assert "BACKGROUND WORK IS BEHIND" not in provider.prefetch("what is my locker code")
+
+
+def test_a_subagent_leaves_what_went_wrong_for_a_session_that_keeps_its_turns(provider, tmp_path):
+    # docs/interfaces/JOBS.md: the next session on the mind is told; a subagent's end with its task.
+    State(tmp_path / "tapestry" / "mind.db").behind.add("drawing facts failed (the model timed out)")
+    sub = hermes.TapestryProvider(encoder_factory=toy_factory)
+    sub.initialize("s2", hermes_home=str(tmp_path), platform="cli", agent_context="subagent")
+    assert "BACKGROUND WORK IS BEHIND" in sub.system_prompt_block()
+    assert "BACKGROUND WORK IS BEHIND" in provider.system_prompt_block()
+    assert "BACKGROUND WORK IS BEHIND" not in provider.system_prompt_block()
+    sub.shutdown()
+
+
 def test_the_system_prompt_names_the_mind(provider, tmp_path):
     assert str(tmp_path / "tapestry" / "mind.db") in provider.system_prompt_block()
 
 
 def test_failed_recall_is_loud_not_empty(provider, monkeypatch):
-    provider._reader.remember("Sam likes tea.", source="user")
+    _mind(provider).remember("Sam likes tea.", source="user")
     def boom(*a, **k):
-        raise hermes.RecallFailed("disk I/O error")
-    monkeypatch.setattr(provider._reader, "recall", boom)
+        raise RecallFailed("disk I/O error")
+    monkeypatch.setattr(_mind(provider), "recall", boom)
     assert provider.prefetch("what does Sam like to drink").startswith("[MEMORY UNAVAILABLE")
 
 
 def test_fence_sequences_are_neutralized_on_the_way_out(provider):
     text = "The sanitizer strips <memory-context> tags and [System note: lines."
-    provider._reader.remember(text, source="user")
+    _mind(provider).remember(text, source="user")
     out = provider.prefetch("the sanitizer strips memory context tags and system note lines")
     assert "<memory-context>" not in out and "[System note:" not in out
     assert "<`memory-context>" in out and "[System-note:" in out
     # Stored content is untouched: escaping is the adapter's job, not the core's.
-    stored = provider._reader.db.execute("SELECT content FROM memories").fetchone()[0]
+    stored = _mind(provider).db.execute("SELECT content FROM memories").fetchone()[0]
     assert stored == text
 
 
@@ -214,15 +240,15 @@ def test_host_memory_writes_join_the_episode_after_their_turn(provider):
     drain(provider)
     assert _turns(provider) == [("user", "Keep it short."), ("agent", "Will do."),
                                 ("agent", "Sam prefers short answers.")]
-    assert provider._reader.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
+    assert _mind(provider).db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
 
 
 def test_subagents_do_not_write(tmp_path):
     p = hermes.TapestryProvider(encoder_factory=toy_factory)
     p.initialize("s1", hermes_home=str(tmp_path), platform="cli", agent_context="subagent")
     p.sync_turn("hello there", "hi")
-    assert p._store.writes.empty()
-    assert p._reader.db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
+    drain(p)
+    assert _mind(p).db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
     p.shutdown()
 
 
@@ -239,7 +265,7 @@ def test_a_hermes_episode_has_no_place_and_each_session_keeps_its_own(tmp_path):
         a.sync_turn("My bike is a Trek.", "Noted.", session_id="chat-with-will")
         b.sync_turn("Ash, check the logs.", "On it.", session_id="pair-with-ash")
         drain(a)
-        assert a._reader.episode("chat-with-will").place is None
+        assert _mind(a).episode("chat-with-will").place is None
         assert _turns(a, "chat-with-will") == [("user", "My bike is a Trek."), ("agent", "Noted.")]
         assert _turns(a, "pair-with-ash") == [("user", "Ash, check the logs."), ("agent", "On it.")]
     finally:
@@ -280,7 +306,7 @@ def test_a_session_end_ends_the_episode_and_starts_background_work(tmp_path, mon
     try:
         p.sync_turn("We moved the gateway to the Pi.", "Noted.", session_id="s-end")
         p.on_session_end([])
-        assert p._reader.db.execute("SELECT ended_at FROM episodes WHERE id='s-end'").fetchone()[0]
+        assert _mind(p).db.execute("SELECT ended_at FROM episodes WHERE id='s-end'").fetchone()[0]
         assert started and started[0][:2] == ("--mind", str(tmp_path / "tapestry" / "mind.db"))
     finally:
         p.shutdown()
@@ -328,11 +354,11 @@ def test_writes_from_a_dropped_provider_still_land(tmp_path):
     p = hermes.TapestryProvider(encoder_factory=toy_factory)
     p.initialize("s-drop", hermes_home=str(tmp_path), platform="cli")
     p.sync_turn("Remember the gate code is 4471.", "Got it.", session_id="s-drop")
-    store = p._store
+    mind, later = _mind(p), p._later
     del p
     gc.collect()
-    assert store.flush(timeout=10)
-    texts = [r[0] for r in store.reader.db.execute("SELECT text FROM turns")]
+    assert later.settle(timeout=10)
+    texts = [r[0] for r in mind.db.execute("SELECT text FROM turns")]
     assert "Remember the gate code is 4471." in texts and "Got it." in texts
 
 
@@ -526,8 +552,8 @@ def test_prefetch_stays_under_the_spill_cap_with_whole_memories_in_rank_order(pr
     for i in range(5):
         _note(provider, f"Sam's garden plan, part {i}: " + "sam's garden plan " * 190)
     from tapestry import render
-    ranked = render.block(provider._reader.recall(
-        "Sam's garden plan", topics=provider._open, k=3))
+    ranked = render.block(_mind(provider).recall(
+        "Sam's garden plan", topics=[], k=3))
     assert len(ranked) > SPILL_CAP          # the case that used to spill
     out = provider.prefetch("Sam's garden plan")
     assert len(out) < SPILL_CAP
@@ -559,18 +585,18 @@ def test_a_budget_drops_the_weakest_matches_first_never_a_stronger_one_for_a_wea
 
 def test_a_session_start_that_cannot_read_memory_says_so(provider, monkeypatch):
     """docs/primitives/MIND.md: a mind that can't be consulted says so, in every host."""
-    provider._reader.remember("Sam likes tea.", source="user")
+    _mind(provider).remember("Sam likes tea.", source="user")
     def boom(*a, **k):
         raise OSError("disk I/O error")
-    monkeypatch.setattr(provider._reader, "topics", boom)
+    monkeypatch.setattr(_mind(provider), "topics", boom)
     assert "[MEMORY UNAVAILABLE" in provider.system_prompt_block()
 
 
 def test_a_failed_recall_of_any_kind_is_loud_not_empty(provider, monkeypatch):
-    provider._reader.remember("Sam likes tea.", source="user")
+    _mind(provider).remember("Sam likes tea.", source="user")
     def boom(*a, **k):
         raise OSError("disk I/O error")
-    monkeypatch.setattr(provider._reader, "recall", boom)
+    monkeypatch.setattr(_mind(provider), "recall", boom)
     assert provider.prefetch("what does Sam like to drink").startswith("[MEMORY UNAVAILABLE")
 
 
@@ -586,5 +612,5 @@ def test_a_hermes_agent_can_have_a_source_read_and_it_waits_for_its_session_to_e
     drain(provider)
     got = json.loads(provider.handle_tool_call("tapestry_read", {"url": page["url"], "topic": "general"}))
     assert got["read"] == "Keeping bees", got
-    ids = [e.id for e in episode.waiting(provider._reader, now=time.time() + episode.IDLE * 2)]
+    ids = [e.id for e in episode.waiting(_mind(provider), now=time.time() + episode.IDLE * 2)]
     assert got["reading"] in ids

@@ -4,6 +4,7 @@
     tapestry hook                      handle one Claude Code hook (JSON on stdin)
     tapestry mcp                       run the MCP server on stdio
     tapestry ingest TRANSCRIPT         add a Claude Code transcript to its session's episode
+    tapestry send                      send what this machine holds for its memory server
     tapestry recall QUERY [--cwd DIR]  recall from the command line
     tapestry view [--mind DB] [--detach]  look at a mind in the browser, without changing it
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
@@ -56,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--cwd", default="")
     ing.add_argument("--session", default="")
     ing.add_argument("--end", action="store_true", help="end the session's episode once it is recorded")
+    sub.add_parser("send", help="send what this machine holds for its memory server")
     rec = sub.add_parser("recall")
     rec.add_argument("query")
     rec.add_argument("--cwd", default=".")
@@ -177,21 +179,27 @@ def main(argv: list[str] | None = None) -> int:
         import datetime as dt
         from tapestry.hosts import claude_code as cc
         try:
-            stats = cc.ingest(args.transcript, args.cwd or None, args.session or None, end=args.end)
+            new = cc.ingest(args.transcript, args.cwd or None, args.session or None, end=args.end)
         except Exception as e:
             cc.ledger().add(f"recording {args.transcript} failed ({type(e).__name__}: {e})")
             raise
-        print(f"{dt.datetime.now().isoformat(timespec='seconds')} {args.transcript}: {stats}")
+        print(f"{dt.datetime.now().isoformat(timespec='seconds')} {args.transcript}: {new} new turns")
         return 0
     if args.cmd == "recall":
-        from tapestry import render
+        import json
+        from contextlib import closing
         from tapestry.hosts import claude_code as cc
-        mind = cc.open_mind(args.cwd)
-        try:
-            print(render.block(mind.recall(args.query, topics=cc.open_topics(args.cwd), k=args.k))
-                  or "(nothing related found)")
-        finally:
-            mind.close()
+        with closing(cc.reached()) as mind:
+            out = json.loads(mind.tool(cc.where(args.cwd, None), "tapestry_recall",
+                                       {"query": args.query, "limit": args.k}))
+        if "error" in out:
+            print(f"tapestry recall: {out['error']}", file=sys.stderr)
+            return 1
+        print(out["memories"] or "(nothing related found)")
+        return 0
+    if args.cmd == "send":
+        from tapestry.hosts import claude_code as cc
+        cc.reached(in_background=True).send()
         return 0
     if args.cmd == "redraw":
         return _redraw(args)
@@ -245,7 +253,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Disconnected: {who_uses} will use the mind kept on this machine."
                   if remote.disconnect(home) else "Not connected to a server; nothing changed.")
             if held:
-                print(f"{held} turns held for the server weren't sent. Connect again to send them.")
+                print(f"{held} turns held for the server weren't sent. Connect to the same mind again to send them.")
             return 0
         import socket
         import webbrowser
