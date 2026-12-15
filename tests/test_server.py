@@ -249,9 +249,31 @@ def test_a_read_only_key_reads_but_records_nothing_and_says_so(tmp_path, monkeyp
     assert "reads only" in refused["error"]
     with pytest.raises(remote.Unreachable, match="403"):
         cc.ingest(str(transcript(tmp_path, ("user", "Remember this."))), str(repo), "s2")
+    assert http(srv, "POST", "/v1/end", {"Authorization": f"Bearer {reader.token}", "Content-Type": "application/json"},
+                json.dumps({"session": "s1"}))[0] == 403
     m = served(srv, "will").mind
     assert m.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 1
     assert m.db.execute("SELECT count(*) FROM episodes WHERE id='s2'").fetchone()[0] == 0
+
+
+def test_a_read_only_key_is_refused_for_writing_only_when_it_tried_to(tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/KEY.md: a key that reads only is told what went wrong like any other."""
+    machine(tmp_path, monkeypatch, srv, "kiosk", read_only=True)()
+    refused = tool(repo, "s1", "tapestry_recall", query="bees", topics=["readonly"])
+    assert "no topic readonly" in refused["error"] and "reads only" not in refused["error"]
+
+
+def test_a_read_only_session_says_work_is_behind_and_leaves_it_for_one_that_writes(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/JOBS.md: the next session is told that background work is behind."""
+    reader, writer = machine(tmp_path, monkeypatch, srv, "kiosk", read_only=True), machine(tmp_path, monkeypatch, srv, "laptop")
+    srv["app"].behind(srv["owner"]["id"]).add("the model was overloaded")
+    reader()
+    assert "the model was overloaded" in hook("SessionStart", session_id="s1", cwd=str(repo))
+    assert "the model was overloaded" not in (hook("UserPromptSubmit", session_id="s1", cwd=str(repo),
+                                                   prompt="where does atlas deploy?") or "")
+    writer()
+    assert "the model was overloaded" in hook("SessionStart", session_id="s2", cwd=str(repo))
+    assert "the model was overloaded" not in hook("SessionStart", session_id="s3", cwd=str(repo))
 
 
 PUBLIC = "93.184.216.34"

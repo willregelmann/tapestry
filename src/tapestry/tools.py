@@ -290,7 +290,8 @@ class Session:
         except RecallFailed as e:
             return json.dumps({"error": f"recall failed ({e}); no memories were searched"})
         except Exception as e:
-            return json.dumps({"error": f"{type(e).__name__}: {e}; nothing was changed"})
+            why = "this key reads only" if self.mind.refused(e) else f"{type(e).__name__}: {e}"
+            return json.dumps({"error": f"{why}; nothing was changed"})
 
     def _kept(self, topics: list[str]) -> list[str]:
         """The working memory of these topics and what is under them, as it's shown."""

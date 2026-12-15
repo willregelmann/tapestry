@@ -17,8 +17,8 @@ Every hook and every tool a session uses is a POST to /v1/<what> with an access 
     tool           one agent tool call                              {session, place, name, arguments}
 
 Each mind is used by one request at a time, so writes never contend. A read-only key's
-requests run with the store refusing writes. Background work runs here, where the mind lives
-(docs/interfaces/JOBS.md), one run at a time, after a session ends.
+requests are given the mind opened for reading, whose store refuses writes. Background work runs
+here, where the mind lives (docs/interfaces/JOBS.md), one run at a time, after a session ends.
 
 Any MCP host can reach the same tools at /mcp with an access token (`tapestry.app`), and gets
 the tools only: nothing from its conversations reaches an episode.
@@ -370,11 +370,13 @@ class Registry:
 
 @dataclass
 class Served:
-    """One mind as this server holds it: one connection, used by one request at a time."""
+    """One mind as this server holds it, used by one request at a time: `mind` for what may write
+    to it, and `reading`, opened when first needed, for what may not."""
     id: str
     name: str
     account_id: int
     mind: Mind
+    reading: Mind | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -415,6 +417,10 @@ class Server:
         encode, tag = self._encoder()
         return Mind(path, encode=encode, model_tag=tag)
 
+    def _open_reading(self, s: Served) -> Mind:
+        encode, tag = self._encoder()
+        return Mind.reading(s.mind.path, encode=encode, model_tag=tag)
+
     def served(self, row: dict) -> Served:
         with self._lock:
             if row["id"] not in self._minds:
@@ -425,6 +431,8 @@ class Server:
         with self._lock:
             for s in self._minds.values():
                 s.mind.close()
+                if s.reading:
+                    s.reading.close()
             for v in self._viewers.values():
                 v.mind.close()
             self._minds.clear()
@@ -449,8 +457,7 @@ class Server:
                 v = self._viewers[row["id"]]
                 v.minds, v.name = names, row["name"]
                 return v
-            encode, tag = self._encoder()
-            reading = Mind.reading(s.mind.path, encode=encode, model_tag=tag)
+            reading = self._open_reading(s)
         def act(tool: str, args: dict) -> dict:
             with s.lock:
                 s.mind.via = account["via"]
@@ -525,60 +532,65 @@ class Server:
         handler = getattr(self, "_" + what.replace("-", "_"), None)
         if handler is None:
             return 404, {"error": f"no such request: {what}"}
-        writes = key["access"] == "write"
-        if not writes and what in ("turns", "end"):
-            return 403, {"error": "this key reads only; nothing was recorded"}
         s = self.served({"id": key["mind_id"], "name": key["mind"], "account_id": key["account_id"],
                          "path": key["path"]})
         with s.lock:
-            s.mind.via = key["id"]
-            if not writes:
-                s.mind.db.execute("PRAGMA query_only=ON")
+            if key["access"] == "write":
+                mind = s.mind
+            else:
+                mind = s.reading = s.reading or self._open_reading(s)
+            mind.via = key["id"]
             try:
-                return 200, handler(s, key, body, writes)
+                return 200, handler(s, mind, key, body)
+            except sqlite3.OperationalError as e:
+                if not mind.refused(e):
+                    raise
+                return 403, {"error": "this key reads only; nothing was recorded"}
             finally:
-                s.mind.via = None
-                if not writes:
-                    s.mind.db.execute("PRAGMA query_only=OFF")
+                mind.via = None
 
-    def _session_start(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
+    def _session_start(self, s: Served, mind: Mind, key: dict, body: dict) -> dict:
         session, place = body.get("session"), body.get("place")
-        if writes:
-            served.ensure_place(s.mind, place, body.get("place_description"))
+        if not mind.reads_only:
+            served.ensure_place(mind, place, body.get("place_description"))
+        # Taking what is behind clears it, so a session that may not write is told and leaves it.
+        behind = self.behind(s.account_id)
         text = served.session_start(
-            s.mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
+            mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
             attached=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
-            notices=[jobs.behind_notice(self.behind(s.account_id).take()),
-                     jobs.waiting_notice(s.mind, self.drawer is not None, CHOOSE)],
-            read_only=not writes)
+            notices=[jobs.behind_notice(behind.peek() if mind.reads_only else behind.take()),
+                     jobs.waiting_notice(mind, self.drawer is not None, CHOOSE)],
+            read_only=mind.reads_only)
         return {"text": text}
 
-    def _before_turn(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
+    def _before_turn(self, s: Served, mind: Mind, key: dict, body: dict) -> dict:
         session, place = body.get("session"), body.get("place")
         shown: list[int] = []
         def record(ids: list[int]) -> None:
             shown.extend(ids)
-            if writes and body.get("record") is not False:
-                s.mind.episode(session, place).add_recalled(ids)
-        text = served.before_turn(s.mind, session=session, place=place, prompt=body.get("prompt") or "",
+            if not mind.reads_only and body.get("record") is not False:
+                mind.episode(session, place).add_recalled(ids)
+        # A session that may not write was told what is behind when it started.
+        behind = [] if mind.reads_only else self.behind(s.account_id).take()
+        text = served.before_turn(mind, session=session, place=place, prompt=body.get("prompt") or "",
                                   opened=self.open_topics(s.account_id).get(session, place),
-                                  notices=[jobs.behind_notice(self.behind(s.account_id).take())], record=record)
+                                  notices=[jobs.behind_notice(behind)], record=record)
         trace.get_current_span().set_attribute("tapestry.highlights", len(shown))
         return {"text": text, "highlights": len(shown)}
 
-    def _turns(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
+    def _turns(self, s: Served, mind: Mind, key: dict, body: dict) -> dict:
         if not body.get("session"):
             raise ValueError("an episode belongs to a session, and this request names none")
-        return served.add_turns(s.mind, session=body["session"], place=body.get("place"),
+        return served.add_turns(mind, session=body["session"], place=body.get("place"),
                                 turns=list(body.get("turns") or []))
 
-    def _end(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
-        served.end(s.mind, session=body["session"], place=body.get("place"))
+    def _end(self, s: Served, mind: Mind, key: dict, body: dict) -> dict:
+        served.end(mind, session=body["session"], place=body.get("place"))
         if self.background:
             self.start_jobs(s)
         return {"ended": body["session"]}
 
-    def _tool(self, s: Served, key: dict, body: dict, writes: bool) -> dict:
+    def _tool(self, s: Served, mind: Mind, key: dict, body: dict) -> dict:
         """One tool call. A host with hooks names its session, whose episode records what was
         recalled; a host that reaches only the tools names a conversation instead, which keeps
         its open topics and has no episode."""
@@ -586,14 +598,11 @@ class Server:
         conversation = session or body.get("conversation")
         trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
         opened = self.open_topics(s.account_id)
-        sess = tools.Session(s.mind, opened.get(conversation, place), place=place,
-                             episode=s.mind.episode(session, place) if (session and writes) else None,
+        sess = tools.Session(mind, opened.get(conversation, place), place=place,
+                             episode=mind.episode(session, place) if session and not mind.reads_only else None,
                              on_change=lambda names: opened.save(conversation, place, names),
                              read=sources.read_public)
-        text = sess.call(body.get("name") or "", body.get("arguments") or {})
-        if not writes and '"error"' in text and "readonly" in text:
-            text = json.dumps({"error": "this key reads only; nothing was changed"})
-        return {"text": text}
+        return {"text": sess.call(body.get("name") or "", body.get("arguments") or {})}
 
     # -- background work --------------------------------------------------------
 
