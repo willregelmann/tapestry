@@ -11,7 +11,7 @@ import urllib.parse
 
 import pytest
 
-from tapestry import app, mcp_server, remote, server, signin
+from tapestry import app, cli, embed, episode, mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -266,7 +266,7 @@ def test_a_read_only_key_is_refused_for_writing_only_when_it_tried_to(tmp_path, 
 def test_a_read_only_session_says_work_is_behind_and_leaves_it_for_one_that_writes(tmp_path, monkeypatch, srv, repo):
     """docs/interfaces/JOBS.md: the next session is told that background work is behind."""
     reader, writer = machine(tmp_path, monkeypatch, srv, "kiosk", read_only=True), machine(tmp_path, monkeypatch, srv, "laptop")
-    srv["app"].behind(srv["owner"]["id"]).add("the model was overloaded")
+    served(srv, "will").state.behind.add("the model was overloaded")
     reader()
     assert "the model was overloaded" in hook("SessionStart", session_id="s1", cwd=str(repo))
     assert "the model was overloaded" not in (hook("UserPromptSubmit", session_id="s1", cwd=str(repo),
@@ -513,12 +513,69 @@ def test_a_person_creates_and_revokes_from_the_viewer_and_every_change_to_the_ac
     assert any(f"Revoked key {laptop.key['id']}" in w for w in said)
 
 
+def test_a_mind_s_session_is_told_only_what_is_behind_for_that_mind(tmp_path, monkeypatch, srv, repo):
+    """docs/interfaces/JOBS.md: the next session on the mind a job was working on is told."""
+    ash = machine(tmp_path, monkeypatch, srv, "pi", mind="ash")
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    served(srv, "will").state.behind.add("drawing facts failed (the model timed out)")
+    ash()
+    assert "the model timed out" not in hook("SessionStart", session_id="s1", cwd=str(repo))
+    laptop()
+    assert "the model timed out" in hook("SessionStart", session_id="s2", cwd=str(repo))
+
+
+def test_what_a_machine_couldnt_send_to_a_server_is_never_told_about_the_mind_kept_on_it(tmp_path, monkeypatch, srv, repo):
+    """docs/primitives/MIND.md: each mind is a separate identity, and a mind on a server isn't the one left here."""
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    monkeypatch.setattr(embed, "MODEL_TAG", "toy")
+    machine(tmp_path, monkeypatch, srv, "laptop")()
+    start = lambda: hook("SessionStart", session_id="s1", cwd=str(repo))
+    cc.ledger().add("a note about the garden couldn't be added")
+    key = cc.home() / "remote.json"
+    kept = key.read_text()
+    key.unlink()
+    assert "the garden" not in start()
+    key.write_text(kept)
+    assert "the garden" in start()
+
+
+def test_redrawing_a_served_mind_waits_for_the_server_s_background_work_on_it(monkeypatch, srv):
+    """docs/interfaces/COMMANDS.md: redrawing never runs alongside background work on the same mind."""
+    s = served(srv, "will")
+    ep = s.mind.episode("s1")
+    ep.add_turn("s1:0", "user", "We deploy atlas to Fly.io now.", 1.0)
+    ep.end()
+    started, answer = threading.Event(), threading.Event()
+
+    class Slow:
+        model = prompt = "toy"
+
+        def draw(self, **kw):
+            started.set()
+            assert answer.wait(30)
+            return {"facts": [{"content": "Atlas deploys to Fly.io.", "said_by": "user", "turns": [1], "topics": ["general"]}]}
+    srv["app"].drawer = Slow()
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    monkeypatch.setattr(embed, "MODEL_TAG", "toy")
+    srv["app"].start_jobs(s)
+    assert started.wait(10)
+    redraw = threading.Thread(target=cli.main, args=(["redraw", "s1", "--yes", "--mind", str(s.mind.path)],), daemon=True)
+    redraw.start()
+    redraw.join(1)
+    assert redraw.is_alive()
+    answer.set()
+    redraw.join(30)
+    assert not redraw.is_alive()
+    assert s.mind.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0       # drawn, then taken back
+    assert [e.id for e in episode.waiting(s.mind)] == ["s1"]
+
+
 def test_what_background_work_left_for_one_account_is_never_told_to_another(tmp_path, monkeypatch, srv, repo):
     """docs/primitives/ACCOUNT.md: nothing done in one account can reach another account's minds."""
     desk = tmp_path / "desk"
     connected(srv, desk, "Claude Code on desk", github_id=7)
-    theirs = srv["reg"].account_called("user7")
-    srv["app"].behind(theirs["id"]).add("drawing facts failed (sam's secret reason)")
+    theirs = srv["reg"].minds(srv["reg"].account_called("user7")["id"])[0]
+    srv["app"].served(theirs).state.behind.add("drawing facts failed (sam's secret reason)")
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
     laptop()
     assert "sam's secret reason" not in (hook("SessionStart", session_id="s1", cwd=str(repo)) or "")

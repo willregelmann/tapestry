@@ -54,8 +54,9 @@ from typing import Callable
 
 from opentelemetry import trace
 
-from tapestry import jobs, served, sources, tools, unrecorded, viewer
+from tapestry import jobs, served, sources, tools, viewer
 from tapestry.mind import Mind
+from tapestry.state import State
 
 logger = logging.getLogger("tapestry.server")
 tracer = trace.get_tracer("tapestry.server")
@@ -376,6 +377,7 @@ class Served:
     name: str
     account_id: int
     mind: Mind
+    state: State
     reading: Mind | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -392,18 +394,6 @@ class Server:
         self.drawer = drawer   # what draws facts for every mind here, chosen by whoever runs it; None draws nothing
         self._jobs: dict[str, threading.Thread] = {}   # one run at a time for each mind
         self._viewers: dict[str, viewer.Viewer] = {}
-
-    def account_home(self, account_id: int) -> Path:
-        """Where one account's own state lives: what background work left behind, and the topics
-        its sessions opened. Kept apart for each account, so nothing one account's work says
-        reaches another's sessions."""
-        return self.home / "accounts" / str(account_id)
-
-    def behind(self, account_id: int) -> unrecorded.Ledger:
-        return unrecorded.Ledger(self.account_home(account_id) / "state" / "behind.jsonl")
-
-    def open_topics(self, account_id: int) -> served.OpenTopics:
-        return served.OpenTopics(self.account_home(account_id) / "state" / "open")
 
     def _encoder(self):
         if self._encode is None:
@@ -424,7 +414,8 @@ class Server:
     def served(self, row: dict) -> Served:
         with self._lock:
             if row["id"] not in self._minds:
-                self._minds[row["id"]] = Served(row["id"], row["name"], row["account_id"], self._open(row))
+                self._minds[row["id"]] = Served(row["id"], row["name"], row["account_id"], self._open(row),
+                                                State(row["path"]))
             return self._minds[row["id"]]
 
     def close(self) -> None:
@@ -467,7 +458,7 @@ class Server:
                 finally:
                     s.mind.via = None
         def notices(m: Mind) -> list[str]:
-            return [n for n in (jobs.behind_notice(self.behind(account["id"]).peek()),
+            return [n for n in (jobs.behind_notice(s.state.behind.peek()),
                                 jobs.waiting_notice(m, self.drawer is not None, CHOOSE)) if n]
         v = viewer.Viewer(reading, name=row["name"], notices=notices, act=act, minds=names)
         with self._lock:
@@ -554,9 +545,9 @@ class Server:
         if not mind.reads_only:
             served.ensure_place(mind, place, body.get("place_description"))
         # Taking what is behind clears it, so a session that may not write is told and leaves it.
-        behind = self.behind(s.account_id)
+        behind = s.state.behind
         text = served.session_start(
-            mind, place=place, opened=self.open_topics(s.account_id).get(session, place),
+            mind, place=place, opened=s.state.open_topics.get(session, place),
             attached=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
             notices=[jobs.behind_notice(behind.peek() if mind.reads_only else behind.take()),
                      jobs.waiting_notice(mind, self.drawer is not None, CHOOSE)],
@@ -571,9 +562,9 @@ class Server:
             if not mind.reads_only and body.get("record") is not False:
                 mind.episode(session, place).add_recalled(ids)
         # A session that may not write was told what is behind when it started.
-        behind = [] if mind.reads_only else self.behind(s.account_id).take()
+        behind = [] if mind.reads_only else s.state.behind.take()
         text = served.before_turn(mind, session=session, place=place, prompt=body.get("prompt") or "",
-                                  opened=self.open_topics(s.account_id).get(session, place),
+                                  opened=s.state.open_topics.get(session, place),
                                   notices=[jobs.behind_notice(behind)], record=record)
         trace.get_current_span().set_attribute("tapestry.highlights", len(shown))
         return {"text": text, "highlights": len(shown)}
@@ -597,7 +588,7 @@ class Server:
         session, place = body.get("session"), body.get("place")
         conversation = session or body.get("conversation")
         trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
-        opened = self.open_topics(s.account_id)
+        opened = s.state.open_topics
         sess = tools.Session(mind, opened.get(conversation, place), place=place,
                              episode=mind.episode(session, place) if session and not mind.reads_only else None,
                              on_change=lambda names: opened.save(conversation, place, names),
@@ -613,9 +604,7 @@ class Server:
         if (t := self._jobs.get(s.id)) and t.is_alive():
             return
         def run():
-            out = jobs.run(self.account_home(s.account_id), lambda: self._open({"path": s.mind.path}),
-                           self.behind(s.account_id), drawer=self.drawer,
-                           lock=self.home / "jobs" / f"{s.id}.lock")
+            out = jobs.run(s.state, lambda: self._open({"path": s.mind.path}), lambda: self.drawer)
             logger.info("background work on %s: %s", s.id, out)
         self._jobs[s.id] = threading.Thread(target=contextvars.copy_context().run, args=(run,),
                                             name=f"tapestry-jobs-{s.id}", daemon=True)

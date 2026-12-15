@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from tapestry import belief, jobs, judge, render, unrecorded
+from tapestry import belief, jobs, judge, render
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
+from tapestry.state import State
 from tests.test_mind import toy_encode
 
 PINK = "Sam's favorite color is pink."
@@ -115,9 +116,9 @@ def test_only_current_memories_are_compared_never_replaced_ones(mind):
 
 def test_with_no_model_chosen_the_job_draws_nothing_and_is_not_a_failure(tmp_path, monkeypatch, mind):
     monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
-    behind = unrecorded.Ledger(tmp_path / "b")
-    out = jobs.run(tmp_path, lambda: mind, behind)
-    assert "no model chosen" in out and behind.take() == []
+    state = State(mind.path)
+    out = jobs.run(state, lambda: mind, lambda: judge.drawer(tmp_path))
+    assert "no model chosen" in out and state.behind.take() == []
 
 
 def test_forgetting_one_of_two_judged_memories_takes_the_judgment_with_it(mind):
@@ -263,9 +264,9 @@ def test_a_config_that_cannot_be_read_is_not_taken_as_no_choice(home):
 def test_a_chosen_model_that_cannot_run_is_reported_to_the_next_session(home, monkeypatch, mind):
     judge.choose(home, "claude")
     monkeypatch.setattr(judge.shutil, "which", lambda name: None)
-    behind = unrecorded.Ledger(home / "b")
-    out = jobs.run(home, lambda: mind, behind)
-    assert out.startswith("failed") and "BACKGROUND WORK IS BEHIND" in jobs.behind_notice(behind.take())
+    state = State(mind.path)
+    out = jobs.run(state, lambda: mind, lambda: judge.drawer(home))
+    assert out.startswith("failed") and "BACKGROUND WORK IS BEHIND" in jobs.behind_notice(state.behind.take())
 
 
 def test_the_judge_command_records_the_choice_and_shows_where_memories_go(home, monkeypatch, capsys):

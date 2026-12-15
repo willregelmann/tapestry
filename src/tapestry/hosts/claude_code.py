@@ -4,8 +4,8 @@ Claude Code has no agent identity, so the mind belongs to the user
 (docs/interfaces/HOOKS.md). A session's place is the project it runs in, named
 after the repository's root folder, and the session opens that topic. Hooks run
 as short-lived processes, so this module holds no state between calls. The one
-piece of session state, extra topics the agent opened, is kept per project in a
-small JSON file.
+piece of session state, extra topics the agent opened, is kept beside the mind
+(`tapestry.state`).
 
 Moments:
     SessionStart      standing guidance, and recall for the session's place
@@ -36,6 +36,7 @@ from typing import Any, Iterator
 
 from tapestry import jobs, judge, remote, served, unrecorded
 from tapestry.mind import Mind
+from tapestry.state import State
 
 TRIVIAL = re.compile(
     r"^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|"
@@ -63,14 +64,15 @@ def mind_path() -> Path:
     return home() / "minds" / f"{owner()}.db"
 
 
+def state() -> State:
+    """What is kept beside the mind on this machine."""
+    return State(mind_path())
+
+
 def ledger() -> unrecorded.Ledger:
-    """Moments this host couldn't record, waiting to be shown to the agent."""
-    return unrecorded.Ledger(home() / "state" / "unrecorded.jsonl")
-
-
-def behind() -> unrecorded.Ledger:
-    """Background work that failed partway, waiting to be shown to the agent."""
-    return unrecorded.Ledger(home() / "state" / "behind.jsonl")
+    """Moments this host couldn't record, waiting to be shown to the agent. They are kept beside the
+    mind they are missing from, or beside this machine's key when that mind is on a server."""
+    return unrecorded.Ledger(home() / "state" / "unrecorded.jsonl") if server() else state().unrecorded
 
 
 def project_topic(cwd: str | None) -> str | None:
@@ -126,11 +128,11 @@ def open_topics(cwd: str | None, session: str | None = None) -> list[str]:
     """The project's topic, plus any the agent opened in this session. Topics are opened for a
     session (docs/primitives/TOPIC.md), so nothing opened in one is open in another, whether in
     the same folder or attached to another mind."""
-    return served.OpenTopics(home() / "state" / "open").get(session, project_topic(cwd))
+    return state().open_topics.get(session, project_topic(cwd))
 
 
 def save_open_topics(cwd: str | None, session: str | None, names: list[str]) -> None:
-    served.OpenTopics(home() / "state" / "open").save(session, project_topic(cwd), names)
+    state().open_topics.save(session, project_topic(cwd), names)
 
 
 SERVER_OPTION = "CLAUDE_PLUGIN_OPTION_SERVER"
@@ -231,7 +233,7 @@ def on_session_start(inp: dict) -> dict:
             text = served.session_start(
                 mind, place=project_topic(cwd), opened=opened,
                 attached=f"{owner()!r} ({mind_path()})",
-                notices=[*gaps, jobs.behind_notice(behind().take()), jobs.waiting_notice(mind, jobs.draws(home()))])
+                notices=[*gaps, jobs.behind_notice(state().behind.take()), jobs.waiting_notice(mind, jobs.draws(home()))])
         finally:
             mind.close()
     except Exception as e:
@@ -254,7 +256,7 @@ def on_prompt(inp: dict) -> dict | None:
         gap = "\n".join(n for n in gaps if n)
         text = "\n".join(t for t in (gap, text) if t)
         return _context("UserPromptSubmit", text) if text else None
-    gaps.append(jobs.behind_notice(behind().take()))
+    gaps.append(jobs.behind_notice(state().behind.take()))
     try:
         mind = open_mind(inp.get("cwd"))
     except Exception as e:
@@ -311,12 +313,12 @@ def on_session_end(inp: dict) -> None:
         finally:
             mind.close()
     except Exception as e:
-        behind().add(f"couldn't end the episode ({type(e).__name__}: {e})")
+        state().behind.add(f"couldn't end the episode ({type(e).__name__}: {e})")
     try:
         _follow_current_setting()
         jobs.start(home() / "logs" / "jobs.log")
     except Exception as e:
-        behind().add(f"couldn't start background work ({type(e).__name__}: {e})")
+        state().behind.add(f"couldn't start background work ({type(e).__name__}: {e})")
     return None
 
 

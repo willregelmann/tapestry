@@ -7,7 +7,7 @@
     tapestry recall QUERY [--cwd DIR]  recall from the command line
     tapestry view [--mind DB] [--detach]  look at a mind in the browser, without changing it
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
-    tapestry jobs [--mind DB --state DIR]  run the background jobs once
+    tapestry jobs [--mind DB]          run the background jobs once
     tapestry draw-with claude|claude-api|none  choose the model that draws facts
     tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
     tapestry disconnect                use the mind on this machine again
@@ -49,7 +49,6 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp")
     jb = sub.add_parser("jobs")
     jb.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
-    jb.add_argument("--state", default="", help="where that mind's failure ledgers live")
     jw = sub.add_parser("draw-with")
     jw.add_argument("which", choices=judge.CHOICES)
     ing = sub.add_parser("ingest")
@@ -63,7 +62,6 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("-k", type=int, default=5)
     vw = sub.add_parser("view")
     vw.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
-    vw.add_argument("--state", default="", help="where that mind's failure ledgers live")
     vw.add_argument("--port", type=int, default=0)
     vw.add_argument("--no-browser", action="store_true", help="print the address without opening it")
     vw.add_argument("--detach", action="store_true",
@@ -76,12 +74,10 @@ def main(argv: list[str] | None = None) -> int:
                                                " as given, rather than where it is on this machine")
     rf.add_argument("--gone", action="store_true", help="these sources are gone: what only they said is withdrawn")
     rf.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
-    rf.add_argument("--state", default="", help="where that mind's background work keeps its lock")
     rd = sub.add_parser("redraw")
     rd.add_argument("conversations", nargs="*", help="the session ids of the conversations")
     rd.add_argument("--all", action="store_true", help="every kept conversation anything was drawn from")
     rd.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
-    rd.add_argument("--state", default="", help="where that mind's background work keeps its lock")
     rd.add_argument("--yes", action="store_true", help="don't ask before taking anything back")
     cn = sub.add_parser("connect", help="reach this machine's mind on a Tapestry server")
     cn.add_argument("url")
@@ -110,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
     ka.add_argument("id", nargs="?", help="the key to revoke")
     sm = sub.add_parser("sample", help="rate a few recent highlights: relevant, in context, used, and still true?")
     sm.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
-    sm.add_argument("--state", default="", help="where that mind's ratings are kept")
     sm.add_argument("-n", type=int, default=10, help="how many highlights to rate")
     sm.add_argument("--days", type=float, default=7.0, help="how far back to look, and to report")
     sm.add_argument("--report", action="store_true", help="only report precision so far")
@@ -165,19 +160,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "jobs":
         import datetime as dt
-        from pathlib import Path
-        from tapestry import jobs, unrecorded
+        from tapestry import jobs
         from tapestry.hosts import claude_code as cc
         if args.mind:
             from tapestry import embed
             from tapestry.mind import Mind
-            state = Path(args.state or Path(args.mind).parent)
+            from tapestry.state import State
+            state = State(args.mind)
             open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
-            behind, lock = unrecorded.Ledger(state / "behind.jsonl"), state / "jobs.lock"
         else:
-            open_mind, behind, lock = cc.open_mind, cc.behind(), None
+            state, open_mind = cc.state(), cc.open_mind
         print(f"{dt.datetime.now().isoformat(timespec='seconds')} "
-              + jobs.run(cc.home(), open_mind, behind, lock=lock))
+              + jobs.run(state, open_mind, lambda: judge.drawer(cc.home())))
         return 0
     if args.cmd == "ingest":
         import datetime as dt
@@ -208,21 +202,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "view":
         import webbrowser
         from pathlib import Path
-        from tapestry import embed, unrecorded, viewer
+        from tapestry import embed, viewer
         from tapestry.hosts import claude_code as cc
         from tapestry.mind import Mind, Unreadable
-        if args.mind:
-            path = Path(args.mind)
-            state = Path(args.state or path.parent)
-            behind, gaps = unrecorded.Ledger(state / "behind.jsonl"), unrecorded.Ledger(path.with_name("unrecorded.jsonl"))
-        else:
-            path, behind, gaps = cc.mind_path(), cc.behind(), cc.ledger()
+        from tapestry.state import State
+        path = Path(args.mind) if args.mind else cc.mind_path()
         try:
             mind = Mind.reading(path, encode=viewer.LazyEncoder(embed.Encoder), model_tag=embed.MODEL_TAG)
         except Unreadable as e:
             print(f"tapestry view: {e}", file=sys.stderr)
             return 1
-        server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(behind, gaps, cc.home()), name=path.stem),
+        server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(State(path), cc.home()), name=path.stem),
                               port=args.port)
         print(f"Viewing {path} (read-only) at\n  {server.url}", flush=True)
         if args.idle:
@@ -279,8 +269,9 @@ def main(argv: list[str] | None = None) -> int:
         from tapestry import sample
         from tapestry.hosts import claude_code as cc
         from tapestry.mind import Mind
+        from tapestry.state import State
         path = Path(args.mind) if args.mind else cc.mind_path()
-        log = Path(args.state or (path.parent if args.mind else cc.home() / "state")) / "samples.jsonl"
+        log = State(path).samples
         if not args.report:
             mind = Mind.reading(path, encode=lambda texts: None, model_tag="unused")
             try:
@@ -382,8 +373,7 @@ def _detach(args) -> int:
     import subprocess
     import webbrowser
     cmd = [sys.executable, "-m", "tapestry.cli", "view", "--no-browser", "--idle", str(args.idle or DETACHED_IDLE),
-           "--port", str(args.port), *(["--mind", args.mind] if args.mind else []),
-           *(["--state", args.state] if args.state else [])]
+           "--port", str(args.port), *(["--mind", args.mind] if args.mind else [])]
     child = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
     said = []
@@ -483,7 +473,6 @@ def _read(args) -> int:
     """Have sources the owner chose read into a topic, or say that sources are gone
     (docs/interfaces/COMMANDS.md). Every file is read before anything is recorded, so one that
     can't be read leaves the mind as it was. What they say is drawn by the background job."""
-    import fcntl
     from pathlib import Path
     from tapestry import episode, sources
     if args.gone == bool(args.topic):
@@ -501,9 +490,8 @@ def _read(args) -> int:
             address = (f"{args.base.rstrip('/')}/{Path(f).as_posix().removeprefix('./')}" if args.base
                        else Path(f).resolve().as_uri())
             pages.append((address, page))
-    home, open_mind = _mind_at(args)
-    with open(home / "jobs.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    state, open_mind = _mind_at(args)
+    with state.alone():
         mind = open_mind()
         try:
             if args.gone:
@@ -524,37 +512,34 @@ def _read(args) -> int:
 
 
 def _mind_at(args):
-    """Where an owner command's mind keeps its lock, and how to open it: --mind, or the Claude Code
+    """What is kept beside an owner command's mind, and how to open it: --mind, or the Claude Code
     user's. These commands act on a mind file, so when the user's mind is on a server they refuse
     rather than change the copy left on this machine."""
-    from pathlib import Path
     from tapestry import embed
     from tapestry.hosts import claude_code as cc
     from tapestry.mind import Mind
+    from tapestry.state import State
     if args.mind:
-        home = Path(getattr(args, "state", "") or Path(args.mind).parent)
+        state = State(args.mind)
         open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
     elif srv := cc.server():
         print(f"tapestry {args.cmd}: this machine's mind is on {srv['url']}, and this command only acts on a mind"
               " file, so nothing was changed. Run it with --mind where the mind's file is.", file=sys.stderr)
         raise SystemExit(1)
     else:
-        home, open_mind = cc.home(), cc.open_mind
-    home.mkdir(parents=True, exist_ok=True)
-    return home, open_mind
+        state, open_mind = cc.state(), cc.open_mind
+    return state, open_mind
 
 
 def _redraw(args) -> int:
     """Take back what was drawn from conversations so the background draws them again
     (docs/interfaces/COMMANDS.md). Waits for any background run to finish, so it never takes
     back a conversation halfway through being drawn, and asks before taking anything."""
-    import fcntl
     if bool(args.conversations) == args.all:
         print("tapestry redraw: name the conversations, or say --all", file=sys.stderr)
         return 2
-    home, open_mind = _mind_at(args)
-    with open(home / "jobs.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    state, open_mind = _mind_at(args)
+    with state.alone():
         mind = open_mind()
         try:
             chosen = mind.drawn_conversations() if args.all else args.conversations

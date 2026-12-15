@@ -116,9 +116,23 @@ def test_background_work_starts_when_a_session_ends_whatever_else_is_open(repo, 
 
 
 def test_background_work_that_failed_is_told_to_the_next_session_once(repo):
-    cc.behind().add("judging memories failed (RuntimeError: 503)")
+    cc.state().behind.add("judging memories failed (RuntimeError: 503)")
     ctx = lambda: hook("SessionStart", cwd=str(repo), session_id="s2")["hookSpecificOutput"]["additionalContext"]
     assert "BACKGROUND WORK IS BEHIND" in ctx() and "BACKGROUND WORK IS BEHIND" not in ctx()
+
+
+def test_what_went_wrong_for_one_mind_is_never_told_to_another_on_the_same_machine(repo, monkeypatch):
+    # docs/primitives/MIND.md: several minds can exist side by side for one owner, and share nothing.
+    ctx = lambda: hook("SessionStart", cwd=str(repo), session_id="s1")["hookSpecificOutput"]["additionalContext"]
+    cc.state().behind.add("drawing facts failed (the model timed out)")
+    cc.ledger().add("recording the garden talk failed")
+    mine = cc.owner()
+    monkeypatch.setenv("TAPESTRY_OWNER", "research")
+    told = ctx()
+    assert "the model timed out" not in told and "the garden talk" not in told
+    monkeypatch.setenv("TAPESTRY_OWNER", mine)
+    told = ctx()
+    assert "the model timed out" in told and "the garden talk" in told
 
 
 def test_session_start_names_the_mind_it_attached_to(repo):
@@ -201,8 +215,7 @@ def test_a_later_session_in_the_project_recalls_what_an_earlier_one_taught(repo,
     assert hook("UserPromptSubmit", prompt="Atlas deploys to where?", cwd=str(repo),
                 session_id="peek") is None
     hook("SessionEnd", cwd=str(repo), session_id="peek")
-    assert "drawing: {'episodes': 1, 'facts': 1" in jobs.run(cc.home(), cc.open_mind, cc.behind(),
-                                                             drawer=Drawer())
+    assert "drawing: {'episodes': 1, 'facts': 1" in jobs.run(cc.state(), cc.open_mind, Drawer)
     ctx = hook("UserPromptSubmit", prompt="Atlas deploys to where?", cwd=str(repo),
                session_id="second")["hookSpecificOutput"]["additionalContext"]
     assert "Fly.io" in ctx and "the user said it" in ctx
