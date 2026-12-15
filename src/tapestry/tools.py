@@ -213,7 +213,7 @@ SCHEMAS = [
          "reason": {"type": "string", "description": "Why, in a few words. Kept with the change "
                     "so it can be understood, and undone, later."}}}},
     {"name": "tapestry_knodule",
-     "description": "Knodules: a whole topic published as a file other minds can mount, the way a "
+     "description": "Knodules: a whole topic published for other minds to mount, the way a "
                     "skill is installed, and mounted read-only here as a topic of its own. Use it only "
                     "when the user asks to publish, mount, update or remove one, never on your own. "
                     "Every action but list first says what it would do (for publish, every memory "
@@ -225,14 +225,15 @@ SCHEMAS = [
          "action": {"type": "string", "enum": ["list", "publish", "mount", "remove"], "default": "list"},
          "topic": {"type": "string", "description": "For publish: the topic to publish, with what is "
                    "under it. For mount: the topic to mount it in, if not its own name."},
-         "path": {"type": "string", "description": "For publish: where to write the knodule. For "
-                  "mount: the knodule file to mount, or a newer version of one mounted already."},
+         "knodule": {"type": "object", "description": "For mount: the knodule, whole, as publish "
+                     "gave it, or a newer version of one mounted already."},
          "publisher": {"type": "string", "description": "For publish: who it says published it, as "
                        "the user wants to be named."},
          "name": {"type": "string", "description": "For publish: its name, if not the topic's. For "
                   "remove: the mounted knodule's name."},
-         "follows": {"type": "string", "description": "For publish: the file of the version this "
-                     "one follows, so its memories keep their identities and replacements are named."},
+         "follows_knodule": {"type": "object", "description": "For publish: the version this one "
+                             "follows, whole, so its memories keep their identities and "
+                             "replacements are named."},
          "confirmed": {"type": "boolean", "default": False,
                        "description": "True only once the user has seen what it would do and agreed."}}}},
     {"name": "tapestry_introspect",
@@ -253,6 +254,10 @@ SCHEMAS = [
          "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 30,
                    "description": "How many of each kind to list."}}}},
 ]
+
+# The arguments that hold a whole knodule.
+KNODULE_CONTENT = ("knodule", "follows_knodule")
+_KNODULE_ARGS = {a for t in SCHEMAS if t["name"] == "tapestry_knodule" for a in t["parameters"]["properties"]}
 
 
 class Session:
@@ -354,14 +359,14 @@ class Session:
 
     def _knodule(self, args: dict) -> dict:
         """Publish, mount or remove a knodule, only once the user has seen what it would do
-        (docs/capabilities/SHARE.md). A file can also come inline, as `knodule` and
-        `follows_knodule`, for a mind served from elsewhere."""
+        (docs/capabilities/SHARE.md). This may run on a machine that only serves the mind, so it
+        takes and gives what a knodule holds, and never opens a file."""
+        if extra := set(args) - _KNODULE_ARGS:
+            return {"error": f"a knodule is passed whole here, and this takes no {', '.join(sorted(extra))}; "
+                             "nothing was changed"}
         action, confirmed = args.get("action") or "list", args.get("confirmed") is True
         says = lambda ids: [self._escape(self.mind.content(m)) for m in ids]
-        def loaded(inline: str, path: str) -> Knodule | None:
-            if args.get(inline) is not None:
-                return Knodule.parse(args[inline])
-            return Knodule.load(args[path]) if (args.get(path) or "").strip() else None
+        given = lambda arg: Knodule.parse(args[arg]) if args.get(arg) is not None else None
         try:
             if action == "publish":
                 topic, publisher = (args.get("topic") or "").strip(), (args.get("publisher") or "").strip()
@@ -371,7 +376,7 @@ class Session:
                     return {"error": f"no topic {topic!r}; nothing was published"}
                 k, left_out = share.publishing(self.mind, topic, publisher=publisher,
                                                name=(args.get("name") or "").strip() or None,
-                                               follows=loaded("follows_knodule", "follows"))
+                                               follows=given("follows_knodule"))
                 if not confirmed:
                     return {"published": False, "name": k.name, "version": k.version, "publisher": k.publisher,
                             "description": self._escape(k.description),
@@ -381,16 +386,12 @@ class Session:
                             "note": "Nothing has been published. These are every memory that would go, "
                                     "including any also filed in other topics. Tell the user and ask; "
                                     "call again with confirmed=true only after they agree."}
-                path = (args.get("path") or "").strip()
-                if path:
-                    k.dump(path)
-                    return {"published": True, "name": k.name, "version": k.version, "path": path,
-                            "memories": len(k.memories)}
-                return {"published": True, "name": k.name, "version": k.version, "knodule": k.as_dict()}
+                return {"published": True, "name": k.name, "version": k.version,
+                        "memories": len(k.memories), "knodule": k.as_dict()}
             if action == "mount":
-                k = loaded("knodule", "path")
+                k = given("knodule")
                 if k is None:
-                    return {"error": "mount needs the knodule's path; nothing was mounted"}
+                    return {"error": "mount needs the knodule; nothing was mounted"}
                 plan = share.mounting(self.mind, k, topic=(args.get("topic") or "").strip() or None)
                 if plan.nothing:
                     return {"mounted": False, "note": f"{k.name} v{k.version} is mounted already; nothing changed"}

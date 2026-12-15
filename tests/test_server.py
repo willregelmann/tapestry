@@ -947,6 +947,91 @@ def test_any_mcp_host_reaches_the_tools_through_sign_in(srv):
     assert http(srv, "POST", "/mcp", {"Content-Type": "application/json"}, b"{}")[0] == 401
 
 
+def _through_hooks(srv, token, name, args):
+    code, _, body = http(srv, "POST", "/v1/tool", {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                         json.dumps({"session": "s1", "name": name, "arguments": args}))
+    assert code == 200, body
+    return json.loads(json.loads(body)["text"])
+
+
+def _through_mcp(srv, token, name, args):
+    import anyio
+    import httpx2
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    async def use():
+        async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http_, \
+                Client(streamable_http_client(f"{srv['url']}/mcp", http_client=http_)) as client:
+            return json.loads((await client.call_tool(name, args)).content[0].text)
+    return anyio.run(use)
+
+
+@pytest.mark.parametrize("through", [_through_hooks, _through_mcp])
+@pytest.mark.parametrize("read_only", [False, True])
+def test_a_key_never_has_the_server_read_or_write_a_file(tmp_path, monkeypatch, srv, through, read_only):
+    """docs/capabilities/SHARE.md: a knodule's file stays with whoever asks."""
+    will = served(srv, "will").mind
+    will.topic("garden", "The vegetable garden.")
+    will.remember("Tomatoes go in the south bed.", source="user", topics=["garden"])
+    token = machine(tmp_path, monkeypatch, srv, "laptop", read_only=read_only).token
+    publish = {"action": "publish", "topic": "garden", "publisher": "Will", "confirmed": True}
+    k = through(srv, token, "tapestry_knodule", publish)["knodule"]
+    there, new = tmp_path / "there.json", tmp_path / "new.json"
+    there.write_text(json.dumps({**k, "name": "herbs"}))
+    before = there.read_bytes()
+    for args in ({**publish, "path": str(new)}, {**publish, "path": str(there)}, {**publish, "follows": str(there)},
+                 {"action": "mount", "path": str(there), "confirmed": True}):
+        assert "error" in through(srv, token, "tapestry_knodule", args), args
+    assert not new.exists() and there.read_bytes() == before
+    assert "herbs" not in [t["name"] for t in will.topics()]
+
+
+@pytest.mark.parametrize("on_a_server", [False, True])
+@pytest.mark.parametrize("host", ["claude_code", "hermes"])
+def test_an_agent_publishes_and_mounts_knodules_by_path_on_its_own_machine(
+        tmp_path, monkeypatch, srv, repo, host, on_a_server):
+    """docs/interfaces/TOOLS.md: the tools are the same in every host, wherever the mind is."""
+    from tapestry.hosts import hermes
+    from tests.test_hermes import toy_factory
+    if host == "claude_code":
+        if on_a_server:
+            machine(tmp_path, monkeypatch, srv, "laptop")()
+        else:
+            monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "local"))
+            monkeypatch.setattr(cc, "open_mind", lambda cwd=None: Mind(tmp_path / "local.db", encode=toy_encode, model_tag="toy"))
+        s = mcp_server.Server(cwd=str(repo), instance="none")
+        def call(named, /, **args):
+            out = s.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": named, "arguments": args}})
+            return json.loads(out["result"]["content"][0]["text"])
+        offered = s.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        takes = {t["name"]: set(t["inputSchema"]["properties"]) for t in offered}
+    else:
+        if on_a_server:
+            p = hermes_on(tmp_path, srv, "pi")
+        else:
+            p = hermes.TapestryProvider(encoder_factory=toy_factory)
+            p.initialize("h1", hermes_home=str(tmp_path / "hermes"), platform="cli")
+        call = lambda named, /, **args: json.loads(p.handle_tool_call(named, args))
+        takes = {t["name"]: set(t["parameters"]["properties"]) for t in p.get_tool_schemas()}
+    assert {"path", "follows"} <= takes["tapestry_knodule"]
+    call("tapestry_topics", action="describe", topic="garden", description="The vegetable garden.")
+    call("tapestry_note", content="Tomatoes go in the south bed.", source="user", topics=["garden"])
+    publish = {"action": "publish", "topic": "garden", "publisher": "Will", "name": "beds"}
+    v1, v2 = tmp_path / "v1.json", tmp_path / "v2.json"
+    assert call("tapestry_knodule", **publish, path=str(v1))["published"] is False and not v1.exists()
+    assert call("tapestry_knodule", **publish, path=str(v1), confirmed=True)["path"] == str(v1)
+    assert call("tapestry_knodule", **publish, path=str(v2), follows=str(v1), confirmed=True)["version"] == 2
+    assert json.loads(v2.read_text())["follows"] == 1
+    assert call("tapestry_knodule", action="mount", path=str(v1), confirmed=True)["mounted"] is True
+    assert [k["name"] for k in call("tapestry_knodule")["knodules"]] == ["beds"]
+    missing = str(tmp_path / "nowhere" / "k.json")
+    for args in ({"action": "mount", "path": missing}, {**publish, "path": missing, "confirmed": True}):
+        assert "error" in call("tapestry_knodule", **args)
+    if host == "hermes":
+        p.shutdown()
+
+
 def _waiting(srv, name):
     s = served(srv, name)
     with s.lock:
