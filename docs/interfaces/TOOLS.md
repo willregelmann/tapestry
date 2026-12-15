@@ -63,4 +63,5 @@ Tools are grouped by what they're allowed to do. Exact inputs and outputs belong
 - The agent is told how to read what it recalls: how well it matches, how much it's believed, and when to consider reconfirming. It is expected to say what a memory does and doesn't establish, rather than asserting it.
 - The agent is told what working memory is for wherever it can write one: what has to outlast the session, and nothing that matters only within it.
 - **The agent chooses what to read, and Tapestry does the reading.** The agent is never asked to note what a source it can have read says, and is told that what it asked to be read isn't in memory yet.
+- A source is fetched from where the mind is. A server fetches only what is on the public web, never what only its own machine or network can reach, and says so when it refuses.
 - Tool output stays within the agent's budget. It never drops the labels on what it returns.

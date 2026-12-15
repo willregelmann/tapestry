@@ -267,7 +267,8 @@ class Session:
     def __init__(self, mind: Mind, open_topics: list[str], *,
                  place: str | None = None, episode: Episode | None = None,
                  on_change: Callable[[list[str]], None] | None = None,
-                 escape: Callable[[str], str] = lambda s: s, by: str = "agent") -> None:
+                 escape: Callable[[str], str] = lambda s: s, by: str = "agent",
+                 read: Callable[[str], dict] = lambda url: sources.read(url)) -> None:
         self.mind = mind
         self.by = by          # who makes the calls: the agent, or the owner in the viewer
         self.open = open_topics
@@ -275,6 +276,7 @@ class Session:
         self.episode = episode
         self._changed = on_change
         self._escape = escape
+        self._read_source = read
 
     def searched(self, extra: list[str] = ()) -> list[str]:
         """What this session sees besides the general topic: its open topics, and any
@@ -322,7 +324,7 @@ class Session:
             return {"error": f"no topic {topic!r}; describe it first with tapestry_topics, saying what "
                              "is worth keeping from what you'll read. Nothing was read."}
         try:
-            page = sources.read(url)
+            page = self._read_source(url)
         except sources.Unreadable as e:
             return {"error": f"{e}; nothing was read"}
         ep = Episode.read(self.mind, self.episode.id, address=page["url"], title=page["title"],
