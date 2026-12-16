@@ -194,7 +194,7 @@ def test_broken_mind_is_loud(repo, monkeypatch):
 
 def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
     lines = [
-        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z", "promptSource": "typed",
+        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z", "promptSource": "typed", "origin": {"kind": "human"},
          "message": {"role": "user", "content": "I moved to Portland."}},
         {"type": "assistant", "uuid": "a1", "timestamp": "2026-09-25T10:00:05Z",
          "message": {"role": "assistant", "content": [
@@ -230,7 +230,7 @@ def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
 def _transcript(tmp_path, text):
     uuid = f"u-{abs(hash(text))}"
     t = tmp_path / f"t-{uuid}.jsonl"
-    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z", "promptSource": "typed",
+    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z", "promptSource": "typed", "origin": {"kind": "human"},
                              "message": {"role": "user", "content": text}}) + "\n")
     return str(t)
 
@@ -344,7 +344,7 @@ MARKED = '<said by="Ann &amp; Co" id="m1">Rent is &lt; $900.</said> <said self i
 
 
 @pytest.mark.parametrize("entry, said", [
-    ({"promptSource": "typed"}, [("user", TEXT)]),
+    ({"promptSource": "typed", "origin": {"kind": "human"}}, [("user", TEXT)]),
     ({"promptSource": "sdk"}, [("someone", TEXT)]),
     ({}, [("someone", TEXT)]),
     ({"promptSource": "system", "isMeta": True, "turnOrigin": "scheduled"}, []),
@@ -361,18 +361,20 @@ def test_only_what_the_user_is_known_to_have_sent_is_the_users(repo, tmp_path, e
     assert _said() == said
 
 
-def test_a_prompt_sent_while_the_agent_was_working_is_recorded(repo, tmp_path):
+@pytest.mark.parametrize("entry, who", [({"origin": {"kind": "human"}}, "user"), ({}, "someone")],
+                         ids=["the user's", "a program's"])
+def test_a_prompt_sent_while_the_agent_was_working_is_recorded_as_whoever_sent_it(repo, tmp_path, entry, who):
     t = tmp_path / "t.jsonl"
     t.write_text(json.dumps({"type": "attachment", "uuid": "a1", "attachment": {
-        "type": "queued_command", "commandMode": "prompt", "prompt": TEXT}}) + "\n")
+        "type": "queued_command", "commandMode": "prompt", "prompt": TEXT, **entry}}) + "\n")
     cc.ingest(str(t), str(repo), "s1")
-    assert _said() == [("someone", TEXT)]
+    assert _said() == [(who, TEXT)]
 
 
 def test_words_marked_in_a_prompt_are_whoever_the_mark_names_and_never_the_users(repo, tmp_path):
     # docs/interfaces/SAID.md
     t = tmp_path / "t.jsonl"
-    t.write_text(json.dumps({"type": "user", "uuid": "u1", "promptSource": "typed", "message": {"role": "user", "content":
+    t.write_text(json.dumps({"type": "user", "uuid": "u1", "promptSource": "typed", "origin": {"kind": "human"}, "message": {"role": "user", "content":
         'Reply to this: <said by="Ann &amp; Co">Rent is &lt; $900.</said> <said by="user">I agree.</said>'}}) + "\n")
     cc.ingest(str(t), str(repo), "s1")
     cc.ingest(str(t), str(repo), "s1")

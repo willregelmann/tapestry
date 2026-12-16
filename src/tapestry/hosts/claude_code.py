@@ -52,8 +52,6 @@ _HARNESS_TEXT = re.compile(r"^\s*(<(system-reminder|command-name|command-message
                            r"local-command-stdout|local-command-stderr|local-command-caveat|"
                            r"task-notification|user-memory-input|bash-input|bash-stdout|bash-stderr)\b"
                            r"|\[Request interrupted)")
-# How Claude Code says, in a transcript, that a prompt was sent by the person at the keyboard.
-_BY_HAND = ("typed", "queued", "suggestion_accepted")
 _EVENT = re.compile(r"<event>(.*?)</event>", re.DOTALL)   # what a monitor printed
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*(\n|\Z)", re.DOTALL)
 
@@ -414,7 +412,7 @@ def _put_before(e: dict, key: str) -> list[dict]:
     if put.get("isMeta"):
         return []
     return said.marked("\n".join(t for t in texts if not _HARNESS_TEXT.match(t)),
-                       "user" if put.get("promptSource") in _BY_HAND else said.SOMEONE, key=key)
+                       "user" if origin.get("kind") == "human" else said.SOMEONE, key=key)
 
 
 def transcript_turns(path: str) -> list[dict]:

@@ -190,7 +190,7 @@ def tool(cwd, session, name, **args):
 
 def transcript(tmp_path, *turns):
     f = tmp_path / "t.jsonl"
-    f.write_text("".join(json.dumps({"type": who, "uuid": f"u{i}", "timestamp": "2026-11-23T10:00:00Z", "promptSource": "typed",
+    f.write_text("".join(json.dumps({"type": who, "uuid": f"u{i}", "timestamp": "2026-11-23T10:00:00Z", "promptSource": "typed", "origin": {"kind": "human"},
                                      "message": {"content": text}}) + "\n"
                          for i, (who, text) in enumerate(turns)))
     return f
