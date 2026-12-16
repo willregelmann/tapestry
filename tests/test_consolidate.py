@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from tapestry import consolidate, episode, jobs, judge
+from tapestry import consolidate, draw, episode, jobs, judge
+from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 from tapestry.state import State
 from tests.test_mind import toy_encode
@@ -217,14 +218,14 @@ def test_the_job_log_says_where_a_failed_drawing_was_raised(tmp_path, mind):
 
 def test_conversations_leave_the_machine_only_for_a_model_the_owner_chose_to_draw_with(tmp_path, monkeypatch):
     # docs/interfaces/JOBS.md: the only thing jobs reach outside is a model the owner chose.
-    monkeypatch.delenv(judge.PLUGIN_JUDGE, raising=False)
-    monkeypatch.setattr(judge.shutil, "which", lambda name: "/usr/bin/claude")
+    chosen = lambda: draw.drawer(draw.choice(tmp_path))
+    monkeypatch.setattr(draw.shutil, "which", lambda name: "/usr/bin/claude")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert judge.drawer(tmp_path) is None                 # Claude can run, but nobody chose it
-    judge.choose(tmp_path, "none")
-    assert judge.drawer(tmp_path) is None
-    judge.choose(tmp_path, "claude")
-    assert isinstance(judge.drawer(tmp_path), judge.ClaudeDrawer)
+    assert chosen() is None                 # Claude can run, but nobody chose it
+    draw.choose(tmp_path, "none")
+    assert chosen() is None
+    draw.choose(tmp_path, "claude")
+    assert isinstance(chosen().claude, ClaudeCode)
 
 
 def test_claude_draws_with_every_customization_off_and_a_malformed_answer_is_a_failure():
@@ -234,14 +235,14 @@ def test_claude_draws_with_every_customization_off_and_a_malformed_answer_is_a_f
         seen.append((argv, message))
         return json.dumps({"is_error": False, "modelUsage": {"claude-haiku": {}},
                            "structured_output": {"facts": [fact("Atlas deploys to Fly.io.")]}})
-    d = judge.ClaudeDrawer(run=run)
+    d = draw.Drawer(ClaudeCode(run=run))
     out = d.draw(place="atlas", date="Wednesday 2026-10-28", topics=[{"name": "atlas", "description": "The atlas project."}],
                  known=[(7, "Atlas runs on Fly.io.")], turns=[(1, "user", "We deploy atlas to Fly.io now.")])
     argv, message = seen[0]
     assert "--safe-mode" in argv and argv[argv.index("--tools") + 1] == ""
     assert "#7: Atlas runs on Fly.io." in message and "2026-10-28" in message and "[1] user: We deploy atlas" in message
     assert out["facts"][0]["content"] == "Atlas deploys to Fly.io." and d.model == "claude:claude-haiku"
-    bad = judge.ClaudeDrawer(run=lambda argv, message: json.dumps({"is_error": False, "structured_output": {}}))
+    bad = draw.Drawer(ClaudeCode(run=lambda argv, message: json.dumps({"is_error": False, "structured_output": {}})))
     with pytest.raises(RuntimeError, match="no list of facts"):
         bad.draw(place=None, date="Wednesday 2026-10-28", topics=[], known=[], turns=[(1, "user", "hi")])
 
@@ -251,11 +252,11 @@ def test_what_a_conversation_leaves_is_strictly_limited_by_its_length():
     def run(argv, message):
         return json.dumps({"is_error": False, "structured_output": {
             "facts": [fact(f"Fact {i}.") for i in range(9)]}})
-    d = judge.ClaudeDrawer(run=run, turns_per_fact=4)
+    d = draw.Drawer(ClaudeCode(run=run), turns_per_fact=4)
     turns = [(i, "user", "something") for i in range(1, 9)]
     assert len(d.draw(place=None, date="", topics=[], known=[], turns=turns)["facts"]) == 3
     assert len(d.draw(place=None, date="", topics=[], known=[], turns=turns[:1])["facts"]) == 1
-    unlimited = judge.ClaudeDrawer(run=run, turns_per_fact=None)
+    unlimited = draw.Drawer(ClaudeCode(run=run), turns_per_fact=None)
     assert len(unlimited.draw(place=None, date="", topics=[], known=[], turns=turns)["facts"]) == 9
 
 

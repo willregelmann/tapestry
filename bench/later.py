@@ -47,7 +47,8 @@ from pathlib import Path
 import numpy as np
 
 from bench import extract
-from tapestry import association, consolidate, judge as judges, recall
+from tapestry import association, consolidate, draw as drawing, recall
+from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
 DATA = extract.ROOT / "data" / "later"
@@ -173,10 +174,10 @@ def build_drawn(fixtures: list[extract.Fixture], path: Path, drawer, judge_model
 def _mind(kind: str, fixtures: list[extract.Fixture], drawer_model: str, judge_model: str, rebuild: bool,
           turns_per_fact: int | None = None, effort: str | None = None) -> tuple[Mind, dict]:
     """The crowded mind for `kind`, built once per fixture set (and drawer), then reused."""
-    drawer = (judges.ClaudeDrawer(drawer_model, turns_per_fact=turns_per_fact, **({"effort": effort} if effort else {}))
+    drawer = (drawing.Drawer(ClaudeCode(drawer_model, **({"effort": effort} if effort else {})), turns_per_fact=turns_per_fact)
               if kind == "drawn" else None)
     material = [[f.name, f.date, f.place, f.turns, f.topics, f.known, f.recalled, f.expect] for f in fixtures]
-    key = hashlib.sha256(json.dumps([kind, material, _base().name, drawer and [drawer.model, drawer.effort, drawer.system, *([drawer.prompt] if turns_per_fact else [])],
+    key = hashlib.sha256(json.dumps([kind, material, _base().name, drawer and [drawer.model, drawer.claude.effort, drawer.system, *([drawer.prompt] if turns_per_fact else [])],
                                      judge_model if drawer else None], default=str).encode()).hexdigest()[:12]
     DATA.mkdir(parents=True, exist_ok=True)
     path, manifest_path = DATA / f"{kind}-{key}.db", DATA / f"{kind}-{key}.json"

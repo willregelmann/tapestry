@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Callable
 
 from bench.extract import RESULTS
-from tapestry import belief, consolidate, embed, judge as judges
+from tapestry import belief, consolidate, draw as drawing, embed
+from tapestry.claude import Claude, ClaudeCode
 from tapestry.sources import sections
 from tapestry.mind import Mind
 
@@ -55,14 +56,14 @@ def fetch(api: str, title: str) -> dict | None:
             "links": [l["title"] for l in parsed["links"] if l.get("ns") == 0 and l.get("exists")]}
 
 
-class PageDrawer(judges.ClaudeDrawer):
+class PageDrawer(drawing.Drawer):
     """Draws what a page says. Who said it and where it is filed aren't the model's to decide
     here: the page said it, and the reader chose the topic."""
 
     prompt = "learn_v1"
 
-    def __init__(self, model: str = "haiku", **kw) -> None:
-        super().__init__(model, turns_per_fact=None, **kw)
+    def __init__(self, claude: Claude) -> None:
+        super().__init__(claude, turns_per_fact=None)
 
     def draw_page(self, *, about: str, title: str, date: str, known: list[tuple[int, str]],
                   passages: list[tuple[int, str, str]]) -> list[dict]:
@@ -214,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         return json.loads(f.read_text())
 
     model, _, effort = args.arm.partition("@")
-    drawer = PageDrawer(model, **({"effort": effort} if effort else {}))
+    drawer = PageDrawer(ClaudeCode(model, **({"effort": effort} if effort else {})))
     path = args.out / "mind.db"
     path.unlink(missing_ok=True)
     mind = Mind(path, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)

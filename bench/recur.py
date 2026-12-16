@@ -37,7 +37,8 @@ from pathlib import Path
 
 import numpy as np
 
-from tapestry import consolidate, episode, judge as judges
+from tapestry import consolidate, draw as drawing, episode
+from tapestry.claude import ClaudeCode
 from tapestry.episode import Episode
 from tapestry.mind import Mind
 
@@ -75,14 +76,14 @@ states the pattern, give it as same_as instead of stating it again. Something th
 or several times in one sitting, is not a habit."""
 
 
-class RecurDrawer(judges.ClaudeDrawer):
+class RecurDrawer(drawing.Drawer):
     prompt = "draw_recur_v1"
-    system = judges._DRAW_SYSTEM + "\n\n" + ADDENDUM
+    system = drawing.DRAW_SYSTEM + "\n\n" + ADDENDUM
 
 
-class HybridDrawer(judges.ClaudeDrawer):
+class HybridDrawer(drawing.Drawer):
     prompt = "draw_hybrid_v3"
-    system = judges._DRAW_SYSTEM + "\n\n" + HYBRID_ADDENDUM
+    system = drawing.DRAW_SYSTEM + "\n\n" + HYBRID_ADDENDUM
 
 
 class HybridOwnDrawer(HybridDrawer):
@@ -345,7 +346,7 @@ def cmd_patterns(names: list[str], builds: list[str], model: str, judge_model: s
                              date=f"{_when(s.episodes[0][0])[:10]} to {_when(s.episodes[-1][0])[:10]}")
         for build in builds:
             for r in range(runs):
-                drawer = DRAWERS.get(build, judges.ClaudeDrawer)(model)
+                drawer = DRAWERS.get(build, drawing.Drawer)(ClaudeCode(model))
                 got = draw_series(s, build, drawer)
                 sc = extract.score(fx, got, extract.judge(fx, got, judge_model))
                 rows.append({"series": s.name, "build": build, "run": r, "calls": got["calls"],

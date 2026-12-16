@@ -20,11 +20,10 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from tapestry import belief, change, episode, jobs, knodule, recall, render, share, unrecorded, working
+from tapestry import belief, change, draw, episode, jobs, knodule, recall, render, share, unrecorded, working
 from tapestry.mind import Mind, RecallFailed, Recalled
 from tapestry.state import State
 from tapestry.topic import GENERAL
@@ -179,12 +178,12 @@ def _belief(b: belief.Belief | None, now: float) -> dict | None:
     return {"word": b.word, "p": b.shown, "why": belief.why(b, now)}
 
 
-def notices(state: State, home: Path) -> Callable[[Mind], list[str]]:
+def notices(state: State, choose: Callable[[], draw.Drawer | None]) -> Callable[[Mind], list[str]]:
     """What the next session will be told about work that is behind, read without telling it,
     so the session is still told."""
     def read(mind: Mind) -> list[str]:
         return [n for n in (unrecorded.notice(state.unrecorded.peek()), jobs.behind_notice(state.behind.peek()),
-                            jobs.waiting_notice(mind, jobs.draws(home))) if n]
+                            jobs.waiting_notice(mind, jobs.draws(choose))) if n]
     return read
 
 

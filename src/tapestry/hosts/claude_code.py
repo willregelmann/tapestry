@@ -34,7 +34,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterator
 
-from tapestry import jobs, judge, reach, remote, served, unrecorded
+from tapestry import draw, jobs, reach, remote, served, unrecorded
 from tapestry.mind import Mind
 from tapestry.reach import Here, There
 from tapestry.served import Attached, Where, unavailable
@@ -181,7 +181,7 @@ def open_mind(cwd: str | None = None) -> Mind:
 
 
 def _attach(mind: Mind) -> Attached:
-    return Attached(mind, state(), name=f"{owner()!r} ({mind_path()})", draws=lambda: jobs.draws(home()),
+    return Attached(mind, state(), name=f"{owner()!r} ({mind_path()})", draws=lambda: jobs.draws(drawer),
                     start_jobs=_start_jobs)
 
 
@@ -269,16 +269,27 @@ def _plugin_option(option: str) -> str:
 
 
 def _start_jobs() -> None:
-    _follow_current_setting()
     jobs.start(home() / "logs" / "jobs.log")
 
 
-def _follow_current_setting() -> None:
-    """A hook carries the plugin settings its session started with, and the owner may have changed
-    them since, to pause drawing say. Background work follows the setting as it is now, read from
-    Claude Code's own settings, so a session left open from before can't act on an old choice."""
-    if chosen := _plugin_option("judge"):
-        os.environ[judge.PLUGIN_JUDGE] = chosen
+# What the plugin's settings dialog hands to every hook, and the value that means nobody chose: a
+# settings field with options has to have one.
+JUDGE_OPTION, NO_CHOICE = "CLAUDE_PLUGIN_OPTION_JUDGE", "auto"
+
+
+def chosen_in_settings() -> str | None:
+    """The model the plugin's settings say to draw with, or None when they leave it open. A hook
+    carries the settings its session started with, and the owner may have changed them since, to
+    pause drawing say, so Claude Code's own settings come first: a session left open from before
+    can't act on an old choice."""
+    chosen = (_plugin_option("judge") or os.environ.get(JUDGE_OPTION, "")).strip()
+    return None if chosen in ("", NO_CHOICE) else chosen
+
+
+def drawer() -> draw.Drawer | None:
+    """What draws facts for the Claude Code user's mind: what the plugin's settings say, or else what
+    `tapestry draw-with` chose, which is for everyone else."""
+    return draw.drawer(chosen_in_settings() or draw.choice(home()))
 
 
 def _is_host_memory(file_path: str) -> bool:

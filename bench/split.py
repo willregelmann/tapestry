@@ -15,16 +15,16 @@ doesn't say what a fact builds on.
 
 from __future__ import annotations
 
-import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tapestry import judge as judges
+from tapestry import draw as drawing, judge as judges
+from tapestry.claude import Claude
 
 # What the model reading the conversation is asked: the drawer's own words, up to where the
 # bounded decisions begin, so the arms differ in structure and not in wording.
-SYSTEM = judges._DRAW_SYSTEM[:judges._DRAW_SYSTEM.index("- topics:")].rstrip()
+SYSTEM = drawing.DRAW_SYSTEM[:drawing.DRAW_SYSTEM.index("- topics:")].rstrip()
 SCHEMA = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
     "type": "object", "required": ["content", "said_by", "turns"], "properties": {
         "content": {"type": "string"},
@@ -62,12 +62,14 @@ def _noul(q: dict, name: str, value: str) -> dict:
     return {"type": "noul", "criteria": q["criteria"], "instructions": {name: value, "question": q["question"]}}
 
 
-class SplitDrawer(judges.ClaudeDrawer):
+class SplitDrawer(drawing.Drawer):
     prompt = "draw_split_v1"
     system = SYSTEM
+    model, last = "", {}   # two models answer, so neither is only what Claude says
 
-    def __init__(self, model: str = "haiku", *, jev: judges.JevJudge | None = None, **kw) -> None:
-        super().__init__(model, **kw)
+    def __init__(self, claude: Claude, *, jev: judges.JevJudge | None = None, **kw) -> None:
+        super().__init__(claude, **kw)
+        self.model = claude.model
         self._jev = jev or judges.JevJudge(Path.home() / ".tapestry" / "jev.key")
         self._jev_costs: list[float] = []
         send = self._jev._send
@@ -84,22 +86,13 @@ class SplitDrawer(judges.ClaudeDrawer):
         budget = 1 + len(turns) // self.turns_per_fact if self.turns_per_fact else None
         schema = SCHEMA if budget is None else {**SCHEMA, "properties": {"facts": {
             **SCHEMA["properties"]["facts"], "maxItems": budget}}}
-        argv = ["claude", "-p", "--safe-mode", "--model", self.alias, "--tools", "", "--no-session-persistence",
-                "--output-format", "json", "--system-prompt", self.system, "--json-schema", json.dumps(schema)]
-        if self.effort:
-            argv += ["--effort", self.effort]
         message = "\n\n".join([
             f"The conversation took place on {date}." if date else "Each turn is marked with when it was said.",
             "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns),
             *([f"Write at most {budget} facts: the ones most worth knowing later. Fewer is fine."] if budget else [])])
-        out = json.loads(self._run(argv, message))
-        if out.get("is_error"):
-            raise RuntimeError(f"claude reported an error: {str(out.get('result'))[:200]}")
-        used = list((out.get("modelUsage") or {}))
-        self.model = f"claude:{used[0]}+{judges.MODEL}" if used else self.model
-        self.last["cost_usd"] = out.get("total_cost_usd")
-        self.last["output_tokens"] = (out.get("usage") or {}).get("output_tokens")
-        facts = (out.get("structured_output") or {}).get("facts")
+        facts = self.claude.ask(self.system, message, schema).get("facts")
+        self.model = f"{self.claude.model}+{judges.MODEL}"
+        self.last = {k: self.claude.last[k] for k in ("cost_usd", "output_tokens")}
         if not isinstance(facts, list):
             raise RuntimeError("claude gave no list of facts")
         return facts if budget is None else facts[:budget]

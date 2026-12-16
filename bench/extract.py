@@ -55,7 +55,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bench.scenario import _claude
-from tapestry import consolidate, judge as judges
+from tapestry import consolidate, draw as drawing, judge as judges
+from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
 ROOT = Path(__file__).resolve().parent
@@ -309,8 +310,8 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
         print(f"no fixture named {', '.join(missing) or 'any'}; nothing was run", file=sys.stderr)
         return 2
     from bench import split
-    make = split.SplitDrawer if build == "split" else judges.ClaudeDrawer
-    drawer = make(model, **({"effort": effort} if effort else {}), turns_per_fact=turns_per_fact)
+    make = split.SplitDrawer if build == "split" else drawing.Drawer
+    drawer = make(ClaudeCode(model, **({"effort": effort} if effort else {})), turns_per_fact=turns_per_fact)
     scores = []
     for fx in [f for f in chosen for _ in range(runs)]:
         got = draw(fx, drawer)
@@ -335,7 +336,7 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
     if log:
         with open(RESULTS, "a") as fh:
             fh.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                 "kind": "extraction", "drawer": model, "effort": drawer.effort, "prompt": drawer.prompt,
+                                 "kind": "extraction", "drawer": model, "effort": drawer.claude.effort, "prompt": drawer.prompt,
                                  "judge_model": judge_model, "runs": runs,
                                  "metrics": t, "fixtures": scores}) + "\n")
     return 1 if failed else 0
@@ -409,7 +410,7 @@ def cmd_lme(n: int, types: list[str], model: str, judge_model: str, effort: str 
     from bench import longmemeval as lme
     from tapestry import association
     picked = _pick(types, n)
-    drawer = judges.ClaudeDrawer(model, **({"effort": effort} if effort else {}))
+    drawer = drawing.Drawer(ClaudeCode(model, **({"effort": effort} if effort else {})))
     key = Path(os.environ.get("TAPESTRY_HOME") or Path.home() / ".tapestry") / "jev.key"
     router = judges.JevRouter(key) if key.exists() else None   # without a key, there's no Jev arm
     if router is None:
@@ -498,7 +499,7 @@ def cmd_lme(n: int, types: list[str], model: str, judge_model: str, effort: str 
     if log:
         with open(RESULTS, "a") as fh:
             fh.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                 "kind": "extraction-lme", "window": consolidate.WINDOW_CHARS, "drawer": model, "effort": drawer.effort,
+                                 "kind": "extraction-lme", "window": consolidate.WINDOW_CHARS, "drawer": model, "effort": drawer.claude.effort,
                                  "judge_model": judge_model, "k": K, "metrics": summary, "questions": rows}) + "\n")
     return 1 if summary["errors"] else 0
 
@@ -533,7 +534,7 @@ def _crowd_mind(picked: list[dict], drawer, redraw: bool, build: str = "extract"
     # The budget lives in the prompt's name, not the system prompt. Left out when there is none, so a
     # mind drawn without one keeps the name it had before budgets existed.
     extra = ([drawer.prompt] if getattr(drawer, "turns_per_fact", None) else []) + ([f"sample{sample}"] if sample else [])
-    key = hashlib.sha256(json.dumps([sorted(i["question_id"] for i in picked), drawer.model, drawer.effort,
+    key = hashlib.sha256(json.dumps([sorted(i["question_id"] for i in picked), drawer.model, drawer.claude.effort,
                                      drawer.system, *params, *extra]).encode()).hexdigest()[:12]
     path, manifest_path = CROWD / f"{key}.db", CROWD / f"{key}.json"
     if path.exists() and manifest_path.exists() and not redraw:
@@ -567,7 +568,7 @@ def _crowd_mind(picked: list[dict], drawer, redraw: bool, build: str = "extract"
     finally:
         mind.close()
     partial.rename(path)
-    manifest = {"questions": [i["question_id"] for i in picked], "drawer": drawer.model, "effort": drawer.effort,
+    manifest = {"questions": [i["question_id"] for i in picked], "drawer": drawer.model, "effort": drawer.claude.effort,
                 "prompt": drawer.prompt, "build": build, "sample": sample,
                 "sessions": len(sessions), "calls": calls, "errors": errors, "cost_usd": round(cost, 4)}
     manifest_path.write_text(json.dumps(manifest, indent=1))
@@ -579,10 +580,10 @@ def recur_builds() -> list[str]:
     return list(recur.BUILDS)
 
 
-def _drawer(build: str, model: str, effort: str | None, turns_per_fact: int | None = judges.TURNS_PER_FACT):
+def _drawer(build: str, model: str, effort: str | None, turns_per_fact: int | None = drawing.TURNS_PER_FACT):
     from bench import recur
-    return recur.DRAWERS.get(build, judges.ClaudeDrawer)(model, turns_per_fact=turns_per_fact or None,
-                                                         **({"effort": effort} if effort else {}))
+    return recur.DRAWERS.get(build, drawing.Drawer)(ClaudeCode(model, **({"effort": effort} if effort else {})),
+                                                      turns_per_fact=turns_per_fact or None)
 
 
 def _visible(mind: Mind, mids: set[int], opened: list[str]) -> bool:
@@ -698,7 +699,7 @@ def cmd_crowd(n: int, types: list[str], model: str, judge_model: str, effort: st
     if log:
         with open(RESULTS, "a") as fh:
             fh.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                 "kind": "extraction-crowd", "drawer": model, "effort": drawer.effort,
+                                 "kind": "extraction-crowd", "drawer": model, "effort": drawer.claude.effort,
                                  "judge_model": judge_model, "k": K, "metrics": summary, "questions": rows}) + "\n")
     return 1 if summary["errors"] else 0
 
