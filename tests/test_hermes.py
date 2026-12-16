@@ -305,7 +305,7 @@ def test_a_session_end_ends_the_episode_and_starts_background_work(tmp_path, mon
     # session end starts jobs, so Hermes' does too.
     from tapestry import jobs
     started = []
-    monkeypatch.setattr(jobs, "start", lambda log, *extra: started.append(extra))
+    monkeypatch.setattr(jobs, "start", lambda log, *extra, when_quiet: started.append((*extra, when_quiet)))
     p = _session(tmp_path, "s-end")
     try:
         p.sync_turn("We moved the gateway to the Pi.", "Noted.", session_id="s-end")
@@ -602,9 +602,8 @@ def test_a_failed_recall_of_any_kind_is_loud_not_empty(provider):
     assert provider.prefetch("what does Sam like to drink").startswith("[MEMORY UNAVAILABLE")
 
 
-def test_a_hermes_agent_can_have_a_source_read_and_it_waits_for_its_session_to_end(provider, monkeypatch):
+def test_a_hermes_agent_can_have_a_source_read_and_it_waits_to_be_drawn(provider, monkeypatch):
     # docs/interfaces/TOOLS.md: read is offered in every host. docs/primitives/EPISODE.md: a reading.
-    import time
     from tapestry import episode, sources
     page = {"title": "Keeping bees", "url": "https://example.org/hives",
             "sections": [("Hives", "A Langstroth hive has movable frames.")]}
@@ -614,5 +613,5 @@ def test_a_hermes_agent_can_have_a_source_read_and_it_waits_for_its_session_to_e
     drain(provider)
     got = json.loads(provider.handle_tool_call("tapestry_read", {"url": page["url"], "topic": "general"}))
     assert got["read"] == "Keeping bees", got
-    ids = [e.id for e in episode.waiting(_mind(provider), now=time.time() + episode.IDLE * 2)]
+    ids = [e.id for e in episode.waiting(_mind(provider))]
     assert got["reading"] in ids

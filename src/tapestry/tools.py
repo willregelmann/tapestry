@@ -53,8 +53,8 @@ SCHEMAS = [
          "topics": _TOPICS_ARG},
          "required": ["memory"]}},
     {"name": "tapestry_note",
-     "description": "Remember a fact now, rather than leaving it to be drawn after the conversation "
-                    "ends. Use it when the user asks you to remember something, when they correct "
+     "description": "Remember a fact now, rather than leaving it to be drawn once the conversation "
+                    "goes quiet. Use it when the user asks you to remember something, when they correct "
                     "or update something you recalled (pass that memory's #number as supersedes), "
                     "or when you reach a conclusion worth knowing in a later conversation. When you "
                     "asked the user whether a memory is still true and they said it is, pass it as "
@@ -95,7 +95,7 @@ SCHEMAS = [
                     "arXiv paper or a PDF, by its address. Use it for a source worth learning from in "
                     "full; you choose what to read, and Tapestry does the reading, so you don't need "
                     "to note what it says yourself. It is read now, and you are told its title and "
-                    "how many passages it has, or why it can't be read. After this session, "
+                    "how many passages it has, or why it can't be read. Once this conversation goes quiet, "
                     "everything it says that is worth knowing about the topic it was read for is "
                     "drawn into memory, each fact citing the source. Until then recall won't find it.",
      "parameters": {"type": "object", "required": ["url"], "properties": {
@@ -341,7 +341,7 @@ class Session:
 
     def _read(self, args: dict) -> dict:
         """Read a source the agent chose, now, as a reading of this session
-        (docs/primitives/EPISODE.md). It is drawn once the session has ended."""
+        (docs/primitives/EPISODE.md). It waits for the next background run."""
         if self.episode is None:
             return {"error": "a source is read for a session, and this one keeps no episode; nothing was read"}
         url = str(args.get("url") or "").strip()
@@ -357,7 +357,7 @@ class Session:
                           topic=topic, place=self.place, passages=page["sections"])
         return {"read": page["title"], "url": page["url"], "passages": len(page["sections"]),
                 "topic": topic, "reading": ep.id,
-                "note": "Read. What it says is drawn into memory after this session ends; recall won't find it until then."}
+                "note": "Read. What it says is drawn into memory once this conversation goes quiet; recall won't find it until then."}
 
     def _confirm(self, args: dict) -> dict:
         """Record the user's answer that a memory is still true, with nothing else asked of the

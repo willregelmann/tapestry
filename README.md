@@ -17,7 +17,7 @@ There is nothing else to run. The first session after installing builds the runt
 
 Each session starts with the topics the agent can search, its working memory, and hints at where memory holds something about its project. Before every prompt the agent is shown only the few memories that clearly bear on it, from the general topic, which holds what matters everywhere, and the current project's topic, named after the repository's root folder. Hints say where more may be: further matches, and other topics whose descriptions suggest they bear on the prompt. The agent follows them with a search when it decides to, so context isn't spent on everything that might be relevant. Other topics, such as a person or a subject, stay out of sight until the agent searches or opens them; it can always see their names and descriptions.
 
-The conversation itself is kept as the session's episode, word for word, and is never recalled. After the session ends, a model draws the lasting facts it taught, files each in the topic where it matters, links it to the memories it builds on, and lets the episode go after a while. The agent can also note a fact at once. Five tools let it search, explain, note (including the user's answer that something is still true), forget and manage topics: `tapestry_recall`, `tapestry_why`, `tapestry_note`, `tapestry_forget` and `tapestry_topics`. Your memory lives in `~/.tapestry/minds/<you>.db`.
+The conversation itself is kept as the session's episode, word for word, and is never recalled. Once the conversation goes quiet or its session ends, a model draws the lasting facts it taught, files each in the topic where it matters, links it to the memories it builds on, and lets the words go after a while. The agent can also note a fact at once. Five tools let it search, explain, note (including the user's answer that something is still true), forget and manage topics: `tapestry_recall`, `tapestry_why`, `tapestry_note`, `tapestry_forget` and `tapestry_topics`. Your memory lives in `~/.tapestry/minds/<you>.db`.
 
 ### Choosing the model
 
@@ -37,7 +37,7 @@ A mind on a Tapestry server is drawn on the server, with Haiku through the Claud
 
 ### Learning a subject
 
-In Claude Code, run `/tapestry:learn <subject>`, or ask the agent to learn about something. The agent searches the web and chooses the sources worth learning from, and Tapestry reads each one in full after the session, keeping what it says in the subject's topic with each fact citing its source. Sources are read by the model you chose, like conversations, and wait until you choose one.
+In Claude Code, run `/tapestry:learn <subject>`, or ask the agent to learn about something. The agent searches the web and chooses the sources worth learning from, and Tapestry reads each one in full in the background, keeping what it says in the subject's topic with each fact citing its source. Sources are read by the model you chose, like conversations, and wait until you choose one.
 
 ### Looking at your memory
 
@@ -71,7 +71,7 @@ memory:
   provider: tapestry
 ```
 
-Each Hermes profile gets its own mind in `$HERMES_HOME/tapestry/mind.db`. A Hermes session has no place, so its hints at start are about the mind as a whole, and its session end starts the same background jobs, with the model chosen in `~/.tapestry`. To bring over an existing mnemonic store: `tapestry import-mnemonic ~/.hermes/memory_store.db ~/.hermes/tapestry/mind.db`.
+Each Hermes profile gets its own mind in `$HERMES_HOME/tapestry/mind.db`. A Hermes session has no place, so its hints at start are about the mind as a whole, and the same background jobs draw from it, with the model chosen in `~/.tapestry`. To bring over an existing mnemonic store: `tapestry import-mnemonic ~/.hermes/memory_store.db ~/.hermes/tapestry/mind.db`.
 
 ## Development
 

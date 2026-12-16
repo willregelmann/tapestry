@@ -18,7 +18,8 @@ Every hook and every tool a session uses is a POST to /v1/<what> with an access 
 
 Each mind is used by one request at a time, so writes never contend. A read-only key's
 requests are given the mind opened for reading, whose store refuses writes. Background work runs
-here, where the mind lives (docs/interfaces/JOBS.md), one run at a time, after a session ends.
+here, where the mind lives (docs/interfaces/JOBS.md), one run at a time, when a session ends or goes
+quiet.
 
 Any MCP host can reach the same tools at /mcp with an access token (`tapestry.app`), and gets
 the tools only: nothing from its conversations reaches an episode.
@@ -415,7 +416,7 @@ class Server:
         self._lock = threading.Lock()
         self.background = background
         self.drawer = drawer   # what draws facts for every mind here, chosen by whoever runs it; None draws nothing
-        self._jobs: dict[str, threading.Thread] = {}   # one run at a time for each mind
+        self._jobs: dict[str, threading.Thread] = {}   # the last started for each mind
         self._viewers: dict[str, viewer.Viewer] = {}
 
     def _encoder(self):
@@ -558,7 +559,7 @@ class Server:
             attached = served.Attached(
                 mind, s.state, name=f"{s.name!r} on a Tapestry server, through key {key['id']} ({key['name']})",
                 draws=lambda: self.drawer is not None, choose=CHOOSE, read=sources.read_public,
-                start_jobs=lambda: self.start_jobs(s) if self.background else None)
+                start_jobs=lambda when_quiet: self.start_jobs(s, when_quiet=when_quiet) if self.background else None)
             try:
                 return 200, MOMENTS[what](attached, served.Where.named(body), body)
             except sqlite3.OperationalError as e:
@@ -570,15 +571,17 @@ class Server:
 
     # -- background work --------------------------------------------------------
 
-    def start_jobs(self, s: Served) -> None:
-        """One background run for this mind, unless one is already going for it. Another
-        mind's run never holds it up. It draws with the server's drawer, and its span sits in the
-        trace of the request that started it."""
-        if (t := self._jobs.get(s.id)) and t.is_alive():
-            return
+    def start_jobs(self, s: Served, *, when_quiet: bool = False) -> None:
+        """Background work on this mind, now or once the conversations in progress on it go quiet.
+        Another mind's never holds it up. It draws with the server's drawer, and its span sits in
+        the trace of the request that started it."""
+        open_mind, choose = (lambda: self._open({"path": s.mind.path})), (lambda: self.drawer)
+        say = lambda out: logger.info("background work on %s: %s", s.id, out)
         def run():
-            out = jobs.run(s.state, lambda: self._open({"path": s.mind.path}), lambda: self.drawer)
-            logger.info("background work on %s: %s", s.id, out)
+            if when_quiet:
+                jobs.when_quiet(s.mind.path, open_mind, choose, say=say)
+            else:
+                say(jobs.run(s.state, open_mind, choose))
         self._jobs[s.id] = threading.Thread(target=contextvars.copy_context().run, args=(run,),
                                             name=f"tapestry-jobs-{s.id}", daemon=True)
         self._jobs[s.id].start()

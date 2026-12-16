@@ -201,10 +201,10 @@ def _facts(answer: dict) -> list[dict]:
 CHOICES = ("claude", "claude-api", "none")
 
 DISCLOSURE = {
-    "claude": ("Each conversation, once it ends, is sent to Claude (Haiku) through the Claude Code login "
+    "claude": ("Each conversation, once it goes quiet or ends, is sent to Claude (Haiku) through the Claude Code login "
                "you already use, with the memories nearest it, to draw the lasting facts it taught. It is the same "
                "service your conversations go to. Nothing else is sent."),
-    "claude-api": ("Each conversation, once it ends, is sent to Claude (Haiku) through the Claude API with "
+    "claude-api": ("Each conversation, once it goes quiet or ends, is sent to Claude (Haiku) through the Claude API with "
                    "this machine's own key (ANTHROPIC_API_KEY), with the memories nearest it, to draw the "
                    "lasting facts it taught. It's billed to that key. Nothing else is sent."),
     "none": ("Nothing is ever sent anywhere. Conversations wait, unread, and no facts are drawn from "

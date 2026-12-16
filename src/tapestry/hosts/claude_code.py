@@ -12,8 +12,9 @@ Moments:
     Stop / PreCompact / SessionEnd
                       add the transcript's new user and assistant text to the
                       session's episode, in a detached process so the session
-                      never waits; SessionEnd then ends the episode, which lets
-                      background work start
+                      never waits, and is drawn from once it goes quiet;
+                      SessionEnd then ends the episode, which lets background work
+                      start at once
     PostToolUse       a write to Claude Code's own memory files is added to the
                       episode as something the agent wrote, after the transcript
                       so far, and facts are drawn from it like anything else
@@ -268,8 +269,8 @@ def _plugin_option(option: str) -> str:
     return ""
 
 
-def _start_jobs() -> None:
-    jobs.start(home() / "logs" / "jobs.log")
+def _start_jobs(when_quiet: bool) -> None:
+    jobs.start(home() / "logs" / "jobs.log", when_quiet=when_quiet)
 
 
 # What the plugin's settings dialog hands to every hook, and the value that means nobody chose: a

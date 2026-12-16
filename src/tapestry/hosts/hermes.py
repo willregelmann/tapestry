@@ -201,7 +201,8 @@ def _reached(home: Path, encoder_factory: EncoderFactory) -> tuple[Reach, "_Writ
                 later = _Writer()
                 way = Here(open_mind, lambda mind: Attached(
                     mind, state, name=f"at {db}", draws=lambda: jobs.draws(_drawer),
-                    start_jobs=lambda: jobs.start(state.folder / "jobs.log", "--mind", str(db))), state, later=later)
+                    start_jobs=lambda when_quiet: jobs.start(
+                        state.folder / "jobs.log", "--mind", str(db), when_quiet=when_quiet)), state, later=later)
             _REACHED[key] = way, later
         return _REACHED[key]
 

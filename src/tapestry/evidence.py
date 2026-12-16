@@ -185,12 +185,15 @@ def _still_said(mind: "Mind", memory_id: int) -> bool:
 
 
 # -- what drawing a conversation added, and taking it back -------------------------------
+# Only what its kept words gave counts: what came from words that have gone couldn't be drawn again.
+
+_FROM_KEPT = "AND ts >= (SELECT min(t.ts) FROM turns t WHERE t.episode = evidence.episode)"
 
 def drawn_in(mind: "Mind", episodes: list[str]) -> list[int]:
-    """The memories a model drew from these episodes."""
+    """The memories a model drew from the words these episodes still keep."""
     return [m for (m,) in mind.db.execute(
         f"SELECT DISTINCT memory_id FROM evidence WHERE kind='observe' AND episode IN ({_marks(episodes)})"
-        " AND reasoner IS NOT NULL ORDER BY memory_id", episodes)]
+        f" AND reasoner IS NOT NULL {_FROM_KEPT} ORDER BY memory_id", episodes)]
 
 
 def withdrawn_in(mind: "Mind", episodes: list[str]) -> list[int]:
@@ -203,13 +206,15 @@ def confirmed_in(mind: "Mind", episodes: list[str], *, besides: list[int]) -> in
     """How many times drawing these episodes confirmed a memory not among `besides`."""
     return mind.db.execute(
         f"SELECT count(*) FROM evidence WHERE kind='confirm' AND episode IN ({_marks(episodes)})"
-        f" AND reasoner IS NOT NULL AND memory_id NOT IN ({_marks(besides)})", [*episodes, *besides]).fetchone()[0]
+        f" AND reasoner IS NOT NULL {_FROM_KEPT} AND memory_id NOT IN ({_marks(besides)})",
+        [*episodes, *besides]).fetchone()[0]
 
 
 def take_back(mind: "Mind", episodes: list[str]) -> None:
     """Take back what drawing these episodes added to memories drawn or noted elsewhere."""
     marks = _marks(episodes)
-    mind.db.execute(f"DELETE FROM evidence WHERE kind='confirm' AND episode IN ({marks}) AND reasoner IS NOT NULL", episodes)
+    mind.db.execute(f"DELETE FROM evidence WHERE kind='confirm' AND episode IN ({marks}) AND reasoner IS NOT NULL"
+                    f" {_FROM_KEPT}", episodes)
     mind.db.execute(f"DELETE FROM evidence WHERE kind='withdraw' AND episode IN ({marks})", episodes)
     mind.db.execute(f"DELETE FROM source_readings WHERE episode IN ({marks})", episodes)
 

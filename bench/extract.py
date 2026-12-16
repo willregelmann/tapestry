@@ -56,7 +56,7 @@ from pathlib import Path
 
 from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import consolidate, draw as drawing
+from tapestry import consolidate, draw as drawing, episode
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
@@ -137,8 +137,10 @@ def _ts(date: str, minute: int = 0) -> float:
     return dt.datetime.fromisoformat(date).replace(tzinfo=dt.timezone.utc).timestamp() + 36000 + 60 * minute
 
 
-def draw(fx: Fixture, drawer) -> dict:
-    """Run one conversation through Consolidate. Returns what the mind holds afterwards."""
+def draw(fx: Fixture, drawer, pause_every: int | None = None) -> dict:
+    """Run one conversation through Consolidate. Returns what the mind holds afterwards. With
+    `pause_every`, the conversation goes quiet after every so many turns, so it is drawn in parts."""
+    paused = lambda i: i // pause_every * episode.QUIET if pause_every else 0
     with tempfile.TemporaryDirectory(prefix="tapestry-extract-") as tmp:
         mind = _mind(Path(tmp))
         try:
@@ -149,9 +151,9 @@ def draw(fx: Fixture, drawer) -> dict:
                      for k in fx.known}
             ep = mind.episode(fx.name, fx.place)
             for i, (who, text) in enumerate(fx.turns):
-                ep.add_turn(f"{fx.name}:{i}", who, text, _ts(fx.date, i))
+                ep.add_turn(f"{fx.name}:{i}", who, text, _ts(fx.date, i) + paused(i))
             ep.add_recalled([known[r] for r in fx.recalled], _ts(fx.date))
-            ep.end(_ts(fx.date, len(fx.turns)))
+            ep.end(_ts(fx.date, len(fx.turns)) + paused(len(fx.turns)))
             stats = consolidate.draw_episode(mind, ep, drawer)
             facts = []
             for mid, content in mind.db.execute("SELECT id, content FROM memories ORDER BY id"):
@@ -303,7 +305,8 @@ def failures(t: dict) -> list[str]:
 
 
 def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs: int,
-                 effort: str | None, turns_per_fact: int | None = None, build: str = "whole") -> int:
+                 effort: str | None, turns_per_fact: int | None = None, build: str = "whole",
+                 pause_every: int | None = None) -> int:
     """Each fixture `runs` times: the drawer varies from run to run, so the totals are rates."""
     chosen = load_all(names)
     missing = sorted(set(names) - {f.name for f in chosen})
@@ -315,7 +318,7 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
     drawer = make(ClaudeCode(model, **({"effort": effort} if effort else {})), turns_per_fact=turns_per_fact)
     scores = []
     for fx in [f for f in chosen for _ in range(runs)]:
-        got = draw(fx, drawer)
+        got = draw(fx, drawer, pause_every)
         s = {**score(fx, got, judge(fx, got, judge_model)), "drawing": got["drawing"]}
         scores.append(s)
         print(f"\n## {fx.name} ({fx.host or 'any host'}): {s['facts']} facts drawn")
@@ -338,7 +341,7 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
         with open(RESULTS, "a") as fh:
             fh.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                  "kind": "extraction", "drawer": model, "effort": drawer.claude.effort, "prompt": drawer.prompt,
-                                 "judge_model": judge_model, "runs": runs,
+                                 "judge_model": judge_model, "runs": runs, "pause_every": pause_every,
                                  "metrics": t, "fixtures": scores}) + "\n")
     return 1 if failed else 0
 
@@ -718,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--log", action="store_true", help="append the result to bench/results.jsonl")
     f.add_argument("-n", "--runs", type=int, default=1, help="runs per fixture")
     f.add_argument("--turns-per-fact", type=int, default=None, help="give the drawer a budget of a fact per this many turns")
+    f.add_argument("--pause-every", type=int, default=None, help="let the conversation go quiet after every this many turns, so it's drawn in parts")
     f.add_argument("--drawer", choices=["whole", "split"], default="whole",
                    help="one model decides everything about a fact, or Claude writes it and Jev decides the rest (bench.split)")
     l = sub.add_parser("lme")
@@ -740,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
                          args.redraw, args.workers, args.build)
     if args.cmd == "fixtures":
         return cmd_fixtures(args.names, args.model, args.judge_model, args.log, args.runs, args.effort,
-                            args.turns_per_fact, args.drawer)
+                            args.turns_per_fact, args.drawer, args.pause_every)
     return cmd_lme(args.per_type, args.types, args.model, args.judge_model, args.effort, args.log)
 
 

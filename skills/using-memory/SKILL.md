@@ -10,7 +10,7 @@ Tapestry is your long-term memory. It keeps facts, not conversations: what is tr
 ## What happens without you
 
 - **Highlights are automatic.** At the start of a session you're shown hints at where memory holds something about its place, and no memories yet. Before each prompt you're shown only the few memories that clearly bear on it, with their labels, and hints at where more may be: how many further matches there are and where, and unopened topics whose descriptions suggest they bear on it.
-- **Remembering is automatic.** The conversation is kept for a while as an episode. After it ends, a model the owner chose draws the lasting facts it taught, files each where it matters, and links it to what it builds on. Then the conversation is let go. A conversation that taught nothing leaves nothing behind, and that's fine.
+- **Remembering is automatic.** The conversation is kept for a while as an episode. Once it goes quiet or ends, a model the owner chose draws the lasting facts it taught, files each where it matters, and links it to what it builds on. Then its words are let go. A conversation that taught nothing leaves nothing behind, and that's fine.
 
 So most of the time you do nothing. Your job is the judgment the automatic parts can't make.
 
@@ -46,7 +46,7 @@ Note a fact when it shouldn't wait for the conversation to end, or be left to so
 
 ## Learning from sources
 
-To learn a subject, choose the sources worth learning from and pass each to `tapestry_read`, with the topic it's for. Tapestry reads the whole source after the session and keeps what it says, each fact citing it, so don't note what a source says yourself: your turns are better spent choosing. A topic's description says what is worth keeping from what's read, so describe the topic first when it's new. Note what you conclude across sources, which no one source says.
+To learn a subject, choose the sources worth learning from and pass each to `tapestry_read`, with the topic it's for. Tapestry reads the whole source in the background and keeps what it says, each fact citing it, so don't note what a source says yourself: your turns are better spent choosing. A topic's description says what is worth keeping from what's read, so describe the topic first when it's new. Note what you conclude across sources, which no one source says.
 
 ## Forgetting
 

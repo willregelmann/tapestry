@@ -84,11 +84,21 @@ class State:
         return self.folder / "samples.jsonl"
 
     @contextmanager
-    def alone(self, *, wait: bool = True) -> Iterator[bool]:
-        """Hold off other background work on this mind. Gives False when some is already going and
-        `wait` is off."""
+    def alone(self) -> Iterator[None]:
+        """Hold off other background work on this mind, once what is going has finished."""
+        with self._held("jobs.lock", wait=True):
+            yield
+
+    @contextmanager
+    def timing(self) -> Iterator[bool]:
+        """Be the one that waits for this mind's conversations to go quiet. Gives False when another is."""
+        with self._held("timer.lock", wait=False) as mine:
+            yield mine
+
+    @contextmanager
+    def _held(self, name: str, *, wait: bool) -> Iterator[bool]:
         self.folder.mkdir(parents=True, exist_ok=True)
-        with open(self.folder / "jobs.lock", "w") as lock:
+        with open(self.folder / name, "w") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
             except BlockingIOError:

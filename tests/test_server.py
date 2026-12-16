@@ -1357,6 +1357,19 @@ def test_every_mind_on_the_server_is_drawn_with_the_model_whoever_runs_it_chose(
         assert [m["content"] for m in s.mind.memories(["general"])] == ["We use ruff for lint."]
 
 
+def test_a_mind_on_a_server_is_drawn_from_while_its_conversation_goes_on(tmp_path, monkeypatch, srv):
+    """docs/interfaces/JOBS.md: turns posted by any client, with no end ever posted, are drawn once quiet."""
+    monkeypatch.setattr(episode, "QUIET", 0.2)
+    srv["app"].drawer, srv["app"].background = Drawer(), True
+    s = served(srv, "will")
+    key = machine(tmp_path, monkeypatch, srv, "laptop").key
+    code, out = srv["app"].handle_key(key, "turns", {"session": "s1", "turns": [
+        {"key": "t1", "source": "user", "text": "We use ruff for lint.", "ts": time.time()}]})
+    assert (code, out["added"]) == (200, 1)
+    srv["app"]._jobs[s.id].join(30)
+    assert [m["content"] for m in s.mind.memories(["general"])] == ["We use ruff for lint."]
+
+
 def test_a_background_run_is_traced_under_the_request_that_started_it(srv, spans):
     from opentelemetry import trace
     srv["app"].drawer = Drawer()
@@ -1389,6 +1402,6 @@ def test_a_served_mind_with_conversations_waiting_says_who_chooses_a_model_for_t
     _, session = owner_session(srv)
     _waiting(srv, "will")
     said = " ".join(view(srv, "/api/status?mind=will", session)[1]["notices"])
-    assert "1 past conversation is waiting" in said and "ANTHROPIC_API_KEY" in said and "draw-with" not in said
+    assert "1 conversation is waiting" in said and "ANTHROPIC_API_KEY" in said and "draw-with" not in said
     srv["app"].drawer = Drawer()
     assert "waiting" not in " ".join(view(srv, "/api/status?mind=will", session)[1]["notices"])

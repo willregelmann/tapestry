@@ -65,14 +65,13 @@ def test_asking_for_the_same_source_twice_in_a_session_gives_one_reading(mind):
     assert mind.db.execute("SELECT count(*) FROM turns").fetchone()[0] == 2
 
 
-def test_a_reading_waits_until_the_session_that_asked_for_it_has_ended(mind):
+def test_a_reading_is_drawn_while_the_conversation_that_asked_for_it_goes_on(mind):
+    # docs/primitives/EPISODE.md: a reading is closed once the source has been read.
     live = mind.episode("live", None)
     live.add_turn("live:0", "user", "Learn about bees.", 10_000.0)
     ep = episode.Episode.read(mind, "live", address=ADDRESS, title="Keeping bees", topic="bees",
                               passages=PAGE["sections"], at=10_001.0)
-    assert ep.id not in [e.id for e in episode.waiting(mind, now=10_060.0)]
-    live.end(10_100.0)
-    assert ep.id in [e.id for e in episode.waiting(mind, now=10_110.0)]
+    assert [e.id for e in episode.waiting(mind, now=10_060.0)] == [ep.id]
 
 
 def test_a_reading_is_drawn_in_full_and_a_long_source_leaves_as_much_for_its_length(mind):
