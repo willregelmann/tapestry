@@ -353,10 +353,17 @@ def _server(args) -> int:
     lines = logging.StreamHandler(sys.stdout)
     lines.setFormatter(app.JsonLines())
     logging.basicConfig(level=logging.INFO, handlers=[lines])
-    env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in ("BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")}
+    env = {k: os.environ.get(f"TAPESTRY_{k}", "") for k in (
+        "BASE_URL", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_ALLOWED_IDS")}
     if not all(env.values()):
         print("Nobody could sign in or approve a key: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
               file=sys.stderr)
+        return 1
+    try:
+        allowed = {int(id) for id in env["GITHUB_ALLOWED_IDS"].split(",")}
+    except ValueError:
+        print("TAPESTRY_GITHUB_ALLOWED_IDS is the numeric ids of the GitHub accounts that may sign in, separated by "
+              "commas. https://api.github.com/users/LOGIN shows an account's id.", file=sys.stderr)
         return 1
     why = draw.unavailable("claude-api")
     served = server.Server(home, drawer=None if why else draw.Drawer(ClaudeApi()))
@@ -365,7 +372,8 @@ def _server(args) -> int:
     traced = app.export_traces()
     print(f"Sending traces to {traced}." if traced else "Sending no traces: OTEL_EXPORTER_OTLP_ENDPOINT is unset.",
           flush=True)
-    web = app.create_app(served, env["BASE_URL"], signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]))
+    web = app.create_app(served, env["BASE_URL"], signin.GitHubApp(env["GITHUB_CLIENT_ID"], env["GITHUB_CLIENT_SECRET"]),
+                         allowed)
     print(f"Serving {len(reg.minds())} minds for {len(reg.accounts())} accounts from {home}"
           f" on http://{args.host}:{args.port}, as {env['BASE_URL']}", flush=True)
     try:

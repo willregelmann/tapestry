@@ -1602,7 +1602,7 @@ requires-dist = [
     { name = "opentelemetry-sdk", marker = "extra == 'dev'", specifier = ">=1.46" },
     { name = "opentelemetry-sdk", marker = "extra == 'server'", specifier = ">=1.46" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.2.0" },
-    { name = "tokenizers", specifier = ">=0.15" },
+    { name = "tokenizers", specifier = ">=0.15,<1" },
 ]
 provides-extras = ["dev", "server"]
 

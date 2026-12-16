@@ -5,8 +5,9 @@ The server is the OAuth authorization server its clients use: the SDK serves the
 (`/authorize`, `/token`, `/register`, `/revoke` and the metadata), and `Approvals` is the provider
 behind them. A client's authorization request waits as a request here and sends the person to
 `/approve`. They sign in with GitHub if they aren't already, which starts a session in the viewer
-too, choose the mind and what the key may do, and approve or decline. Approving makes the key, and
-the client gets a code for its tokens. Codes and tokens are kept only as hashes.
+too, say which mind it reaches, what the key may do and where the client runs if it didn't say, and
+approve or decline. Approving makes the key, and the client gets a code for its tokens. Codes and
+tokens are kept only as hashes.
 """
 
 from __future__ import annotations
@@ -15,13 +16,12 @@ import base64
 import html
 import json
 import logging
-import re
 import secrets
 import time
 import urllib.error
 import urllib.request
 from http.cookies import SimpleCookie
-from typing import Callable, Protocol
+from typing import Callable, Container, Protocol
 from urllib.parse import urlencode, urlsplit
 
 import anyio.to_thread
@@ -38,7 +38,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from tapestry import episode
-from tapestry.server import NAME, Registry
+from tapestry.server import Registry
 
 logger = logging.getLogger("tapestry.server")
 
@@ -51,6 +51,7 @@ STATE_LIFETIME = 10 * 60
 REQUEST_LIFETIME = 15 * 60
 CODE_LIFETIME = 5 * 60
 ACCESS_LIFETIME = 60 * 60
+LONGEST_RUNS_ON = 60
 
 
 class Refused(Exception):
@@ -190,9 +191,10 @@ class Approvals:
 class Pages:
     """Sign in with GitHub, which starts a session in the viewer, and approve a client's request."""
 
-    def __init__(self, registry: Registry, github: GitHub, base_url: str,
+    def __init__(self, registry: Registry, github: GitHub, allowed: Container[int], base_url: str,
                  draws: Callable[[], bool]) -> None:
         self.registry, self.github, self.base_url = registry, github, base_url.rstrip("/")
+        self.allowed = allowed   # the ids of the GitHub accounts that may sign in
         self.draws = draws   # whether the server draws facts from conversations, as it stands now
 
     @property
@@ -229,12 +231,14 @@ class Pages:
         try:
             if not code or not state or not expected or not secrets.compare_digest(state, expected):
                 raise Refused("This sign-in didn't start here, or took too long. Sign in again.")
-            who = await anyio.to_thread.run_sync(self.github.user, code, self._callback)
+            github_id, login = await anyio.to_thread.run_sync(self.github.user, code, self._callback)
+            if github_id not in self.allowed:
+                raise Refused(f"The GitHub account {login} isn't one this server lets in. Ask whoever runs it.")
         except Refused as e:
             response = _failed(str(e), status=403, again="/signin")
             response.headers.append("set-cookie", cookie(STATE_COOKIE, "", 0))
             return response
-        session = self.registry.add_session(self.registry.open_account(*who), SESSION_LIFETIME)
+        session = self.registry.add_session(self.registry.open_account(github_id, login), SESSION_LIFETIME)
         where = base64.urlsafe_b64decode(after + "=" * (-len(after) % 4)).decode() if after else "/"
         response = RedirectResponse(where if where.startswith("/") and not where.startswith("//") else "/",
                                     status_code=302)
@@ -281,10 +285,16 @@ class Pages:
                                                            state=params.state), status_code=302) \
                 if params else _failed("Nothing was approved.")
         choice = str(form.get("mind", ""))
+        name = _client_name(client)
+        if not _names_its_machine(client):
+            where = str(form.get("runs_on", "")).strip()[:LONGEST_RUNS_ON]
+            if not where:
+                return self._page(pending, client, account, error="say where it is running")
+            name = f"{name} on {where}"
         code = secrets.token_urlsafe(32)
         try:
             _, raw = self.registry.approve(
-                pending, account, name=_client_name(client), code=code, code_lifetime=CODE_LIFETIME,
+                pending, account, name=name, code=code, code_lifetime=CODE_LIFETIME,
                 mind=None if choice == "new" else choice,
                 new_mind=str(form.get("new_name", "")).strip() if choice == "new" else None,
                 read_only=form.get("access") == "read")
@@ -298,25 +308,15 @@ class Pages:
 
     def _page(self, pending: str, client: OAuthClientInformationFull, account: dict, error: str = "") -> Response:
         name = html.escape(_client_name(client))
-        minds = [m["name"] for m in self.registry.minds(account["id"])]
-        first = _first_mind_name(account["login"])
-        new = ('<label class="choice"><input type="radio" name="mind" value="new"{checked}> A new mind named '
-               f'<input name="new_name" value="{html.escape(first if not minds else "")}" '
-               'pattern="[a-z0-9][a-z0-9._-]{{0,63}}" aria-label="New mind name"></label>')
-        if not minds:
-            choose = (f'<p>Approving creates your mind, <b>{html.escape(first)}</b>.</p>'
-                      f'<input type="hidden" name="mind" value="new"><input type="hidden" name="new_name" '
-                      f'value="{html.escape(first)}">')
-        elif len(minds) == 1:
-            choose = (f'<p>It reaches your mind <b>{html.escape(minds[0])}</b>.</p>'
-                      f'<details><summary>A new mind instead</summary>'
-                      f'<label class="choice"><input type="radio" name="mind" value="{html.escape(minds[0])}" checked> '
-                      f'<b>{html.escape(minds[0])}</b></label>{new.format(checked="")}</details>')
-        else:
-            choose = ('<fieldset><legend>Which mind it reaches</legend>'
-                      + "".join(f'<label class="choice"><input type="radio" name="mind" value="{html.escape(m)}" '
-                                f'required> <b>{html.escape(m)}</b></label>' for m in minds)
-                      + new.format(checked="") + "</fieldset>")
+        choose = "".join(
+            f'<label class="choice"><input type="radio" name="mind" value="{html.escape(m["name"])}" required> '
+            f'<b>{html.escape(m["name"])}</b></label>' for m in self.registry.minds(account["id"]))
+        choose += ('<label class="choice"><input type="radio" name="mind" value="new" required> A new mind named '
+                   '<input name="new_name" placeholder="ash" pattern="[a-z0-9][a-z0-9._\\-]{0,63}" '
+                   'aria-label="New mind name"></label>')
+        where = "" if _names_its_machine(client) else (
+            f'<p><label>Where is this running? <input name="runs_on" maxlength="{LONGEST_RUNS_ON}" required '
+            'placeholder="work laptop"></label><br>It tells this key apart from others with the same name.</p>')
         days = int(episode.KEEP // 86400)
         if client.software_id == SOFTWARE_ID:
             sends = ("conversations", f"""<p>From that machine, this server receives what you and the agent say in
@@ -336,7 +336,8 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 <form method="post" action="/approve">
   <input type="hidden" name="request" value="{html.escape(pending)}">
-  {choose}
+  <fieldset><legend>Which mind it reaches</legend>{choose}</fieldset>
+  {where}
   <fieldset><legend>What the key may do</legend>
     <label class="choice"><input type="radio" name="access" value="write" checked> Read and write</label>
     <label class="choice"><input type="radio" name="access" value="read"> Read only: nothing it says is remembered</label>
@@ -348,13 +349,13 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
         return HTMLResponse(_page("Approve a key", body))
 
 
+def _names_its_machine(client: OAuthClientInformationFull) -> bool:
+    """Tapestry's own adapters register a name that says where they run. Any other host gives only its own."""
+    return client.software_id == SOFTWARE_ID
+
+
 def _client_name(client: OAuthClientInformationFull) -> str:
     return (client.client_name or "An MCP client").strip()[:120]
-
-
-def _first_mind_name(login: str) -> str:
-    name = re.sub(r"[^a-z0-9._-]", "-", login.lower()).strip("-._")[:64]
-    return name if NAME.match(name) else "mind"
 
 
 def _failed(reason: str, *, status: int = 400, again: str = "") -> Response:
@@ -375,8 +376,7 @@ main{{max-width:36em;margin:0 auto;padding:48px 20px}}
 h1{{font-size:32px;line-height:1.15;margin:0 0 16px}}
 fieldset{{border:1px solid var(--rule);border-radius:8px;padding:12px 16px;margin:20px 0}}
 .choice{{display:block;padding:8px 0}}
-details{{margin:12px 0}}
-input[name=new_name]{{font:inherit;font-size:16px;padding:4px 8px;width:10em}}
+input[name=new_name],input[name=runs_on]{{font:inherit;font-size:16px;padding:4px 8px;width:10em}}
 button{{font:inherit;padding:10px 20px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:var(--bg);min-height:44px}}
 button.quiet{{background:none;color:var(--accent);margin-left:8px}}
 p.quiet{{font-size:15px;opacity:.8}}

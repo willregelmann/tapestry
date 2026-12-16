@@ -1,10 +1,12 @@
 # The Tapestry server: one container, the embedding model built in (PLAN.md stage 6).
 FROM python:3.12-slim
+COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /bin/uv
 
 WORKDIR /app
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY src ./src
-RUN pip install --no-cache-dir '.[server]' \
+ENV PATH=/app/.venv/bin:$PATH
+RUN uv sync --frozen --no-cache --no-editable --extra server \
  && TAPESTRY_MODEL_DIR=/opt/tapestry-model python -c "from tapestry import embed; embed.fetch_model(__import__('pathlib').Path('/opt/tapestry-model'))"
 
 ENV TAPESTRY_MODEL_DIR=/opt/tapestry-model \

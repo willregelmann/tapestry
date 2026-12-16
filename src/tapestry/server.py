@@ -1,5 +1,5 @@
 """The Tapestry server: one place that serves minds, each owned by one account
-(docs/primitives/ACCOUNT.md). Anyone who signs in with GitHub has an account here.
+(docs/primitives/ACCOUNT.md). Whoever it lets sign in with GitHub has an account here.
 
 An agent on a machine reaches a mind here through a key, which exists only once the account's
 person approves it at sign-in (docs/primitives/KEY.md, docs/interfaces/SIGN_IN.md). The server is
