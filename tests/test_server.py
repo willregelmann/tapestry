@@ -1184,14 +1184,43 @@ def test_an_agent_renews_its_key_without_the_person_and_only_until_it_is_revoked
     assert "MEMORY UNAVAILABLE" not in hook("SessionStart", session_id="s1", cwd=str(repo))
     renewed = held(tmp_path / "machine-laptop")
     assert renewed["refresh_token"] != first["refresh_token"] and srv["reg"].key_for(renewed["access_token"])
-    used_again = http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
-                      urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": first["refresh_token"],
-                                              "client_id": first["client_id"]}))
-    assert used_again[0] == 400
     srv["reg"].revoke(laptop.key["id"])
     with sqlite3.connect(srv["home"] / "control.db") as db:
         db.execute("UPDATE oauth_tokens SET expires_at = 0 WHERE kind = 'access'")
     assert hook("SessionStart", session_id="s2", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
+
+
+@pytest.fixture
+def lost_renewal(tmp_path, srv):
+    """A machine stopped after the server renewed its key and before it kept what it was given. Returns
+    a function that renews again with what the machine still holds, and says how the server answered."""
+    home = tmp_path / "machine"
+    key = connected(srv, home, "Claude Code on laptop", mind="will")["id"]
+    before = held(home)
+
+    def renew():
+        return http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                    urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": before["refresh_token"],
+                                            "client_id": before["client_id"]}))
+    assert renew()[0] == 200
+    renew.key = key
+    return renew
+
+
+def test_a_renewal_a_machine_never_kept_can_be_made_again_for_a_short_time(srv, lost_renewal, monkeypatch):
+    """docs/primitives/KEY.md: an agent running when nobody is there never needs the owner to approve it again."""
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() + 60)
+    code, _, body = lost_renewal()
+    assert code == 200 and bearer(srv, json.loads(body)["access_token"]) == 200
+    monkeypatch.setattr(time, "time", lambda: now() + 150)   # counted from the first use, not the last
+    assert lost_renewal()[0] == 400
+
+
+def test_revoking_a_key_ends_a_spent_refresh_token_at_once(srv, lost_renewal):
+    """docs/primitives/KEY.md: revoking a key takes effect on the next thing it tries."""
+    srv["reg"].revoke(lost_renewal.key)
+    assert lost_renewal()[0] == 400
 
 
 def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeypatch, srv, repo):

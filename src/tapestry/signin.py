@@ -163,8 +163,9 @@ class Approvals:
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken,
                                      scopes: list[str]) -> OAuthToken:
         key = self.registry.key(refresh_token.subject or "")
-        if key is None or not self.registry.use_refresh(refresh_token.token):
-            raise TokenError("invalid_grant", "that refresh token has already been used")
+        if key is None:
+            raise TokenError("invalid_grant", "that key has been revoked")
+        self.registry.use_refresh(refresh_token.token)
         return self._issue(key, scopes or refresh_token.scopes, refresh_token.resource)
 
     async def load_access_token(self, token: str) -> AccessToken | None:

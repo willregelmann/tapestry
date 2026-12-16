@@ -98,7 +98,7 @@ def _send(req: urllib.request.Request, where: str, timeout: float) -> dict:
 def _access(home: Path, *, renew: bool = False, timeout: float = 20.0) -> str:
     """An access token that hasn't run out, renewed when it has (or when `renew` says the server
     refused it). Renewing is done by one process at a time, and a process that waited uses what
-    the one before it got, since a refresh token works once."""
+    the one before it got, since a spent refresh token soon stops working."""
     held = json.loads(config_file(home).read_text())
     if not renew and held.get("expires_at", 0) > time.time() + 30:
         return held["access_token"]
