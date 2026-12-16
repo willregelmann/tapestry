@@ -176,7 +176,7 @@ class Viewer:
 def _belief(b: belief.Belief | None, now: float) -> dict | None:
     if b is None:
         return None
-    return {"word": b.word, "p": round(min(b.p, 0.99), 2), "why": belief.why(b, now)}
+    return {"word": b.word, "p": b.shown, "why": belief.why(b, now)}
 
 
 def notices(state: State, home: Path) -> Callable[[Mind], list[str]]:

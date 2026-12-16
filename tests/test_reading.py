@@ -8,6 +8,7 @@ import json
 import pytest
 
 from tapestry import consolidate, episode, judge, sources, tools
+from tapestry.memory import NotCurrent
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
 
@@ -176,6 +177,17 @@ def test_a_source_read_again_supersedes_what_it_said_before(mind):
     assert new is not None and mind.content(new) == "A Langstroth hive has removable frames."
 
 
+def test_only_a_current_memory_is_superseded_or_confirmed(mind):
+    # docs/primitives/MEMORY.md
+    hives, swarms = first_reading(mind)
+    mind.source_says(ADDRESS, [], at=200.0)
+    with pytest.raises(NotCurrent):
+        mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
+    with pytest.raises(NotCurrent):
+        mind.confirm(swarms, source="user")
+    assert memories(mind) == [mind.content(hives), mind.content(swarms)] and mind.superseded_by(swarms) is None
+
+
 def test_a_memory_another_source_still_says_is_not_withdrawn(mind):
     hives, _ = first_reading(mind)
     other = {"title": "Beekeeping basics", "url": "https://example.org/basics", "sections": [HIVES]}
@@ -213,19 +225,11 @@ def test_drawing_a_reading_again_makes_what_it_withdrew_current_again(mind):
 def test_drawing_a_reading_again_leaves_what_was_since_superseded_in_the_past(mind):
     # docs/primitives/MEMORY.md: a superseded memory stays in history while what replaced it is held.
     _, swarms = first_reading(mind)
+    new = mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
     later = again(mind, [HIVES], at=200.0)
     consolidate.consolidate(mind, Reader([]))
-    new = mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
     assert swarms not in mind.redraw([later.id]).restored
     assert mind.superseded_by(swarms) == new and not mind.current(swarms)
-
-
-def test_forgetting_a_correction_leaves_what_its_source_stopped_saying_withdrawn(mind):
-    _, swarms = first_reading(mind)
-    again(mind, [HIVES], at=200.0)
-    consolidate.consolidate(mind, Reader([]))
-    new = mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
-    assert mind.forget(new).restored == [] and not mind.current(swarms)
 
 
 def test_forgetting_a_correction_never_brings_back_what_no_source_says_any_more(mind):
