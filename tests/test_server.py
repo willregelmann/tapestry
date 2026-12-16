@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
+from machine_signin import SignIn
 
 from tapestry import app, cli, embed, episode, mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
@@ -33,7 +39,7 @@ class FakeGitHub:
 
 @pytest.fixture
 def srv(tmp_path, monkeypatch):
-    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_SERVER", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")
     # What a hook leaves to a process of its own happens at once, in this one.
@@ -130,10 +136,11 @@ def submitted(page):
     return form
 
 
-def browser(srv, session, **form):
-    """A person's browser: signed in, it opens the approval page and answers it, and the answer
-    goes back to the machine that asked."""
+def browser(srv, session, land=None, **form):
+    """A person's browser: signed in, it opens the approval page and answers it, and goes where it is
+    sent, which is back to the machine that asked unless `land` says what comes of that address."""
     seen = {}
+    land = land or (lambda address: http(srv, "GET", address))
 
     def browse(ask):
         code, page, request = approval_page(srv, session, ask)
@@ -141,7 +148,7 @@ def browser(srv, session, **form):
         given = submitted(page)
         code, h, _ = decide(srv, session, request, **{**given, **form})
         assert code == 302, code
-        http(srv, "GET", h["Location"])
+        land(h["Location"])
     browse.seen = seen
     return browse
 
@@ -448,7 +455,7 @@ def test_a_read_only_key_keeps_nothing_even_while_its_server_is_away(tmp_path, m
 def test_what_is_said_before_a_machines_key_is_approved_is_added_once_it_is(tmp_path, monkeypatch, srv, repo):
     """docs/interfaces/HOOKS.md: until the person approves it, a session is one that can't reach its mind."""
     monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "new"))
-    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", srv["url"])
     monkeypatch.setattr(cc, "connect_in_background", lambda url: None)
     hook("SessionEnd", session_id="s1", cwd=str(repo), transcript_path=str(transcript(tmp_path, ("user", "Sam keeps bees."))))
     assert "MEMORY IS BEHIND: 1 turn " in hook("SessionStart", session_id="s2", cwd=str(repo))
@@ -1184,14 +1191,122 @@ def test_an_agent_renews_its_key_without_the_person_and_only_until_it_is_revoked
     assert "MEMORY UNAVAILABLE" not in hook("SessionStart", session_id="s1", cwd=str(repo))
     renewed = held(tmp_path / "machine-laptop")
     assert renewed["refresh_token"] != first["refresh_token"] and srv["reg"].key_for(renewed["access_token"])
-    used_again = http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
-                      urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": first["refresh_token"],
-                                              "client_id": first["client_id"]}))
-    assert used_again[0] == 400
     srv["reg"].revoke(laptop.key["id"])
     with sqlite3.connect(srv["home"] / "control.db") as db:
         db.execute("UPDATE oauth_tokens SET expires_at = 0 WHERE kind = 'access'")
     assert hook("SessionStart", session_id="s2", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
+
+
+@pytest.fixture
+def lost_renewal(tmp_path, srv):
+    """A machine stopped after the server renewed its key and before it kept what it was given. Returns
+    a function that renews again with what the machine still holds, and says how the server answered."""
+    home = tmp_path / "machine"
+    key = connected(srv, home, "Claude Code on laptop", mind="will")["id"]
+    before = held(home)
+
+    def renew():
+        return http(srv, "POST", "/token", {"Content-Type": "application/x-www-form-urlencoded"},
+                    urllib.parse.urlencode({"grant_type": "refresh_token", "refresh_token": before["refresh_token"],
+                                            "client_id": before["client_id"]}))
+    assert renew()[0] == 200
+    renew.key = key
+    return renew
+
+
+def test_a_renewal_a_machine_never_kept_can_be_made_again_for_a_short_time(srv, lost_renewal, monkeypatch):
+    """docs/primitives/KEY.md: an agent running when nobody is there never needs the owner to approve it again."""
+    now = time.time
+    monkeypatch.setattr(time, "time", lambda: now() + 60)
+    code, _, body = lost_renewal()
+    assert code == 200 and bearer(srv, json.loads(body)["access_token"]) == 200
+    monkeypatch.setattr(time, "time", lambda: now() + 150)   # counted from the first use, not the last
+    assert lost_renewal()[0] == 400
+
+
+def test_revoking_a_key_ends_a_spent_refresh_token_at_once(srv, lost_renewal):
+    """docs/primitives/KEY.md: revoking a key takes effect on the next thing it tries."""
+    srv["reg"].revoke(lost_renewal.key)
+    assert lost_renewal()[0] == 400
+
+
+def test_processes_that_find_a_key_run_out_together_renew_it_once(tmp_path, srv):
+    """docs/primitives/KEY.md: an agent running when nobody is there never needs the owner to approve it again."""
+    home = tmp_path / "machine"
+    connected(srv, home, "Claude Code on laptop", mind="will")
+    f = remote.config_file(home)
+    f.write_text(json.dumps({**held(home), "expires_at": 0}))
+    with ThreadPoolExecutor(4) as pool:
+        tokens = set(pool.map(lambda _: SignIn(f).token(), range(4)))
+    assert tokens == {held(home)["access_token"]} and bearer(srv, *tokens) == 200
+
+
+def test_a_person_whose_browser_is_on_another_machine_pastes_back_where_it_ended(tmp_path, srv):
+    """docs/interfaces/SIGN_IN.md: the browser can be on another machine than the agent."""
+    _, session = owner_session(srv)
+    out, into = os.pipe()
+    said = []
+
+    def land(address):
+        os.write(into, b"http://127.0.0.1:1/callback?code=stolen&state=another\n" + address.encode() + b"\n")
+        os.close(into)
+    with os.fdopen(out) as pasted:
+        who = remote.connect(tmp_path / "pi", srv["url"], "Claude Code on pi", pasted=pasted, said=said.append, wait=10,
+                             browse=browser(srv, session, land=land, mind="ash"))
+    assert who["mind"] == "ash" and remote.call(remote.configured(tmp_path / "pi"), "whoami", {}) == who
+    assert "isn't the address" in said[-1]
+
+
+def test_an_answer_to_another_request_never_connects_a_machine_or_stops_it_waiting(tmp_path, srv):
+    """docs/interfaces/SIGN_IN.md: what the host is given is its own."""
+    _, session = owner_session(srv)
+
+    def land(address):
+        forged = address.replace("state=", "state=x").replace("code=", "code=x")
+        assert http(srv, "GET", forged)[0] == 404 and http(srv, "GET", address)[0] == 200
+    who = remote.connect(tmp_path / "pi", srv["url"], "Claude Code on pi", said=lambda text: None, wait=10,
+                         browse=browser(srv, session, land=land, mind="ash"))
+    assert who["mind"] == "ash"
+
+
+def test_two_agents_on_one_machine_ask_for_keys_that_can_be_told_apart(tmp_path, monkeypatch, srv):
+    """docs/primitives/KEY.md: two keys can always be told apart."""
+    import webbrowser
+    _, session = owner_session(srv)
+    monkeypatch.setattr(webbrowser, "open", browser(srv, session, mind="ash"))
+    monkeypatch.delenv("TAPESTRY_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for own in (".claude-ash", ".claude-wren"):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / own))
+        assert cli.main(["connect", srv["url"]]) == 0
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    assert cli.main(["connect", srv["url"], "--hermes"]) == 0
+    assert [k["name"].split(" on ")[0] for k in srv["reg"].keys()] == [
+        "Claude Code (~/.claude-ash)", "Claude Code (~/.claude-wren)", "Hermes (~/.hermes)"]
+
+
+def test_disconnecting_a_machine_revokes_its_key(tmp_path, monkeypatch, srv):
+    """docs/interfaces/COMMANDS.md."""
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    laptop()
+    assert cli.main(["disconnect"]) == 0
+    assert srv["reg"].key(laptop.key["id"]) is None and remote.configured(cc.home()) is None
+
+
+def test_disconnecting_when_the_server_cant_be_told_says_the_key_still_stands(tmp_path, monkeypatch, capsys):
+    """docs/interfaces/COMMANDS.md."""
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path))
+    remote.config_file(tmp_path).write_text(json.dumps(UNREACHABLE))
+    assert cli.main(["disconnect"]) == 1
+    said = capsys.readouterr().err
+    assert "still stands" in said and f"sign in at {UNREACHABLE['url']}" in said
+    assert remote.configured(tmp_path) is None
+
+
+def test_the_sign_in_client_needs_nothing_but_the_standard_library():
+    client = Path(__file__).parent.parent / "machine-signin"
+    subprocess.run([sys.executable, "-I", "-S", "-c", f"import sys; sys.path.insert(0, {str(client)!r});"
+                    " import machine_signin"], check=True)
 
 
 def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeypatch, srv, repo):
@@ -1199,7 +1314,7 @@ def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeyp
     the session is one that can't reach its mind."""
     home = tmp_path / "new-machine"
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
-    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", srv["url"])
     asked = []
     monkeypatch.setattr(cc, "connect_in_background", asked.append)
     assert hook("SessionStart", session_id="s1", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")

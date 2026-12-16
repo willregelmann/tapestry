@@ -2,3 +2,4 @@
 !pyproject.toml
 !uv.lock
 !src/**
+!machine-signin/**

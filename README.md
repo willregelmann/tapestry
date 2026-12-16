@@ -19,6 +19,8 @@ Each session starts with the topics the agent can search, its working memory, an
 
 The conversation itself is kept as the session's episode, word for word, and is never recalled. Once the conversation goes quiet or its session ends, a model draws the lasting facts it taught, files each in the topic where it matters, links it to the memories it builds on, and lets the words go after a while. The agent can also note a fact at once. Five tools let it search, explain, note (including the user's answer that something is still true), forget and manage topics: `tapestry_recall`, `tapestry_why`, `tapestry_note`, `tapestry_forget` and `tapestry_topics`. Your memory lives in `~/.tapestry/minds/<you>.db`.
 
+To give an agent a mind of its own, start its Claude Code with `CLAUDE_CONFIG_DIR` set to a directory of its own. Its mind, its sign-in to a Tapestry server and its choice of model are then in `.tapestry` inside that directory. Run `tapestry` commands for it with the same `CLAUDE_CONFIG_DIR`. Set `TAPESTRY_HOME` to keep them anywhere else, such as `~/.tapestry` for an agent that should share your mind. Set it as well when you set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`: Claude Code then hides `CLAUDE_CONFIG_DIR` from its hooks, and without `TAPESTRY_HOME` the agent would use the mind in `~/.tapestry`.
+
 ### Choosing the model
 
 Drawing facts from conversations happens in the background, with a model you choose. Until you choose, nothing leaves your machine, conversations wait unread, and each session says how many are waiting.

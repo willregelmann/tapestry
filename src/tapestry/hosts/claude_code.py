@@ -1,10 +1,10 @@
-"""Claude Code (and Agent SDK) adapter: its hooks as calls to the one mind its user's sessions share.
+"""Claude Code (and Agent SDK) adapter: its hooks as calls to the one mind its agent's sessions share.
 
-Claude Code has no agent identity, so the mind belongs to the user
-(docs/interfaces/HOOKS.md). A session's place is the project it runs in, named
-after the repository's root folder, and the session opens that topic. Hooks run
-as short-lived processes, so this module holds no state between calls. Where the
-mind is, and what happens when it can't be reached, is `tapestry.reach`'s.
+An agent is the configuration directory its Claude Code runs with (docs/interfaces/HOOKS.md), and
+its mind, its sign-in and what is kept beside them follow from that directory. A session's place is
+the project it runs in, named after the repository's root folder, and the session opens that topic.
+Hooks run as short-lived processes, so this module holds no state between calls. Where the mind is,
+and what happens when it can't be reached, is `tapestry.reach`'s.
 
 Moments:
     SessionStart      standing guidance, and recall for the session's place
@@ -56,8 +56,16 @@ _EVENT = re.compile(r"<event>(.*?)</event>", re.DOTALL)   # what a monitor print
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*(\n|\Z)", re.DOTALL)
 
 
+def config_dir() -> Path:
+    """The configuration directory this Claude Code runs with, which names the agent."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
 def home() -> Path:
-    return Path(os.environ.get("TAPESTRY_HOME") or Path.home() / ".tapestry")
+    """Where the agent's mind, its sign-in and what is kept beside them are: where Claude Code puts its
+    own `.claude.json`, in the directory CLAUDE_CONFIG_DIR names, or in the user's home."""
+    return Path(os.environ.get("TAPESTRY_HOME")
+                or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".tapestry")
 
 
 def owner() -> str:
@@ -127,18 +135,16 @@ def _keep(f: Path, text: str) -> None:
             pass
 
 
-SERVER_OPTION = "CLAUDE_PLUGIN_OPTION_SERVER"
-
-
 def server() -> dict | None:
     """The server this machine reaches its mind on, or None when the mind is on this machine. A
     server chosen in the plugin's settings that this machine holds no key for yet is one it can't
     reach until the person approves it (docs/interfaces/HOOKS.md)."""
     if srv := remote.configured(home()):
         return srv
-    url = (os.environ.get(SERVER_OPTION) or _plugin_option("server")).strip().rstrip("/")
+    url = _plugin_option("server").rstrip("/")
     return {"url": url, "why": f"this machine isn't approved on {url} yet: a page to approve it opens in the browser"
-                               f" when a session starts (or run `tapestry connect {url}`)"} if url else None
+                               f" when a session starts (or run `tapestry connect {url}`, with `--no-browser` when"
+                               " the browser is on another machine)"} if url else None
 
 
 def connect_in_background(url: str) -> None:
@@ -258,49 +264,41 @@ def _ingest_in_background(inp: dict, *extra: str) -> None:
 
 
 def _plugin_option(option: str) -> str:
-    """One of the plugin's settings as it stands now in Claude Code's own settings, or "" when unset.
-    The tool server, unlike a hook, isn't handed the settings, so this is how both see the same."""
-    path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+    """One of the plugin's settings as it stands now, or "" when unset. Claude Code hands a hook the
+    settings its session started with, and other processes none, so what its user settings say now
+    comes first: a session left open can't act on a choice the owner has since changed. The format is
+    https://code.claude.com/docs/en/settings-reference#pluginconfigs."""
     try:
-        configs = json.loads(path.read_text()).get("pluginConfigs") or {}
-    except (OSError, ValueError, AttributeError):
-        return ""
-    for name, config in configs.items():
-        if name.split("@")[0] == "tapestry" and isinstance(config, dict):
-            chosen = (config.get("options") or {}).get(option)
-            return chosen if isinstance(chosen, str) else ""
-    return ""
+        configs = json.loads((config_dir() / "settings.json").read_text())["pluginConfigs"]
+        chosen = next(c["options"][option] for plugin, c in configs.items() if plugin.split("@")[0] == "tapestry")
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration):
+        chosen = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{option.upper()}", "")
+    return str(chosen).strip()
 
 
 def _start_jobs(when_quiet: bool) -> None:
     jobs.start(home() / "logs" / "jobs.log", when_quiet=when_quiet)
 
 
-# What the plugin's settings dialog hands to every hook, and the value that means nobody chose: a
-# settings field with options has to have one.
-JUDGE_OPTION, NO_CHOICE = "CLAUDE_PLUGIN_OPTION_JUDGE", "auto"
+NO_CHOICE = "auto"   # a plugin setting with options has to have a value, and this one means nobody chose
 
 
 def chosen_in_settings() -> str | None:
-    """The model the plugin's settings say to draw with, or None when they leave it open. A hook
-    carries the settings its session started with, and the owner may have changed them since, to
-    pause drawing say, so Claude Code's own settings come first: a session left open from before
-    can't act on an old choice."""
-    chosen = (_plugin_option("judge") or os.environ.get(JUDGE_OPTION, "")).strip()
+    """The model the plugin's settings say to draw with, or None when they leave it open."""
+    chosen = _plugin_option("judge")
     return None if chosen in ("", NO_CHOICE) else chosen
 
 
 def drawer() -> draw.Drawer | None:
-    """What draws facts for the Claude Code user's mind: what the plugin's settings say, or else what
+    """What draws facts for this Claude Code's mind: what the plugin's settings say, or else what
     `tapestry draw-with` chose, which is for everyone else."""
     return draw.drawer(chosen_in_settings() or draw.choice(home()))
 
 
 def _is_host_memory(file_path: str) -> bool:
     p = Path(file_path)
-    projects = Path.home() / ".claude" / "projects"
     return (p.suffix == ".md" and p.name != "MEMORY.md" and p.parent.name == "memory"
-            and projects in p.parents)
+            and config_dir() / "projects" in p.parents)
 
 
 def _note_body(content: str) -> str:

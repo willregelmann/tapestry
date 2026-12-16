@@ -20,7 +20,9 @@ if [ "${1:-}" = "--plugin-data" ]; then
   shift 2
 fi
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-HOME_DIR="${TAPESTRY_HOME:-$HOME/.tapestry}"   # minds and the model: the user's, kept if the plugin goes
+# The agent's mind, its sign-in and what is kept beside them (tapestry.hosts.claude_code.home): the
+# user's, kept if the plugin goes.
+HOME_DIR="${TAPESTRY_HOME:-${CLAUDE_CONFIG_DIR:-$HOME}/.tapestry}"
 DATA="${CLAUDE_PLUGIN_DATA:-$HOME_DIR}"        # the runtime: rebuilt from the plugin, removed with it
 BUILT="$DATA/built-from"                       # names the runtime that is ready; written last
 # Each build gets its own directory and is used only once BUILT names it, so a build in progress,
@@ -46,7 +48,9 @@ source_hash() {
 import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1])
 h = hashlib.sha256()
-for p in [root / "pyproject.toml", *sorted(p for p in (root / "src").rglob("*") if p.suffix in (".py", ".html"))]:
+# The folders pyproject.toml finds packages in, which this python3 may be too old to read there.
+trees = [root / "src", root / "machine-signin"]
+for p in [root / "pyproject.toml", *sorted(p for t in trees for p in t.rglob("*") if p.suffix in (".py", ".html"))]:
     h.update(p.relative_to(root).as_posix().encode())
     h.update(p.read_bytes())
 print(h.hexdigest()[:16])

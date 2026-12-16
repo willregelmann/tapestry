@@ -52,7 +52,7 @@ The agent's [tools](TOOLS.md) are served through each host's own tool surface: p
 Each adapter tells Tapestry which mind a session attaches to, which topics to open, and the place the session happened in, if it has one:
 
 - **Hermes:** each agent's profile (Ash, Wren) holds its own key on that machine, approved for that agent's mind. It opens no topics by default, and a session has no place.
-- **Claude Code and the Agent SDK:** the user's own mind, through Claude Code's key on that machine, unless the user attaches the session to another of their minds through [commands](COMMANDS.md). The session's place is the current project, named after the repository, and the session opens that topic.
+- **Claude Code and the Agent SDK:** an agent is the configuration directory its Claude Code runs with. Each holds its own key on that machine, approved for that agent's mind, unless the user attaches the session to another of their minds through [commands](COMMANDS.md). The session's place is the current project, named after the repository, and the session opens that topic.
 
 Subagents use their parent's mind. A session attaches only to a mind its agent holds a [key](../primitives/KEY.md) to on that machine, and the same repository checked out on two machines is one place.
 
