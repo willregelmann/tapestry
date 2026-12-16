@@ -91,7 +91,8 @@ def one(path: str, older: str, newer: str, drawer, encode) -> dict:
             second = consolidate.draw_reading(mind, ep, drawer)
             drawer.read = real
             rows = {m["id"]: m for m in mind.memories(["docs"], superseded=True)}
-            withdrawn = [i for i in before if rows[i]["withdrawn_at"] is not None]
+            withdrawn = [i for i in before if rows[i]["withdrawn_at"] is not None
+                         and rows[i]["superseded_by"] is None]
             new = [i for i in rows if i not in before and rows[i]["superseded_by"] is None
                    and rows[i]["withdrawn_at"] is None]
             lost = 0
