@@ -24,7 +24,8 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from tapestry import belief, change, draw, episode, jobs, knodule, recall, render, share, unrecorded, working
-from tapestry.mind import Mind, RecallFailed, Recalled
+from tapestry.mind import Mind
+from tapestry.recall import RecallFailed, Recalled
 from tapestry.state import State
 from tapestry.topic import GENERAL
 

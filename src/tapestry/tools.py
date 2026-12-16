@@ -16,7 +16,8 @@ from tapestry import belief, change, introspect, render, share, sources, working
 from tapestry.knodule import Invalid, Knodule
 from tapestry.episode import Episode
 from tapestry.memory import NotCurrent
-from tapestry.mind import Mind, RecallFailed
+from tapestry.mind import Mind
+from tapestry.recall import RecallFailed
 from tapestry.topic import GENERAL, within
 
 _TOPICS_ARG = {"type": "array", "items": {"type": "string"},

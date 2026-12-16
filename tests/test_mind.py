@@ -9,7 +9,8 @@ import sqlite3
 import numpy as np
 import pytest
 
-from tapestry.mind import Mind, RecallFailed
+from tapestry.mind import Mind
+from tapestry.recall import RecallFailed, bearing
 
 DIM = 64
 
@@ -494,7 +495,7 @@ def test_a_topic_holds_what_is_under_it_counted_once(mind):
 
 def test_a_hint_names_the_topic_a_memory_is_filed_in_unless_a_topic_above_it_is_open(mind):
     _nested(mind)
-    hinted = lambda opened: mind.bearing("the invoice ledger closes on Friday", opened, floor=0.9, limit=5)
+    hinted = lambda opened: bearing(mind, "the invoice ledger closes on Friday", opened, floor=0.9, limit=5)
     assert hinted([]) == ["atlas/billing"]
     assert hinted(["atlas"]) == []
     assert hinted(["atlas/deploys"]) == ["atlas/billing"]
@@ -560,5 +561,5 @@ def test_a_hint_lookup_that_cannot_encode_the_query_says_recall_failed(tmp_path)
         raise OSError("model file missing")
     m._encode = boom
     with pytest.raises(RecallFailed):
-        m.bearing("where does Sam bank", [], floor=0.35, limit=3)
+        bearing(m, "where does Sam bank", [], floor=0.35, limit=3)
     m.close()

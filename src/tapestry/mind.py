@@ -5,19 +5,15 @@ Each primitive keeps its own tables, in a module of its own name, and once a min
 else writes them.
 This module opens the file, and combines the primitives in one transaction where one act touches
 several: remembering, superseding, hearing a source out, forgetting and taking back what was drawn.
-Recall (docs/capabilities/RECALL.md) reads across them.
+Recall reads across them, in tapestry.recall.
 
 Rules this module enforces:
 - Every memory is born with evidence naming its source, and linked to what it was born with.
 - An act either happens whole or not at all.
-- Recall sees the general topic plus the topics it's given, and a topic it isn't given affects
-  nothing, associations into it included.
 - Forgetting is complete: every primitive lets go of what it holds about the memory, the words it
   came from included, and nothing left behind says what it held.
 - A mind opened for reading (Mind.reading) refuses every write, in the store itself, and
   is never upgraded to be read (docs/interfaces/VIEWER.md).
-- A recall that can't search says so. It raises; it never returns an empty
-  list that looks like "nothing relevant".
 """
 
 from __future__ import annotations
@@ -33,7 +29,7 @@ from typing import Callable, Iterable, Iterator
 
 import numpy as np
 
-from tapestry import association, belief, change, evidence, knodule, memory
+from tapestry import association, belief, change, evidence, knodule, memory, recall
 from tapestry import episode as episode_, topic as topic_   # plain, they'd be hidden by parameters of the same name
 from tapestry.memory import CURRENT
 from tapestry.topic import GENERAL, above, topic_name, within
@@ -41,18 +37,6 @@ from tapestry.topic import GENERAL, above, topic_name, within
 Encode = Callable[[list[str]], np.ndarray]
 
 SCHEMA_VERSION = 5
-
-# Match bands, carried over from mnemonic's measured corpus (BANDS.md) until
-# Stage 0's harness says otherwise. They describe topical match, never truth.
-MATCH_WITHHOLD = 0.15
-MATCH_OK = 0.45
-RRF_K = 60
-# Weight of the keyword ranking in fusion (semantic is 1.0). Measured on the
-# Stage 0 harness: on short facts keyword ranking only hurts (basic MRR .93 at
-# 0, .75 at 1), while on long LongMemEval sessions it helps (multi-session
-# hit@1 .70 at 0, .90 at 0.5 and 1; temporal .30 vs .60). 0.5 keeps the long-
-# session gains and loses less on facts. Small samples: revisit with more data.
-KEYWORD_WEIGHT = 0.5
 
 _SCHEMA = "".join(("""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -64,20 +48,9 @@ CREATE VIEW IF NOT EXISTS scopes AS SELECT 1 WHERE 0;
 
 _TABLES = frozenset(re.findall(r"CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)", _SCHEMA))
 
-_WORD = re.compile(r"[a-z0-9]+")
-_STOP = frozenset(
-    "a an and are as at be been being by can did do does for from had has have "
-    "how i if in is it its me my no not of on or our out so than that the their "
-    "them then there these they this those to too was we were what when where "
-    "which while who why will with would you your about please".split())
-
 
 class Unreadable(RuntimeError):
     """A mind that can't be shown as it is without changing it, so it isn't opened at all."""
-
-
-class RecallFailed(RuntimeError):
-    """Recall couldn't search. Never to be reported as 'nothing found'."""
 
 
 @dataclass(frozen=True)
@@ -92,29 +65,6 @@ class Redrawn:
     taken: list[int]      # the memories drawn from them, which go
     restored: list[int] = field(default_factory=list)  # what would be, or is, current again
     confirmations: int = 0  # times drawing them confirmed a memory drawn or noted elsewhere
-
-
-@dataclass(frozen=True)
-class Recalled:
-    id: int
-    content: str
-    topics: tuple[str, ...]   # empty: the general topic
-    score: float           # fused rank score; only its order means anything
-    cosine: float          # topical similarity to the query
-    via: str               # "semantic", "keyword", "both", "conflict" or "association"
-    created_at: float
-    belief: belief.Belief | None = None   # how much it is believed; a different question from match
-    conflicts: tuple[int, ...] = ()       # current memories a model found in conflict with it
-    brought_by: int | None = None         # the memory whose association brought it to mind
-    knodule: str | None = None            # the knodule it came from, as "name vN"
-
-    @property
-    def match(self) -> str:
-        if self.via == "keyword" and self.cosine < MATCH_WITHHOLD:
-            return "keyword only"
-        if self.cosine >= MATCH_OK:
-            return "ok"
-        return "LOW"
 
 
 class Mind:
@@ -254,34 +204,6 @@ class Mind:
         every = self.topics()
         return [{**t, "under": sum(above(c["name"]) == t["name"] for c in every)}
                 for t in every if above(t["name"]) == topic]
-
-    def bearing(self, query: str, opened: Iterable[str], *, floor: float, limit: int) -> list[str]:
-        """Unopened topics holding a current memory that matches `query` at `floor` or more, best
-        first. Only names leave here: which memory matched, and what it says, are never returned,
-        and a memory any opened topic shows is no reason to hint (docs/primitives/TOPIC.md)."""
-        opened = set(opened)
-        rows = self.db.execute(
-            "SELECT m.id, t.name, m.embedding, m.embedding_model FROM memories m"
-            " JOIN memory_topics x ON x.memory_id = m.id JOIN topics t ON t.id = x.topic_id"
-            f" WHERE {CURRENT}").fetchall()
-        if not rows:
-            return []
-        if any(r[3] != self._model_tag or r[2] is None for r in rows):
-            raise RecallFailed(f"some memories lack a {self._model_tag} embedding; run backfill before recalling")
-        shown = {mid for mid, name, _, _ in rows if any(within(name, o) for o in opened)}
-        hidden = [(name, emb) for mid, name, emb, _ in rows if mid not in shown]
-        if not hidden:
-            return []
-        try:
-            qv = self._encode([query])[0]
-        except Exception as e:  # docs/capabilities/RECALL.md: recall that fails says it failed
-            raise RecallFailed(f"the query couldn't be encoded ({type(e).__name__}: {e})") from e
-        scores = np.vstack([np.frombuffer(e, dtype="<f4") for _, e in hidden]) @ qv
-        best: dict[str, float] = {}
-        for (name, _), c in zip(hidden, scores):
-            best[name] = max(best.get(name, -1.0), float(c))
-        ranked = sorted(((c, n) for n, c in best.items() if c >= floor), reverse=True)
-        return [n for _, n in ranked[:limit]]
 
     def general_size(self) -> int:
         """How many current memories live in the general topic."""
@@ -537,11 +459,8 @@ class Mind:
         done = evidence.compared(self, memory_id, prompt) | {memory_id}
         rows = [r for r in self.db.execute(
             f"SELECT m.id, m.content, m.embedding, m.embedding_model FROM memories m WHERE {CURRENT}") if r[0] not in done]
-        if mine[0] is None or mine[1] != self._model_tag or any(r[2] is None or r[3] != self._model_tag for r in rows):
-            raise RecallFailed(f"memories lack a {self._model_tag} embedding; run backfill before judging")
-        if not rows:
-            return []
-        cos = np.vstack([np.frombuffer(r[2], dtype="<f4") for r in rows]) @ np.frombuffer(mine[0], dtype="<f4")
+        M = recall.vectors(self, [mine, *((r[2], r[3]) for r in rows)])
+        cos = M[1:] @ M[0]
         best = [i for i in np.argsort(-cos) if cos[i] >= min_cosine][:k]
         return [(rows[i][0], rows[i][1]) for i in best]
 
@@ -610,89 +529,9 @@ class Mind:
 
     # -- recall -------------------------------------------------------------
 
-    def recall(self, query: str, *, topics: Iterable[str] = (), k: int = 5) -> list[Recalled]:
-        """What the mind holds that bears on `query`, best first, then what those bring to mind.
-
-        Candidates are current (not superseded) memories in the general topic or in any
-        of `topics`; nothing else is read, so nothing else can influence the result.
-        Semantic and keyword rankings are fused by reciprocal rank; keyword can admit a
-        memory the semantic floor withheld, but never changes its cosine, so the label
-        stays honest. Associations from what was found are then followed, only to
-        memories this lookup can see (docs/primitives/ASSOCIATION.md).
-        """
-        if not query.strip():
-            return []
-        now = time.time()
-        visible, params = topic_.visible(self, topics)
-        try:
-            rows = self.db.execute(
-                f"SELECT m.id, m.content, m.created_at, m.embedding, m.embedding_model,"
-                f" (SELECT group_concat(t.name, char(31)) FROM memory_topics x"
-                f"  JOIN topics t ON t.id = x.topic_id WHERE x.memory_id = m.id)"
-                f" FROM memories m WHERE {CURRENT} AND {visible}",
-                params).fetchall()
-            if not rows:
-                return []
-            stale = [r for r in rows if r[4] != self._model_tag or r[3] is None]
-            if stale:
-                raise RecallFailed(f"{len(stale)} memories lack a {self._model_tag} embedding; "
-                                   "run backfill before recalling")
-            qv = self._encode([query])[0]
-            M = np.vstack([np.frombuffer(r[3], dtype="<f4") for r in rows])
-            cos = M @ qv
-        except RecallFailed:
-            raise
-        except Exception as e:
-            raise RecallFailed(f"{type(e).__name__}: {e}") from e
-
-        order = np.argsort(-cos)
-        sem_rank = {rows[i][0]: rank for rank, i in enumerate(order)
-                    if cos[i] >= MATCH_WITHHOLD}
-        kw_rank = {mid: rank for rank, mid in
-                   enumerate(self._keyword(query, visible, params, k * 4))}
-        by_id = {r[0]: (r, float(c)) for r, c in zip(rows, cos)}
-        fused = {}
-        for mid in set(sem_rank) | set(kw_rank):
-            if mid not in by_id:
-                continue
-            s = ((1 / (RRF_K + 1 + sem_rank[mid]) if mid in sem_rank else 0.0)
-                 + (KEYWORD_WEIGHT / (RRF_K + 1 + kw_rank[mid]) if mid in kw_rank else 0.0))
-            via = ("both" if mid in sem_rank and mid in kw_rank
-                   else "semantic" if mid in sem_rank else "keyword")
-            fused[mid] = (s, via, None)
-        best = sorted(fused.items(), key=lambda kv: (-kv[1][0], -by_id[kv[0]][1]))[:k]
-        shown = dict(best)
-        for mid, (_, _, by) in association.brought_to_mind(
-                self, list(shown), by_id, now, limit=max(1, k // 2)).items():
-            shown.setdefault(mid, (0.0, "association", by))
-        # A conflict is shown whole: when a result has a conflicting partner this lookup can see,
-        # the partner comes with it, so one never silently wins (docs/capabilities/RECALL.md).
-        partners = {mid: [p for p in self.conflicts(mid) if p in by_id] for mid in shown}
-        for ps in list(partners.values()):
-            for p in ps:
-                if p not in shown:
-                    shown[p] = (0.0, "conflict", None)
-                    partners[p] = [q for q in self.conflicts(p) if q in by_id]
-        came_from = knodule.came_from(self, list(shown))
-        out = []
-        for mid, (s, via, by) in shown.items():
-            r, c = by_id[mid]
-            out.append(Recalled(id=mid, content=r[1],
-                                topics=tuple(sorted(r[5].split(chr(31)))) if r[5] else (),
-                                score=s, cosine=c, via=via, created_at=r[2],
-                                belief=self.belief(mid, now), conflicts=tuple(partners[mid]),
-                                brought_by=by, knodule=came_from.get(mid)))
-        return out
-
-    def _keyword(self, query: str, visible: str, params: list, limit: int) -> list[int]:
-        terms = [t for t in _WORD.findall(query.lower()) if t not in _STOP and len(t) > 1]
-        if not terms:
-            return []
-        return [r[0] for r in self.db.execute(
-            f"SELECT m.id FROM memories_fts f JOIN memories m ON m.id = f.rowid"
-            f" WHERE memories_fts MATCH ? AND {CURRENT} AND {visible}"
-            f" ORDER BY f.rank LIMIT ?",
-            (" OR ".join(f'"{t}"' for t in terms), *params, limit))]
+    def recall(self, query: str, *, topics: Iterable[str] = (), k: int = 5) -> list[recall.Recalled]:
+        """What the mind holds that bears on `query`, best first (recall.search)."""
+        return recall.search(self, query, topics=topics, k=k)
 
     def close(self) -> None:
         self.db.close()

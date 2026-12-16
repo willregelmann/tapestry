@@ -18,7 +18,8 @@ from bench.metrics import Hit
 from bench.systems.embed_cache import EmbedCache
 from tapestry import embed
 from tapestry import guide, render
-from tapestry.mind import MATCH_OK, MATCH_WITHHOLD, Mind
+from tapestry.mind import Mind
+from tapestry.recall import MATCH_OK, MATCH_WITHHOLD
 
 def _ts(at: dt.datetime | None) -> float:
     return at.timestamp() if at else time.time()
