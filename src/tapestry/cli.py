@@ -11,7 +11,7 @@
     tapestry jobs [--mind DB]          run the background jobs once
     tapestry draw-with claude|claude-api|none  choose the model that draws facts
     tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
-    tapestry disconnect                use the mind on this machine again
+    tapestry disconnect                give up this machine's key, and use the mind on this machine again
     tapestry server run [--port N]     serve minds, sign-in and the viewer (server account | mind | key ...)
     tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, in context, used, still true?
     tapestry read FILE... --topic T [--base URL] [--mind DB] | --gone ADDRESS...
@@ -86,11 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     cn.add_argument("url")
     cn.add_argument("--name", default="", help="what the key is called, e.g. 'Ash (Hermes) on the pi';"
                                                " default: the agent and this machine's name")
-    cn.add_argument("--no-browser", action="store_true", help="only print the approval page's address")
+    cn.add_argument("--no-browser", action="store_true", help="print the approval page's address, to open on"
+                    " any machine, and read back the address that browser ends at")
     cn.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
     cn.add_argument("--hermes", nargs="?", const="", default=None, metavar="HERMES_HOME",
                     help="connect Hermes' Tapestry instead of Claude Code's (default $HERMES_HOME or ~/.hermes)")
-    dc = sub.add_parser("disconnect", help="use the mind on this machine again")
+    dc = sub.add_parser("disconnect", help="give up this machine's key, and use the mind on this machine again")
     dc.add_argument("--hermes", nargs="?", const="", default=None, metavar="HERMES_HOME")
     sv = sub.add_parser("server", help="serve minds to other machines")
     sv.add_argument("--home", default="", help="where the server keeps its minds and keys")
@@ -250,18 +251,28 @@ def main(argv: list[str] | None = None) -> int:
             home = Path(args.hermes or os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser() / "tapestry"
             who_uses = "Hermes on this machine"
         if args.cmd == "disconnect":
-            held = remote.Outbox(home / "outbox.jsonl").waiting()
-            print(f"Disconnected: {who_uses} will use the mind kept on this machine."
-                  if remote.disconnect(home) else "Not connected to a server; nothing changed.")
-            if held:
+            if (srv := remote.configured(home)) is None:
+                print("Not connected to a server; nothing changed.")
+                return 0
+            stands = None
+            try:
+                remote.disconnect(home)
+            except remote.Unreachable as e:
+                stands = e
+            print(f"Disconnected: {who_uses} will use the mind kept on this machine.")
+            if held := remote.Outbox(home / "outbox.jsonl").waiting():
                 print(f"{held} turns held for the server weren't sent. Connect to the same mind again to send them.")
+            if stands:
+                print(f"This machine's key still stands on {srv['url']}, unless you have already revoked it: {stands}."
+                      f" To revoke it, sign in at {srv['url']} and revoke it there.", file=sys.stderr)
+                return 1
             return 0
         import socket
         import webbrowser
         name = args.name or f"{'Claude Code' if args.hermes is None else 'Hermes'} on {socket.gethostname().split('.')[0]}"
         quiet = (lambda text: None) if args.quiet else print
         try:
-            who = remote.connect(home, args.url, name, said=quiet,
+            who = remote.connect(home, args.url, name, said=quiet, pasted=sys.stdin if args.no_browser else None,
                                  browse=(lambda url: None) if args.no_browser else webbrowser.open)
         except remote.Unreachable as e:
             print(f"Not connected: {e}", file=sys.stderr)

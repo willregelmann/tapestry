@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
+from machine_signin import SignIn
 
 from tapestry import app, cli, embed, episode, mcp_server, remote, server, signin
 from tapestry.hosts import claude_code as cc
@@ -130,10 +136,11 @@ def submitted(page):
     return form
 
 
-def browser(srv, session, **form):
-    """A person's browser: signed in, it opens the approval page and answers it, and the answer
-    goes back to the machine that asked."""
+def browser(srv, session, land=None, **form):
+    """A person's browser: signed in, it opens the approval page and answers it, and goes where it is
+    sent, which is back to the machine that asked unless `land` says what comes of that address."""
     seen = {}
+    land = land or (lambda address: http(srv, "GET", address))
 
     def browse(ask):
         code, page, request = approval_page(srv, session, ask)
@@ -141,7 +148,7 @@ def browser(srv, session, **form):
         given = submitted(page)
         code, h, _ = decide(srv, session, request, **{**given, **form})
         assert code == 302, code
-        http(srv, "GET", h["Location"])
+        land(h["Location"])
     browse.seen = seen
     return browse
 
@@ -1221,6 +1228,69 @@ def test_revoking_a_key_ends_a_spent_refresh_token_at_once(srv, lost_renewal):
     """docs/primitives/KEY.md: revoking a key takes effect on the next thing it tries."""
     srv["reg"].revoke(lost_renewal.key)
     assert lost_renewal()[0] == 400
+
+
+def test_processes_that_find_a_key_run_out_together_renew_it_once(tmp_path, srv):
+    """docs/primitives/KEY.md: an agent running when nobody is there never needs the owner to approve it again."""
+    home = tmp_path / "machine"
+    connected(srv, home, "Claude Code on laptop", mind="will")
+    f = remote.config_file(home)
+    f.write_text(json.dumps({**held(home), "expires_at": 0}))
+    with ThreadPoolExecutor(4) as pool:
+        tokens = set(pool.map(lambda _: SignIn(f).token(), range(4)))
+    assert tokens == {held(home)["access_token"]} and bearer(srv, *tokens) == 200
+
+
+def test_a_person_whose_browser_is_on_another_machine_pastes_back_where_it_ended(tmp_path, srv):
+    """docs/interfaces/SIGN_IN.md: the browser can be on another machine than the agent."""
+    _, session = owner_session(srv)
+    out, into = os.pipe()
+    said = []
+
+    def land(address):
+        os.write(into, b"http://127.0.0.1:1/callback?code=stolen&state=another\n" + address.encode() + b"\n")
+        os.close(into)
+    with os.fdopen(out) as pasted:
+        who = remote.connect(tmp_path / "pi", srv["url"], "Claude Code on pi", pasted=pasted, said=said.append, wait=10,
+                             browse=browser(srv, session, land=land, mind="ash"))
+    assert who["mind"] == "ash" and remote.call(remote.configured(tmp_path / "pi"), "whoami", {}) == who
+    assert "isn't the address" in said[-1]
+
+
+def test_an_answer_to_another_request_never_connects_a_machine_or_stops_it_waiting(tmp_path, srv):
+    """docs/interfaces/SIGN_IN.md: what the host is given is its own."""
+    _, session = owner_session(srv)
+
+    def land(address):
+        forged = address.replace("state=", "state=x").replace("code=", "code=x")
+        assert http(srv, "GET", forged)[0] == 404 and http(srv, "GET", address)[0] == 200
+    who = remote.connect(tmp_path / "pi", srv["url"], "Claude Code on pi", said=lambda text: None, wait=10,
+                         browse=browser(srv, session, land=land, mind="ash"))
+    assert who["mind"] == "ash"
+
+
+def test_disconnecting_a_machine_revokes_its_key(tmp_path, monkeypatch, srv):
+    """docs/interfaces/COMMANDS.md."""
+    laptop = machine(tmp_path, monkeypatch, srv, "laptop")
+    laptop()
+    assert cli.main(["disconnect"]) == 0
+    assert srv["reg"].key(laptop.key["id"]) is None and remote.configured(cc.home()) is None
+
+
+def test_disconnecting_when_the_server_cant_be_told_says_the_key_still_stands(tmp_path, monkeypatch, capsys):
+    """docs/interfaces/COMMANDS.md."""
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path))
+    remote.config_file(tmp_path).write_text(json.dumps(UNREACHABLE))
+    assert cli.main(["disconnect"]) == 1
+    said = capsys.readouterr().err
+    assert "still stands" in said and f"sign in at {UNREACHABLE['url']}" in said
+    assert remote.configured(tmp_path) is None
+
+
+def test_the_sign_in_client_needs_nothing_but_the_standard_library():
+    client = Path(__file__).parent.parent / "machine-signin"
+    subprocess.run([sys.executable, "-I", "-S", "-c", f"import sys; sys.path.insert(0, {str(client)!r});"
+                    " import machine_signin"], check=True)
 
 
 def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeypatch, srv, repo):
