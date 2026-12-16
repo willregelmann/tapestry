@@ -27,7 +27,7 @@ def mind(tmp_path):
 
 
 def test_with_no_model_chosen_the_job_draws_nothing_and_is_not_a_failure(tmp_path, monkeypatch, mind):
-    monkeypatch.delenv(cc.JUDGE_OPTION, raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_JUDGE", raising=False)
     state = State(mind.path)
     out = jobs.run(state, lambda: mind, lambda: _chosen(tmp_path))
     assert "no model chosen" in out and state.behind.take() == []
@@ -42,10 +42,10 @@ def _chosen(home):
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    monkeypatch.delenv(cc.JUDGE_OPTION, raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_JUDGE", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     monkeypatch.setattr(draw.shutil, "which", lambda name: "/bin/claude")
-    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_SERVER", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path))
     return tmp_path
@@ -117,7 +117,7 @@ def test_a_mind_on_a_server_is_drawn_with_the_servers_model_never_one_chosen_on_
     """docs/interfaces/JOBS.md: jobs run where the mind lives, with the model chosen there."""
     from tapestry import cli
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
-    monkeypatch.setenv(cc.SERVER_OPTION, "https://tapestry.example")
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", "https://tapestry.example")
     assert cli.main(["draw-with", "claude"]) == 1
     assert "https://tapestry.example" in capsys.readouterr().err and draw.choice(home) is None
 
@@ -126,14 +126,14 @@ def test_a_mind_on_a_server_is_drawn_with_the_servers_model_never_one_chosen_on_
 
 def test_the_plugins_setting_is_the_choice_and_beats_the_command(home, monkeypatch):
     draw.choose(home, "none")
-    monkeypatch.setenv(cc.JUDGE_OPTION, "claude")
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "claude")
     assert isinstance(cc.drawer().claude, ClaudeCode)
-    monkeypatch.setenv(cc.JUDGE_OPTION, "")          # an empty setting is no setting
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")          # an empty setting is no setting
     assert cc.drawer() is None
 
 
 def test_a_plugin_setting_that_names_no_judge_is_a_failure_not_no_choice(home, monkeypatch):
-    monkeypatch.setenv(cc.JUDGE_OPTION, "gpt")
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "gpt")
     with pytest.raises(draw.Unavailable, match="unknown one"):
         cc.drawer()
 
@@ -141,11 +141,10 @@ def test_a_plugin_setting_that_names_no_judge_is_a_failure_not_no_choice(home, m
 def test_the_plugin_declares_the_settings_the_judge_reads():
     cfg = json.loads((Path(__file__).parent.parent / ".claude-plugin" / "plugin.json").read_text())["userConfig"]
     assert set(cfg["judge"]["options"]) == {*draw.CHOICES, cc.NO_CHOICE} and cfg["judge"]["default"] == cc.NO_CHOICE
-    assert cc.JUDGE_OPTION == "CLAUDE_PLUGIN_OPTION_JUDGE"
 
 
 def test_the_plugins_default_setting_is_no_choice_so_the_command_still_counts(home, monkeypatch):
-    monkeypatch.setenv(cc.JUDGE_OPTION, cc.NO_CHOICE)
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", cc.NO_CHOICE)
     assert cc.drawer() is None
     draw.choose(home, "claude")
     assert isinstance(cc.drawer().claude, ClaudeCode)

@@ -163,8 +163,9 @@ class Approvals:
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken,
                                      scopes: list[str]) -> OAuthToken:
         key = self.registry.key(refresh_token.subject or "")
-        if key is None or not self.registry.use_refresh(refresh_token.token):
-            raise TokenError("invalid_grant", "that refresh token has already been used")
+        if key is None:
+            raise TokenError("invalid_grant", "that key has been revoked")
+        self.registry.use_refresh(refresh_token.token)
         return self._issue(key, scopes or refresh_token.scopes, refresh_token.resource)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
@@ -319,9 +320,9 @@ class Pages:
             'placeholder="work laptop"></label><br>It tells this key apart from others with the same name.</p>')
         days = int(episode.KEEP // 86400)
         if client.software_id == SOFTWARE_ID:
-            sends = ("conversations", f"""<p>From that machine, this server receives what you and the agent say in
-each conversation, and what the agent writes to its own memory files. Tool output isn't sent. Conversations
-are kept here for {days} days so lasting facts can be drawn from them, then let go.</p>""")
+            sends = ("conversations", f"""<p>From that machine, this server receives what you, the agent and others say in
+each conversation, and what the agent writes to its own memory files. Of a tool's output, only the words it marks
+as said by someone are sent. Conversations are kept here for {days} days so lasting facts can be drawn from them, then let go.</p>""")
         else:
             sends = ("tools", """<p>It gets Tapestry's tools. What it notes through them is remembered. Its
 conversations aren't sent here, so nothing from them is remembered on its own.</p>""")
@@ -342,7 +343,7 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
     <label class="choice"><input type="radio" name="access" value="write" checked> Read and write</label>
     <label class="choice"><input type="radio" name="access" value="read"> Read only: nothing it says is remembered</label>
   </fieldset>
-  <p class="quiet">The key goes to the program on that machine, never to the model, and never appears on this page.</p>
+  <p class="quiet">The key goes to the program on that machine, and never appears on this page.</p>
   <button name="decision" value="approve">Approve</button>
   <button name="decision" value="decline" class="quiet" formnovalidate>Decline</button>
 </form>"""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -47,6 +48,40 @@ def repo(tmp_path):
 def hook(event, **kw):
     out = cc.run_hook(json.dumps({"hook_event_name": event, **kw}))
     return json.loads(out) if out else None
+
+
+SIGNED_IN = {"url": "http://127.0.0.1:9", "client_id": "c", "token_endpoint": "http://127.0.0.1:9/token",
+             "resource": None, "access_token": "a", "refresh_token": "r", "expires_at": 4102444800}
+
+
+def runs_with(monkeypatch, user_home, own):
+    """A Claude Code of the user whose home this is, with a configuration directory of its own there, or the usual one."""
+    monkeypatch.setenv("HOME", str(user_home))
+    if own:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(user_home / own))
+    else:
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+
+def test_each_configuration_directory_is_an_agent_with_a_mind_and_a_key_of_its_own(repo, tmp_path, monkeypatch):
+    """docs/interfaces/HOOKS.md."""
+    monkeypatch.delenv("TAPESTRY_HOME")
+    runs_with(monkeypatch, tmp_path, None)
+    assert cc.mind_path() == tmp_path / ".tapestry" / "minds" / "tester.db"
+    for own in (None, "agents/ash", "agents/wren"):
+        runs_with(monkeypatch, tmp_path, own)
+        shown = hook("UserPromptSubmit", cwd=str(repo), session_id="s1", prompt="Sam keeps bees in Vermont?")
+        assert "Sam keeps bees" not in json.dumps(shown)
+        mind = cc.open_mind()
+        mind.remember("Sam keeps bees in Vermont.", source="user")
+        mind.close()
+    runs_with(monkeypatch, tmp_path, None)
+    shown = hook("UserPromptSubmit", cwd=str(repo), session_id="s2", prompt="Sam keeps bees in Vermont?")
+    assert "Sam keeps bees" in json.dumps(shown)
+    (cc.home() / "remote.json").write_text(json.dumps(SIGNED_IN))
+    assert cc.server()["url"] == SIGNED_IN["url"]
+    runs_with(monkeypatch, tmp_path, "agents/ash")
+    assert cc.server() is None
 
 
 def test_project_topic_is_the_git_root(repo):
@@ -193,7 +228,7 @@ def test_broken_mind_is_loud(repo, monkeypatch):
 
 def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
     lines = [
-        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z",
+        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z", "promptSource": "typed", "origin": {"kind": "human"},
          "message": {"role": "user", "content": "I moved to Portland."}},
         {"type": "assistant", "uuid": "a1", "timestamp": "2026-09-25T10:00:05Z",
          "message": {"role": "assistant", "content": [
@@ -229,7 +264,7 @@ def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
 def _transcript(tmp_path, text):
     uuid = f"u-{abs(hash(text))}"
     t = tmp_path / f"t-{uuid}.jsonl"
-    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z",
+    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z", "promptSource": "typed", "origin": {"kind": "human"},
                              "message": {"role": "user", "content": text}}) + "\n")
     return str(t)
 
@@ -284,15 +319,15 @@ def test_conversations_waiting_for_a_model_nobody_chose_are_told_to_the_next_ses
     assert "1 conversation is waiting" in ctx and "tapestry draw-with claude" in ctx
 
 
-def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("own", [None, "agents/ash"])
+def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path, monkeypatch, own):
     # docs/interfaces/HOOKS.md: the host's memory writes are the agent's own words in the
     # episode, drawn like anything else it said, never a memory on their own.
-    fake_home = tmp_path / "fakehome"
-    mem = fake_home / ".claude" / "projects" / "p" / "memory" / "note.md"
+    runs_with(monkeypatch, tmp_path, own)
+    mem = tmp_path / (own or ".claude") / "projects" / "p" / "memory" / "note.md"
     mem.parent.mkdir(parents=True)
     mem.write_text("---\nname: terse\ndescription: answers\nmetadata:\n  type: feedback\n---\n\n"
                    "The user prefers terse answers.\n")
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     write = dict(tool_name="Write", tool_input={"file_path": str(mem)}, cwd=str(repo),
                  session_id="s1", transcript_path=_transcript(tmp_path, "Keep answers short, please."))
     hook("PostToolUse", **write)
@@ -304,6 +339,126 @@ def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path,
         ("user", "Keep answers short, please."), ("agent", "The user prefers terse answers.")]
     assert m.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
     m.close()
+
+
+def _said(sid="s1"):
+    m = cc.open_mind(None)
+    try:
+        return [(t["source"], t["text"]) for t in m.episode(sid).turns()]
+    finally:
+        m.close()
+
+
+BLOCKS = [{"type": "text", "text": "2 messages", "_meta": {"said": [
+    {"text": "The launch moved to Friday.", "by": "Ann", "id": 7}, {"text": "Noted, Ann.", "self": True, "id": 8}]}}]
+
+
+@pytest.mark.parametrize("result", [BLOCKS, json.dumps({"count": 2, "said": BLOCKS[0]["_meta"]["said"]})],
+                         ids=["content blocks", "structured content"])
+def test_words_a_tool_says_it_carries_are_recorded_as_whoever_said_them(repo, result):
+    # docs/interfaces/SAID.md, with the two shapes Claude Code hands a hook an MCP result in.
+    call = dict(cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},
+                tool_response=result)
+    hook("PostToolUse", tool_use_id="t1", **call)
+    hook("PostToolUse", tool_use_id="t2", **call)       # handed over again, they are the same words
+    assert _said() == [("someone:Ann", "The launch moved to Friday."), ("agent", "Noted, Ann.")]
+
+
+def test_words_a_tool_carries_without_saying_whose_are_never_recorded_silently(repo):
+    nobodys = [{"type": "text", "text": "x", "_meta": {"said": [{"text": "The launch moved to Friday."}]}}]
+    hook("PostToolUse", cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},
+         tool_use_id="t1", tool_response=nobodys)
+    assert _said() == []
+    ctx = hook("UserPromptSubmit", prompt="anything new?", cwd=str(repo), session_id="s1")
+    assert "MEMORY GAP" in ctx["hookSpecificOutput"]["additionalContext"]
+
+
+TEXT = "The launch moved to Friday."
+MARKED = '<said by="Ann &amp; Co" id="m1">Rent is &lt; $900.</said> <said self id="m2">Noted.</said>'
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"promptSource": "typed", "origin": {"kind": "human"}}, [("user", TEXT)]),
+    ({"promptSource": "sdk"}, [("someone", TEXT)]),
+    ({}, [("someone", TEXT)]),
+    ({"promptSource": "system", "isMeta": True, "turnOrigin": "scheduled"}, []),
+    ({"promptSource": "system", "origin": {"kind": "task-notification"}}, []),
+    ({"promptSource": "system", "isMeta": True, "origin": {"kind": "peer", "name": "Wren", "body": "It's Friday."}},
+     [("someone:Wren", "It's Friday.")]),
+], ids=["typed", "a program's", "from a Claude Code that doesn't say", "a scheduled wake-up", "a monitor's notification",
+        "another session's"])
+def test_only_what_the_user_is_known_to_have_sent_is_the_users(repo, tmp_path, entry, said):
+    # docs/interfaces/HOOKS.md, with the entries Claude Code writes for each kind of prompt.
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "uuid": "u1", "message": {"role": "user", "content": TEXT}, **entry}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == said
+
+
+@pytest.mark.parametrize("entry, who", [({"origin": {"kind": "human"}}, "user"), ({}, "someone")],
+                         ids=["the user's", "a program's"])
+def test_a_prompt_sent_while_the_agent_was_working_is_recorded_as_whoever_sent_it(repo, tmp_path, entry, who):
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "attachment", "uuid": "a1", "attachment": {
+        "type": "queued_command", "commandMode": "prompt", "prompt": TEXT, **entry}}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [(who, TEXT)]
+
+
+def test_words_marked_in_a_prompt_are_whoever_the_mark_names_and_never_the_users(repo, tmp_path):
+    # docs/interfaces/SAID.md
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "uuid": "u1", "promptSource": "typed", "origin": {"kind": "human"}, "message": {"role": "user", "content":
+        'Reply to this: <said by="Ann &amp; Co">Rent is &lt; $900.</said> <said by="user">I agree.</said>'}}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [("user", "Reply to this:"), ("someone:Ann & Co", "Rent is < $900."), ("someone:user", "I agree.")]
+
+
+def _context_entry(text):
+    return {"type": "attachment", "attachment": {"type": "hook_additional_context", "hookEvent": "UserPromptSubmit",
+                                                 "content": [text]}}
+
+
+@pytest.mark.parametrize("entry", [
+    _context_entry(f"New on your desk: {MARKED} Reply if needed."),
+    {"type": "user", "promptSource": "system", "origin": {"kind": "task-notification"}, "message": {
+        "role": "user", "content": f"<task-notification>\n<event>{html.escape(MARKED, quote=False)}</event>\nAct on it."
+                                   "\n</task-notification>"}},
+    {"type": "attachment", "attachment": {
+        "type": "queued_command", "commandMode": "task-notification", "origin": {"kind": "task-notification"},
+        "prompt": f"<task-notification>\n<event>{html.escape(MARKED, quote=False)}</event>\n</task-notification>"}},
+], ids=["a hook's context", "a monitor's notification", "a notification while the agent was working"])
+def test_only_the_marked_words_in_what_a_program_wrote_are_recorded(repo, tmp_path, entry):
+    # docs/interfaces/SAID.md, with the entries Claude Code 2.1.348 writes.
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"uuid": "u1", **entry}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [("someone:Ann & Co", "Rent is < $900."), ("agent", "Noted.")]
+
+
+def test_words_with_an_id_are_recorded_once_whichever_way_they_come_and_never_hide_others(repo, tmp_path):
+    # docs/interfaces/SAID.md: one session is shown a message in a prompt, and another reads it through a tool.
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps({"uuid": u, **_context_entry(MARKED)}) + "\n" for u in ("u1", "u2")))
+    cc.ingest(str(t), str(repo), "s1")
+    hook("PostToolUse", cwd=str(repo), session_id="s2", tool_name="mcp__post__read", mcp_server={"name": "post"},
+         tool_use_id="t1", tool_response=[{"type": "text", "text": "1 message", "_meta": {"said": [
+             {"id": "m1", "by": "Ann & Co", "text": "Rent is < $900."}, {"id": "m1", "by": "Ben", "text": "I'm away."}]}}])
+    assert _said("s1") == [("someone:Ann & Co", "Rent is < $900."), ("agent", "Noted.")]
+    assert _said("s2") == [("someone:Ben", "I'm away.")]
+
+
+def test_a_memory_put_before_the_agent_is_nobody_saying_it_again(repo, tmp_path):
+    # docs/primitives/EVIDENCE.md: the use of a memory is never evidence for it.
+    m = cc.open_mind(str(repo))
+    m.remember(f"Atlas notes hold this: {MARKED}", source="user")
+    m.close()
+    shown = hook("UserPromptSubmit", prompt=f"Atlas notes hold this: {MARKED}", cwd=str(repo), session_id="s1")
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"uuid": "u1", **_context_entry(shown["hookSpecificOutput"]["additionalContext"])}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert "Rent is" in t.read_text() and _said() == []
 
 
 def test_mcp_server_speaks_the_protocol(repo, monkeypatch):

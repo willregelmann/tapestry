@@ -9,7 +9,7 @@ import time
 import pytest
 
 from bench import judge
-from tapestry import consolidate, draw, episode, jobs
+from tapestry import belief, consolidate, draw, episode, jobs
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 from tapestry.state import State
@@ -66,6 +66,36 @@ def test_a_drawn_fact_is_attributed_to_whoever_said_it(mind):
     sources = dict(mind.db.execute("SELECT m.content, e.source FROM memories m JOIN evidence e"
                                    " ON e.memory_id = m.id AND e.kind = 'observe'"))
     assert sources == {"Atlas deploys to Fly.io.": "user", "Atlas has 40 tests.": "inference"}
+
+
+def believed(mind):
+    """Each current memory, and why it is believed."""
+    return {m["content"]: belief.why(mind.belief(m["id"]), time.time()).split(",")[0]
+            for m in mind.memories(["general", "atlas"])}
+
+
+def test_a_fact_someone_else_stated_is_their_claim_and_nobody_elses(mind):
+    # docs/primitives/EVIDENCE.md: never the user's word, and never the agent's inference.
+    ended(mind, turns=(("someone:Ann", "The launch is on Friday."), ("someone", "Atlas moved to Helsinki."),
+                       ("user", "Thanks."), ("agent", "Ann owns the launch.")))
+    consolidate.consolidate(mind, Scripted({"facts": [
+        fact("The atlas launch is on Friday.", said_by="someone:Ann", turns=[1]),
+        fact("Atlas runs in Helsinki.", said_by="someone", turns=[2]),
+        fact("Ann owns the atlas launch.", said_by="someone:Ann", turns=[4])]}))     # turn 4 is the agent's
+    assert believed(mind) == {"The atlas launch is on Friday.": "Ann said it",
+                              "Atlas runs in Helsinki.": "someone said it (not known who)",
+                              "Ann owns the atlas launch.": "the agent inferred it"}
+
+
+def test_someone_else_replaces_only_what_they_alone_said_before(mind):
+    # docs/capabilities/CONSOLIDATE.md: when two people disagree, each keeps their claim.
+    users = mind.remember("The atlas launch is on Thursday.", source="user", topics=["atlas"], at=50.0)
+    anns = mind.remember("The atlas demo is on Monday.", source="someone:Ann", topics=["atlas"], at=50.0)
+    ended(mind, turns=(("someone:Ann", "The launch is on Friday and the demo on Tuesday."),))
+    consolidate.consolidate(mind, Scripted({"facts": [
+        fact("The atlas launch is on Friday.", said_by="someone:Ann", replaces=users),
+        fact("The atlas demo is on Tuesday.", said_by="someone:Ann", replaces=anns)]}))
+    assert mind.current(users) and not mind.current(anns)
 
 
 def test_a_fact_that_cites_none_of_what_was_said_is_not_drawn(mind):

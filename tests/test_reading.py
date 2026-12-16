@@ -338,7 +338,7 @@ def test_a_command_for_a_mind_on_a_server_says_it_cant_finish_and_changes_nothin
     monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
     monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
-    monkeypatch.setenv(cc.SERVER_OPTION, "https://memory.example.org")
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", "https://memory.example.org")
     cc.mind_path().parent.mkdir(parents=True)
     left = Mind(cc.mind_path(), encode=toy_encode, model_tag=embed.MODEL_TAG)   # a copy from before connecting
     left.topic("bees", "How to keep bees.")
