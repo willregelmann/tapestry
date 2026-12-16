@@ -6,11 +6,14 @@ The model only proposes. What becomes of what it says is fixed in tapestry.conso
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
+from tapestry import said
 from tapestry.claude import Claude, ClaudeApi, ClaudeCode
 
 DRAW_SYSTEM = """\
@@ -58,11 +61,12 @@ conflict with or a change from a known memory. Something new beside what's known
 another plant, replaces nothing, but a total it changes ("four bikes now") replaces the old total.
 - builds_on: the ids of known memories this adds to or depends on.
 Only ids from the known memories can be used."""
+_SAID_BY = ("user", "agent", "inferred")
 _DRAW_SCHEMA = {"type": "object", "required": ["facts"], "properties": {
     "facts": {"type": "array", "items": {"type": "object", "required": ["content", "said_by", "turns", "topics"],
                                          "properties": {
         "content": {"type": "string"},
-        "said_by": {"type": "string", "enum": ["user", "agent", "inferred"]},
+        "said_by": {"type": "string", "enum": list(_SAID_BY)},
         "turns": {"type": "array", "items": {"type": "integer"}},
         "topics": {"type": "array", "items": {"type": "string"}},
         "volatility": {"type": "string", "enum": ["immutable", "stable", "preference", "project", "transient"]},
@@ -72,6 +76,19 @@ _DRAW_SCHEMA = {"type": "object", "required": ["facts"], "properties": {
     "new_topics": {"type": "array", "items": {"type": "object", "required": ["name", "description"],
                                               "properties": {"name": {"type": "string"},
                                                              "description": {"type": "string"}}}}}}
+
+
+# A name doesn't say whether someone is he or she, and a drawer told so writes one anyway: told in
+# three different ways, Haiku still did (PLAN.md). Asked to take it out of a fact, it does.
+_GENDERED = (re.compile(r"\b(?:he|him|his|himself)\b", re.I), re.compile(r"\b(?:she|her|hers|herself)\b", re.I))
+_REWORDINGS = 3   # at most: nearly every fact takes one
+_REWORD_SYSTEM = """\
+You are given numbered facts. Nobody said whether the people in them are he or she. Give each \
+fact again under its number without he, him, his, himself, she, her, hers or herself: write the \
+person's name again, or they, them and their. Change nothing else."""
+_REWORD_SCHEMA = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
+    "type": "object", "required": ["number", "content"],
+    "properties": {"number": {"type": "integer"}, "content": {"type": "string"}}}}}}
 
 
 # Chosen once, not tuned: on real sessions Haiku without a budget kept 0.94 facts a turn, with it
@@ -128,14 +145,29 @@ def _read_message(about, title, date, known, before, passages) -> str:
         "The page:\n" + "\n\n".join(f"[{i}] {text}" for i, text in passages)])
 
 
-def _draw_message(place, date, topics, known, turns, budget) -> str:
-    """What a drawer is shown of one window of a conversation."""
+def _called(turns: list[tuple[int, str, str]]) -> dict[str, str]:
+    """Whoever a fact from these turns can be attributed to, by what a drawer calls them: {name: source}.
+    No two share a name, whatever the case, so nobody is taken for the user by being named "User"."""
+    called = {name: name for name in _SAID_BY}
+    for who in dict.fromkeys(who for _, who, _ in turns if who not in _SAID_BY):
+        name = said.name(who) or who
+        taken = {c.casefold() for c in called}
+        numbered = (f"{name} ({n})" for n in itertools.count(2))
+        called[next(c for c in itertools.chain([name], numbered) if c.casefold() not in taken)] = who
+    return called
+
+
+def _draw_message(place, date, topics, known, turns, budget, others=()) -> str:
+    """What a drawer is shown of one window of a conversation. `others` are the speakers in it
+    besides the user and the agent."""
     return "\n\n".join([
         f"The place: {place or 'none'}",
         f"The conversation took place on {date}." if date else "Each turn is marked with when it was said.",
         "Topics:\n" + ("\n".join(f"- {t['name']}: {t['description'] or 'no description'}" for t in topics)
                        or "(none yet)"),
         "Known memories:\n" + ("\n".join(f"#{i}: {text}" for i, text in known) or "(none)"),
+        *([f"Others speak in it besides the user and the agent: {', '.join(others)}. What one of them says is "
+           "their claim, so said_by is their name, exactly as it is here."] if others else []),
         "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns),
         *([f"Write at most {budget} facts: the ones most worth knowing later. Fewer is fine."] if budget else [])])
 
@@ -147,6 +179,7 @@ class Drawer:
 
     def __init__(self, claude: Claude, *, turns_per_fact: int | None = TURNS_PER_FACT) -> None:
         self.claude = claude
+        self._took: list[dict] = []
         # A budget, as people keep the gist of a conversation and not a record of it: at most one
         # fact for every `turns_per_fact` turns read, and always room for one. None draws without one.
         self.turns_per_fact = turns_per_fact
@@ -159,7 +192,14 @@ class Drawer:
 
     @property
     def last(self) -> dict:
-        return self.claude.last
+        """What the latest drawing or reading took, over everything it asked."""
+        return {k: sum(t.get(k) or 0 for t in self._took) if isinstance(v, (int, float)) else v
+                for t in self._took for k, v in t.items()}
+
+    def _ask(self, system: str, message: str, schema: dict) -> dict:
+        answer = self.claude.ask(system, message, schema)
+        self._took.append(self.claude.last)
+        return answer
 
     def counted(self, turns: list[tuple[int, str, str]]) -> int:
         """How many of the turns read the budget counts."""
@@ -170,17 +210,47 @@ class Drawer:
 
     def draw(self, *, place: str | None, date: str, topics: list[dict], known: list[tuple[int, str]],
              turns: list[tuple[int, str, str]]) -> dict:
-        budget = self.budget(turns)
-        answer = self.claude.ask(self.system, _draw_message(place, date, topics, known, turns, budget),
-                                 _at_most(_DRAW_SCHEMA, budget))
-        return {**answer, "facts": _facts(answer)[:budget]}
+        budget, called = self.budget(turns), _called(turns)
+        names = {source: name for name, source in called.items()}
+        self._took = []
+        answer = self._ask(
+            self.system,
+            _draw_message(place, date, topics, known, [(i, names[who], text) for i, who, text in turns], budget,
+                          [name for name in called if name not in _SAID_BY]),
+            _at_most(_spoken_by(_DRAW_SCHEMA, list(called)), budget))
+        facts = [{**f, "said_by": called.get(f.get("said_by"))} for f in _facts(answer)[:budget]]
+        return {**answer, "facts": self._without_guessed_pronouns(facts, {i: text for i, _, text in turns})}
+
+    def _without_guessed_pronouns(self, facts: list[dict], turns: dict[int, str]) -> list[dict]:
+        """The facts with no he or she that none of the turns a fact came from has. One that still has
+        one when the asking stops is kept as it is: losing the fact would be worse."""
+        def guessed(fact: dict) -> bool:
+            said_there = " ".join(turns.get(i, "") for i in fact.get("turns") or [])
+            return any(p.search(str(fact.get("content") or "")) and not p.search(said_there) for p in _GENDERED)
+        for _ in range(_REWORDINGS):
+            asked = {n: f["content"] for n, f in enumerate(facts, 1) if guessed(f)}
+            if not asked:
+                break
+            again = {f["number"]: f["content"] for f in _facts(self._ask(
+                _REWORD_SYSTEM, "\n".join(f"{n}. {content}" for n, content in asked.items()), _REWORD_SCHEMA))}
+            facts = [{**f, "content": again[n]} if n in asked and again.get(n) else f for n, f in enumerate(facts, 1)]
+        return facts
 
     def read(self, *, about: str, title: str, date: str, known: list[tuple[int, str]],
              passages: list[tuple[int, str]], before: list[tuple[int, str]] = ()) -> list[dict]:
         """What these passages of a source say that is worth knowing later: every such fact,
         each citing the passages it came from."""
-        return _facts(self.claude.ask(READ_SYSTEM, _read_message(about, title, date, known, before, passages),
+        self._took = []
+        return _facts(self._ask(READ_SYSTEM, _read_message(about, title, date, known, before, passages),
                                       _READ_SCHEMA))
+
+
+def _spoken_by(schema: dict, names: list[str]) -> dict:
+    """The schema with these as whom a fact can be attributed to."""
+    fact = schema["properties"]["facts"]["items"]
+    by = {**fact["properties"]["said_by"], "enum": names}
+    facts = {**schema["properties"]["facts"], "items": {**fact, "properties": {**fact["properties"], "said_by": by}}}
+    return {**schema, "properties": {**schema["properties"], "facts": facts}}
 
 
 def _at_most(schema: dict, budget: int | None) -> dict:

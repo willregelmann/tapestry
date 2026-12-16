@@ -16,6 +16,8 @@ import hashlib
 import sqlite3
 from typing import TYPE_CHECKING, Iterable
 
+from tapestry import said
+
 if TYPE_CHECKING:
     from tapestry.mind import Mind
 
@@ -66,7 +68,7 @@ CREATE TRIGGER IF NOT EXISTS evidence_no_edit BEFORE UPDATE ON evidence
 BEGIN SELECT RAISE(ABORT, 'evidence is never edited'); END;
 """
 
-SOURCES = ("user", "user_confirmed", "tool", "web", "agent", "inference", "host_memory", "knodule")
+SOURCES = ("user", "user_confirmed", "tool", "web", "agent", "inference", "host_memory", "knodule", said.SOMEONE)
 ECHOES = ("agent", "inference")   # said again after a memory was recalled, these only repeat it
 _SAID = ("observe", "confirm")    # entries that say a memory is right, as against where it's filed or what replaced it
 
@@ -77,7 +79,7 @@ def _marks(values: list) -> str:
 
 def add(mind: "Mind", memory_id: int, kind: str, source: str, *, ts: float, episode: str | None = None,
         note: str | None = None, trigger: str | None = None, reasoner: str | None = None) -> None:
-    if source not in SOURCES:
+    if said.kind(source) not in SOURCES:
         raise ValueError(f"unknown source {source!r}; expected one of {SOURCES}")
     mind.db.execute(
         "INSERT INTO evidence(memory_id, kind, source, episode, note, trigger, reasoner, ts, via)"
@@ -123,6 +125,12 @@ def said_by_another(mind: "Mind", memory_ids: list[int], source: str) -> set[int
     return {m for (m,) in mind.db.execute(
         f"SELECT DISTINCT memory_id FROM evidence WHERE memory_id IN ({_marks(memory_ids)})"
         f" AND kind IN {_SAID} AND source != ?", [*memory_ids, source])}
+
+
+def said_only_by(mind: "Mind", memory_id: int, source: str) -> bool:
+    """Whether this source, and nothing else, has said a memory."""
+    return {s for (s,) in mind.db.execute(
+        f"SELECT source FROM evidence WHERE memory_id=? AND kind IN {_SAID}", (memory_id,))} == {source}
 
 
 # -- what sources say --------------------------------------------------------------------

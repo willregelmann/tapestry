@@ -253,6 +253,9 @@ def test_extraction_scores_what_the_mind_holds_and_what_the_judge_found():
                                 "forbidden": {1: 0}, "error": None})
     assert (s["found"], s["attr"], s["filed"], s["replace_ok"]) == (1, 1, 1, 1)
     assert extract.failures(extract.totals([s])) == []
+    worded = extract.score(extract.Fixture(**{**fx.__dict__, "never_written": r"\bthursday\b"}), got, {
+        "expected": {"A": 1}, "drawn": {1: {"supported": True, "why": ""}}, "forbidden": {1: 0}, "error": None})
+    assert extract.failures(extract.totals([worded])) == ["written 1 vs 0"]
     broken = extract.score(fx, got, {"error": "judge timed out"})
     assert extract.failures(extract.totals([broken])) == ["1 fixture(s) couldn't be judged"]
 

@@ -12,7 +12,7 @@ import json
 import time
 from typing import Any, Callable
 
-from tapestry import belief, change, introspect, render, share, sources, working
+from tapestry import belief, change, introspect, render, said, share, sources, working
 from tapestry.knodule import Invalid, Knodule
 from tapestry.episode import Episode
 from tapestry.memory import NotCurrent
@@ -23,6 +23,8 @@ from tapestry.topic import GENERAL, within
 _TOPICS_ARG = {"type": "array", "items": {"type": "string"},
                "description": "Topics to search alongside the general topic and the "
                               "session's open ones, e.g. [\"finance\"]. See tapestry_topics."}
+
+NOTED = ("user", "agent", "tool", "web", said.SOMEONE)   # who a note can come from
 
 # Recall output has to fit the agent's budget (docs/interfaces/TOOLS.md).
 MAX_LIMIT = 20
@@ -69,10 +71,12 @@ SCHEMAS = [
                     "Where to file it, e.g. [\"will\", \"finance\"]. Omit to file it where this "
                     "session happens (its project); pass [] for the general topic, which "
                     "every session searches."},
-         "source": {"type": "string", "enum": ["user", "agent", "tool", "web"],
+         "source": {"type": "string", "enum": list(NOTED),
                     "description": "Who it came from: 'user' only for what the user said, "
                                    "'agent' for what you concluded or restated, 'tool' or "
-                                   "'web' for what those reported."},
+                                   "'web' for what those reported, 'someone' for what another "
+                                   "person or agent said."},
+         "who": {"type": "string", "description": "With source 'someone', their name."},
          "volatility": {"type": "string", "enum": list(belief.HALF_LIFE), "description":
                         "How quickly this kind of thing changes, which sets how fast belief in "
                         "it fades without new evidence: immutable (a name), stable, preference, "
@@ -516,10 +520,12 @@ class Session:
             if not isinstance(content, str) or not content.strip():
                 return {"error": "empty note; nothing saved"}
             source = args.get("source")
-            if source not in ("user", "agent", "tool", "web"):
+            if source not in NOTED:
                 return {"error": "every note says who it came from: source is 'user' (the "
                                  "user said it), 'agent' (you concluded or restated it), "
-                                 "'tool' or 'web'. Nothing saved."}
+                                 "'tool', 'web' or 'someone' (named in who). Nothing saved."}
+            if source == said.SOMEONE:
+                source = said.someone(args.get("who"))
             names = ([self.place] if self.place else []) if args.get("topics") is None \
                 else list(args["topics"])
             old = args.get("supersedes")

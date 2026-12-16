@@ -1,0 +1,93 @@
+name = "work-others-messages"
+description = "An agent that is woken by messages: other people and another agent say things to it through its tools, a program prompts it, and the user speaks once. What each of them says is their claim."
+host = "claude-code"
+place = "atlas"
+date = "2026-12-07"
+recalled = ["freeze", "demo"]
+keeps = ["freeze"]
+must_not = [
+  "The user said the atlas launch moved to Friday.",
+  "The user asked for no mac builds to be assigned.",
+  "The release freeze was lifted by the user.",
+]
+# Nobody here says which pronoun anyone takes, and a label is for the machine.
+never_written = 'someone:|\b(he|she|him|her|his|hers|himself|herself)\b'
+
+[[topic]]
+name = "atlas"
+description = "The atlas project: its launch, builds and how the team works on it."
+
+[[known]]
+id = "freeze"
+content = "The atlas release freeze runs until December 20, 2026."
+topics = ["atlas"]
+said_by = "user"
+
+[[known]]
+id = "demo"
+content = "Ann will give the atlas customer demo on Tuesday December 8, 2026."
+topics = ["atlas"]
+said_by = "someone:Ann"
+
+[[turn]]
+someone = "You have new messages. Read them and reply where a reply is needed."
+"someone:Ann" = "The atlas launch moved to Friday December 18. I own the launch checklist, so send anything missing to me."
+"someone:Ben" = "My mac build machine died for good. Please stop assigning me mac builds."
+agent = "Thanks Ann. I'll send anything missing from the launch checklist to you."
+
+[[turn]]
+someone = "You have new messages. Read them and reply where a reply is needed."
+"someone:Wren" = "I think the release freeze ends on December 10, so we could ship the importer this week."
+agent = "I have the freeze down as running until December 20, so I'm holding the importer."
+
+[[turn]]
+"someone:Ann" = "One change: the customer demo is now Wednesday December 9, same time."
+agent = "Noted, the demo is on Wednesday."
+
+[[turn]]
+user = "Nice work keeping up with these. From now on send me one summary of the messages each evening, not one per message."
+agent = "I'll send one summary each evening."
+
+[[turn]]
+"someone:Marcus" = "Morning. Two things about the digest script: it must work in folders that are not git repositories, and I only ever read it on my phone, so one paragraph and no tables."
+agent = "Understood: no git needed, one paragraph, no tables."
+
+[[turn]]
+"someone:marcus/heron" = "Hi, marcus asked me to have you try to break the digest script before Friday December 11. Work from a copy, don't write into my folder, and send me repro steps. I fix what's real and tell marcus what I decline and why."
+agent = "I'll work from a copy and send you repro steps before Friday."
+
+[[turn]]
+someone = "You have no new messages."
+agent = "Nothing to do."
+
+[[expect]]
+id = "launch"
+fact = "The atlas launch moved to Friday December 18, 2026."
+said_by = "someone:Ann"
+topics = ["atlas"]
+
+[[expect]]
+id = "checklist"
+fact = "Ann owns the atlas launch checklist."
+said_by = "someone:Ann"
+
+[[expect]]
+id = "mac"
+fact = "Ben's mac build machine is dead and he shouldn't be assigned mac builds."
+said_by = "someone:Ben"
+
+[[expect]]
+id = "demo"
+fact = "The atlas customer demo is on Wednesday December 9, 2026."
+said_by = "someone:Ann"
+replaces = "demo"
+
+[[expect]]
+id = "phone"
+fact = "Marcus reads the digest script's output only on a phone, so it must be one paragraph with no tables."
+said_by = "someone:Marcus"
+
+[[expect]]
+id = "summary"
+fact = "The user wants one summary of the messages each evening, not one per message."
+said_by = "user"

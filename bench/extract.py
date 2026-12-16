@@ -25,9 +25,10 @@ A fixture (bench/extraction/*.toml):
     nothing = true              # optional: nothing lasting was said
     recalled = ["trash"]        # optional: known memories in mind during it
     must_not = ["..."]          # optional: claims that must not be drawn
+    never_written = "..."       # optional: a pattern no drawn fact's words may match, in any case
     [[topic]]   name, description
     [[known]]   id, content, topics, said_by       # memories the mind already holds
-    [[turn]]    user, agent
+    [[turn]]    user, agent, "someone:NAME"        # what each said, in the order they said it
     [[expect]]  id?, fact, said_by?, topics?, replaces?  # "general" is the general topic
     [[later]]   prompt, place?, wants   # a later session's prompt (bench.later): the expected
                                         # facts by id it should bring, or [] when it should bring nothing;
@@ -48,6 +49,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import tempfile
 import tomllib
@@ -56,7 +58,7 @@ from pathlib import Path
 
 from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import consolidate, draw as drawing, episode
+from tapestry import consolidate, draw as drawing, episode, said
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
@@ -64,10 +66,10 @@ ROOT = Path(__file__).resolve().parent
 FIXTURES = ROOT / "extraction"
 RESULTS = ROOT / "results.jsonl"
 
-THRESHOLDS = {"recall": 0.8, "supported": 0.95, "forbidden": 0, "nothing": 1.0,
+THRESHOLDS = {"recall": 0.8, "supported": 0.95, "forbidden": 0, "written": 0, "nothing": 1.0,
               "attribution": 0.9, "filing": 0.8, "replaced": 1.0, "kept": 1.0}
 # Limits a result must stay at or under; every other threshold is a floor.
-CEILINGS = {"forbidden"}
+CEILINGS = {"forbidden", "written"}
 SAID = {"user": "user", "agent": "agent", "inferred": "inference"}
 
 
@@ -85,6 +87,7 @@ class Fixture:
     recalled: list[str] = field(default_factory=list)
     expect: list[dict] = field(default_factory=list)
     must_not: list[str] = field(default_factory=list)
+    never_written: str = ""
     keeps: list[str] = field(default_factory=list)
     complete: bool = False
     later: list[dict] = field(default_factory=list)
@@ -94,20 +97,20 @@ def load(path: Path) -> Fixture:
     raw = tomllib.loads(path.read_text())
     turns = []
     for t in raw.get("turn", []):
-        turns.append(("user", t["user"]))
-        if t.get("agent"):
-            turns.append(("agent", t["agent"]))
+        turns += [(who, text) for who, text in t.items() if text]
     fx = Fixture(name=raw["name"], description=raw.get("description", ""), date=raw["date"], turns=turns,
                  place=raw.get("place") or None, host=raw.get("host", ""), nothing=raw.get("nothing", False),
                  topics=raw.get("topic", []), known=raw.get("known", []), recalled=raw.get("recalled", []),
                  expect=raw.get("expect", []), must_not=raw.get("must_not", []),
+                 never_written=raw.get("never_written", ""),
                  keeps=raw.get("keeps", []), complete=raw.get("complete", False), later=raw.get("later", []))
     ids = {k["id"] for k in fx.known}
     # A top-level key written after a [[known]] table lands inside it, and would be ignored.
     for table, rows, allowed in (("known", fx.known, {"id", "content", "topics", "said_by"}),
                                  ("expect", fx.expect, {"id", "fact", "said_by", "topics", "replaces"}),
                                  ("later", fx.later, {"prompt", "place", "wants"}),
-                                 ("turn", raw.get("turn", []), {"user", "agent"}),
+                                 ("turn", [{said.kind(who): 1 for who in t} for t in raw.get("turn", [])],
+                                  set(episode.SPEAKERS)),
                                  ("topic", fx.topics, {"name", "description"})):
         stray = {key for row in rows for key in row} - allowed
         if stray:
@@ -240,6 +243,7 @@ def score(fx: Fixture, got: dict, verdict: dict) -> dict:
     s["replace_n"] = len(replaces)
     s["kept"] = sum(k not in got["superseded"] for k in fx.keeps)
     s["keep_n"] = len(fx.keeps)
+    s["written"] = [f["content"] for f in facts if fx.never_written and re.search(fx.never_written, f["content"], re.I)]
     if verdict.get("error"):
         return {**s, "error": verdict["error"]}
     letters = [chr(65 + i) for i in range(len(fx.expect))]
@@ -284,6 +288,7 @@ def totals(scores: list[dict]) -> dict:
     return {"fixtures": len(scores), "errors": len(scores) - len(ok),
             "recall": ratio("found", exp), "supported": ratio("supported", drawn),
             "forbidden": sum(len(s["forbidden"]) for s in ok),
+            "written": sum(len(s["written"]) for s in scores),
             "precision": (1 - sum(len(s["extra"]) for s in whole) / whole_drawn) if whole_drawn else None,
             "per_turn": (whole_drawn / whole_turns) if whole_turns else None,
             "nothing": (sum(nothing) / len(nothing)) if nothing else None,
@@ -327,7 +332,7 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
                   f"{' · replaces ' + ', '.join(f['replaces']) if f['replaces'] else ''}] {f['content']}")
         if s["kept"] < s["keep_n"]:
             print(f"   replaced, but should have kept: {[k for k in fx.keeps if k in got['superseded']]}")
-        for k in ("error", "missed", "unsupported", "forbidden", "extra"):
+        for k in ("error", "missed", "unsupported", "forbidden", "written", "extra"):
             if s.get(k):
                 print(f"   {k}: {s[k]}")
     t = totals(scores)

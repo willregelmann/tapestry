@@ -23,6 +23,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, Iterable
 
+from tapestry import said
 from tapestry.memory import CURRENT
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ BEGIN SELECT RAISE(ABORT, 'an episode is never edited'); END;
 KEEP = 30 * 86400          # how long what was said is kept: a tuning decision
 QUIET = 30 * 60            # a pause this long ends an exchange, said so or not
 LONGEST = 86400            # an exchange ends after this long without one, so a busy one is drawn too
-SPEAKERS = ("user", "agent")
+SPEAKERS = ("user", "agent", said.SOMEONE)
 SOURCE = "source"          # who says a reading's passages
 _COLUMNS = "id, place, kind, address, title, topic, session"
 
@@ -135,7 +136,7 @@ class Episode:
         """Add what one speaker said. Returns False when this turn was already added, or has gone."""
         if self.reading:
             raise ValueError("a reading is read once and never added to")
-        if source not in SPEAKERS:
+        if said.kind(source) not in SPEAKERS:
             raise ValueError(f"a turn is said by {SPEAKERS}, not {source!r}")
         if not text or not text.strip():
             return False
