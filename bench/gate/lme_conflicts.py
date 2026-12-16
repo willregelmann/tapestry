@@ -3,16 +3,14 @@
     python -m bench.gate.lme_conflicts OUT_DIR --n 25 --seed 20261019 --key-file KEY [--offset N]
     python -m bench.gate.lme_conflicts OUT_DIR --n 25 --seed 20261019 --dry-run
 
-This runs the production path, not a copy of it: each question gets a Mind, its user turns are
-remembered in date order as lasting memories (filed in the shared place only, because the job
-doesn't compare turns filed under `session.*`), and after each session's turns `jobs.judge_pending`
-runs with `tapestry.judge.JevJudge`, the same prompt (`conflicts_v1`) and categories the job uses.
+Each question gets a Mind, its user turns are remembered in date order as lasting memories, and after
+each session's turns `compare_new` runs with `bench.judge.JevJudge` (prompt `conflicts_v1`).
 
 A knowledge-update question's haystack holds an old value and, later, a new one (`has_answer` marks
 both). So the dataset names the pairs that are in conflict: each old evidence turn against the newest.
 Every other pair the judge compared is unlabelled, and some of those may truly conflict:
 
-  reachable   a true pair the judge was shown at all (the job compares a memory with its 10 nearest
+  reachable   a true pair the judge was shown at all (a memory is compared with its 10 nearest
               neighbours at cosine 0.30 or better, so a true pair outside that is never judged)
   flagged     the judge's probability for a pair reached a threshold
   recall      flagged / reachable, over true pairs
@@ -20,7 +18,7 @@ Every other pair the judge compared is unlabelled, and some of those may truly c
               call them right or wrong: a sample goes to sheet.jsonl for a person to label, and until
               that is done "precision" isn't claimed
 
-Thresholds 0.5, 0.7 and 0.9 are all reported. 0.7 is what the job uses (`judge.CONFLICT_P`).
+Thresholds 0.5, 0.7 and 0.9 are all reported. 0.7 is the cut-off for calling a pair a conflict (`judge.CONFLICT_P`).
 Nothing here is a pass or a fail: it says how often the true pair is found and how much else is flagged.
 """
 
@@ -33,18 +31,21 @@ import random
 import tempfile
 from pathlib import Path
 
+import numpy as np
+
+from bench import judge as judges
 from bench.gate.lme_corpus import PLACE
 from bench.gate.lme_update import MAX_SPEND_USD, SHEET, eligible, sample, turns
 from bench.longmemeval import DEFAULT_PATH
-from tapestry import jobs
-from tapestry import judge as judges
+from tapestry import recall
 from tapestry.mind import Mind
 
 THRESHOLDS = (0.5, 0.7, 0.9)
+K, FLOOR = 10, 0.30
 
 
 class Measured(judges.JevJudge):
-    """The production judge, with the probabilities it was given kept, answers cached by request so
+    """The judge, with the probabilities it was given kept, answers cached by request so
     no paid call is repeated, and a spend cap. `calls` counts requests that were actually sent."""
 
     def __init__(self, key_file: Path, cache: Path, cap_usd: float = MAX_SPEND_USD, send=None) -> None:
@@ -94,6 +95,22 @@ class Counting(judges.JevJudge):
         return {mid: "no conflict" for mid, _ in others}
 
 
+def compare_new(mind: Mind, judge, done: set[int], asked: set[frozenset]) -> None:
+    """Have the judge compare each memory not in `done` with the ones nearest it, each pair once."""
+    rows = {i: (text, emb, tag) for i, text, emb, tag in mind.db.execute(
+        "SELECT id, content, embedding, embedding_model FROM memories ORDER BY id")}
+    for mid in [i for i in rows if i not in done]:
+        others = [i for i in rows if i != mid and frozenset((mid, i)) not in asked]
+        if others:
+            M = recall.vectors(mind, [rows[i][1:] for i in (mid, *others)])
+            cos = M[1:] @ M[0]
+            near = [others[i] for i in np.argsort(-cos) if cos[i] >= FLOOR][:K]
+            if near:
+                judge.conflicts(rows[mid][0], [(i, rows[i][0]) for i in near])
+                asked.update(frozenset((mid, i)) for i in near)
+        done.add(mid)
+
+
 def run_question(item: dict, encode, model_tag: str, judge, tmp: Path) -> dict:
     ts = turns(item)
     ev = [t for t in ts if t["evidence"]]
@@ -104,15 +121,16 @@ def run_question(item: dict, encode, model_tag: str, judge, tmp: Path) -> dict:
     held: dict[int, dict] = {}
     by_text: dict[str, list[int]] = {}
     pairs, used = [], set()
+    done, asked = set(), set()
     try:
         sessions = list(dict.fromkeys(t["sid"] for t in ts))
-        for sid in sessions:                  # a batch per session, as the job runs after a session ends
+        for sid in sessions:                  # a batch per session
             for t in (t for t in ts if t["sid"] == sid):
                 mid = mind.remember(t["text"], source="user", at=t["at"], key=t["key"], topics=[PLACE])
                 held[mid] = t
                 by_text.setdefault(t["text"], []).append(mid)
             judge.log.clear()
-            jobs.judge_pending(mind, judge, limit=len(ts) + 1)
+            compare_new(mind, judge, done, asked)
             for entry in judge.log:
                 mid = next(m for m in by_text[entry["statement"]] if m not in used)
                 used.add(mid)

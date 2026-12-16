@@ -441,49 +441,6 @@ class Mind:
         memory.scrub(self)
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
-    # -- judging ------------------------------------------------------------
-
-    def to_judge(self, limit: int = 50) -> list[int]:
-        """Current memories no model has compared with their neighbours yet, oldest first."""
-        return [r[0] for r in self.db.execute(
-            f"SELECT m.id FROM memories m WHERE {CURRENT}"
-            " AND m.id NOT IN (SELECT memory_id FROM judged) ORDER BY m.id LIMIT ?", (limit,))]
-
-    def neighbours(self, memory_id: int, *, prompt: str, k: int = 10,
-                   min_cosine: float = 0.30) -> list[tuple[int, str]]:
-        """The current memories nearest this one that haven't been compared with it yet, as (id, content)."""
-        mine = self.db.execute("SELECT embedding, embedding_model FROM memories WHERE id=?",
-                               (memory_id,)).fetchone()
-        if mine is None:
-            raise KeyError(f"no memory {memory_id}")
-        done = evidence.compared(self, memory_id, prompt) | {memory_id}
-        rows = [r for r in self.db.execute(
-            f"SELECT m.id, m.content, m.embedding, m.embedding_model FROM memories m WHERE {CURRENT}") if r[0] not in done]
-        M = recall.vectors(self, [mine, *((r[2], r[3]) for r in rows)])
-        cos = M[1:] @ M[0]
-        best = [i for i in np.argsort(-cos) if cos[i] >= min_cosine][:k]
-        return [(rows[i][0], rows[i][1]) for i in best]
-
-    def record_judgments(self, memory_id: int, *, prompt: str, model: str,
-                         categories: dict[int, str], at: float | None = None) -> None:
-        """Keep what a model said about this memory and each neighbour, and mark the memory done.
-
-        A conflict is evidence against both memories, from the other one's source, naming the model
-        and the prompt: neither is superseded, because which one is right takes more than the
-        model's say-so. Both stay current, and recall shows them together."""
-        with self.transaction():
-            evidence.judge(self, memory_id, prompt=prompt, model=model, categories=categories,
-                           at=time.time() if at is None else at)
-
-    def conflicts(self, memory_id: int) -> list[int]:
-        """The memories found in conflict with this one, which are still current.
-
-        A model's conflict judgment no longer counts (belief.JUDGED_CONFLICT), and it is the
-        only way a conflict is found, so for now this is always empty."""
-        if belief.JUDGED_CONFLICT:
-            return []
-        return [m for m in evidence.in_conflict(self, memory_id) if memory.exists(self, m) and self.current(m)]
-
     def superseded_by(self, memory_id: int) -> int | None:
         """The memory that replaced this one, or None if it is current. KeyError if unknown."""
         return memory.superseded_by(self, memory_id)

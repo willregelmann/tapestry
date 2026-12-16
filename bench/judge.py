@@ -1,13 +1,11 @@
-"""A model's judgment about memories, kept apart from the memories it judges.
+"""A model's judgment about memories, for the benchmarks to measure.
 
-docs/primitives/MEMORY.md: whether something new confirms, contradicts or replaces a memory
-takes judgment, and the model only proposes. A judge here answers one question about a pair,
-in coarse categories, and never sees more of a mind than the pair needs
-(docs/primitives/MIND.md). What to do with the answer is the mind's business.
+A judge answers one question about a pair, in coarse categories, and never sees more of a mind
+than the pair needs (docs/primitives/MIND.md).
 
 Two judges: Jev, through the Vercel AI Gateway, restricted to TypeSafe on every request, and
 Claude (tapestry.claude). No zero-data-retention flag is sent to Jev, because the gateway refuses
-it on the plan the key is on. Only the benchmarks ask them: the background job judges nothing.
+it on the plan the key is on.
 """
 
 from __future__ import annotations

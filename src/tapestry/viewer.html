@@ -8,7 +8,7 @@
 <title>Tapestry viewer</title>
 <style>
 /* Colour means a topic and nothing else: the page around the web is ink on grey, so the only hues
-   on screen are the topics' (and red, for a conflict or forgetting). The eight topic hues, in this
+   on screen are the topics' (and red, for forgetting). The eight topic hues, in this
    order, pass the dataviz palette checks on --bg in both schemes. */
 :root {
   color-scheme: light dark;
@@ -183,7 +183,6 @@ td.id, td.when { color: var(--muted); white-space: nowrap; font-variant-numeric:
 .content-big { font-family: var(--serif); font-size: 17px; line-height: 1.5; margin: 8px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status { font-size: 12.5px; padding: 7px 10px; border-radius: 7px; margin: 8px 0; }
 .status.old { background: var(--bg); border: 1px dashed var(--faint); color: var(--muted); }
-.status.conflict { background: var(--warn-bg); color: var(--warn-ink); }
 .facts { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 6px 12px; font-size: 13px; margin: 12px 0 4px; }
 .facts > dt { color: var(--muted); }
 .facts > dd { margin: 0; }
@@ -576,7 +575,6 @@ const graph = (() => {
     extra = [];
     for (const m of memories) {
       if (m.superseded_by && byId.has(m.superseded_by)) extra.push({ s: byId.get(m.id), t: byId.get(m.superseded_by), kind: "super" });
-      for (const c of m.conflicts || []) if (c > m.id && byId.has(c)) extra.push({ s: byId.get(m.id), t: byId.get(c), kind: "conflict" });
     }
     for (const n of nodes) n.degree = 0;
     for (const e of [...edges, ...extra]) { e.s.degree++; e.t.degree++; }
@@ -697,9 +695,9 @@ const graph = (() => {
     }
     for (const e of extra) {
       const [ax, ay] = toScreen(e.s), [bx, by] = toScreen(e.t);
-      ctx.setLineDash(e.kind === "super" ? [4, 4] : []);
-      ctx.strokeStyle = e.kind === "conflict" ? css("--bad") : `rgba(${edgeRGB},.55)`; ctx.lineWidth = 1.4;
-      arrow(ax, ay, bx, by, e.t.r * view.k, e.kind === "super");
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = `rgba(${edgeRGB},.55)`; ctx.lineWidth = 1.4;
+      arrow(ax, ay, bx, by, e.t.r * view.k);
       ctx.setLineDash([]);
     }
     for (const n of nodes) {
@@ -724,11 +722,11 @@ const graph = (() => {
     ctx.beginPath(); ctx.moveTo(ax + ux * ra, ay + uy * ra); ctx.lineTo(bx - ux * rb, by - uy * rb); ctx.stroke();
   }
 
-  function arrow(ax, ay, bx, by, rt, head) {
+  function arrow(ax, ay, bx, by, rt) {
     const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
     const ex = bx - ux * (rt + 2), ey = by - uy * (rt + 2);
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke();
-    if (!head || d < 18) return;
+    if (d < 18) return;
     const s = 4 + ctx.lineWidth;
     ctx.beginPath(); ctx.moveTo(ex, ey);
     ctx.lineTo(ex - ux * s - uy * s * 0.6, ey - uy * s + ux * s * 0.6);
@@ -791,7 +789,7 @@ function legend() {
     .map((t) => h("div", { class: "row" }, h("span", { class: "dot", style: `background:${topicColor(t.name)}` }), t.name));
   fill($("#legend"), ...topicRows,
     h("div", { style: "margin-top:4px" }, "Fainter: less believed. Dashed ring: superseded."),
-    h("div", {}, "Line: an association, thicker when stronger. Red line: a conflict."),
+    h("div", {}, "Line: an association, thicker when stronger."),
     state.lit.size ? h("div", { style: "margin-top:4px" }, "Recall: thick grey ring, a highlight; thin ring, another match; dotted ring, brought to mind by an association.") : null);
 }
 
@@ -807,8 +805,7 @@ function renderList() {
       onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(m.id); } } },
     h("td", { class: "id" }, `#${m.id}`),
     h("td", {}, h("div", { class: "content" }, m.content), m.superseded_by ? h("div", { class: "hint" }, `superseded by #${m.superseded_by}`) : null,
-      m.withdrawn ? h("div", { class: "hint" }, "withdrawn: no source says it any more") : null,
-      m.conflicts && m.conflicts.length ? h("div", { class: "hint err" }, `conflicts with ${m.conflicts.map((c) => "#" + c).join(", ")}`) : null),
+      m.withdrawn ? h("div", { class: "hint" }, "withdrawn: no source says it any more") : null),
     h("td", {}, chips(m.topics)), h("td", {}, beliefEl(m.belief)),
     h("td", { class: "when", title: m.surfaced_last ? `last ${m.surfaced_last}` : "never brought to an agent" }, m.surfaced.toLocaleString()),
     h("td", { class: "when" }, m.learned))));
@@ -846,7 +843,6 @@ async function select(id) {
     state.canChange ? memoryActs(m) : null,
     m.superseded_by ? h("div", { class: "status old" }, "Superseded. It is kept in history and never recalled as current.") : null,
     m.withdrawn ? h("div", { class: "status old" }, "Withdrawn: no source says it any more. It is kept in history and never recalled as current.") : null,
-    m.conflicts.length ? h("div", { class: "status conflict" }, `In conflict with ${m.conflicts.map((c) => "#" + c.id).join(", ")}. Recall shows them together.`) : null,
     h("dl", { class: "facts" },
       fact("Belief", beliefEl(m.belief), m.belief ? h("div", { class: "hint", style: "margin:2px 0 0" }, m.belief.why) : null),
       fact("Learned", m.learned),
@@ -856,7 +852,6 @@ async function select(id) {
       m.knodule ? fact("Knodule", m.knodule) : null),
     ...section("Superseded by", m.superseded_by ? [ref(m.superseded_by)] : []),
     ...section("Supersedes", m.supersedes.map((x) => ref(x))),
-    ...section("Conflicts with", m.conflicts.map((x) => ref(x))),
     ...section("Associated with", m.associated.map((x) => ref(x, strength(x.strength)))),
     h("h2", {}, "Evidence"),
     ...m.evidence.map((e) => h("div", { class: "ev" }, h("span", { class: "k" }, e.kind), h("span", {}, e.source + (e.note ? `, ${e.note}` : "")),

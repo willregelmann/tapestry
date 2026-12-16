@@ -28,12 +28,11 @@ def line(r: Recalled, *, with_id: bool = True) -> str:
     b = r.belief
     belief_label = (f"belief: {b.label}, {belief.why(b, time.time())}" if b
                     else "belief: unknown")
-    conflict = f" · CONFLICTS with {', '.join(f'#{c}' for c in r.conflicts)}" if r.conflicts else ""
     # Reached through an association, not matched to the moment, and it says which memory brought it.
     match = (f"brought to mind by #{r.brought_by}" if with_id else "brought to mind by another memory") \
         if r.brought_by is not None else f"match: {r.match}"
     knodule = f" · from knodule {r.knodule}" if r.knodule else ""
-    return (f"[{ident}{topics}{match} · cos {r.cosine:.2f} · {belief_label}{conflict}{knodule}"
+    return (f"[{ident}{topics}{match} · cos {r.cosine:.2f} · {belief_label}{knodule}"
             f" · learned {learned(r.created_at)}] {r.content}")
 
 

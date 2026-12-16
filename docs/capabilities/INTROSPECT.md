@@ -1,6 +1,6 @@
 # Introspect
 
-Looks at a [mind](../primitives/MIND.md) as a whole instead of searching it: how its [memories](../primitives/MEMORY.md) are spread over [topics](../primitives/TOPIC.md), where they repeat, conflict or are doubted, and where [associations](../primitives/ASSOCIATION.md) are missing between memories that are alike. What it finds, the agent tunes with the same acts it has in any conversation.
+Looks at a [mind](../primitives/MIND.md) as a whole instead of searching it: how its [memories](../primitives/MEMORY.md) are spread over [topics](../primitives/TOPIC.md), where they repeat or are doubted, and where [associations](../primitives/ASSOCIATION.md) are missing between memories that are alike. What it finds, the agent tunes with the same acts it has in any conversation.
 
 Finding where to look takes no judgment: it is counted from what the mind holds. Deciding what a finding means, and what to do about it, takes judgment, so the agent makes that call. What it may do is fixed by what a memory and a topic are. The agent starts it and reads it through its [tools](../interfaces/TOOLS.md).
 

@@ -80,13 +80,13 @@ Frozen before any `replaces_v2` call:
 
 ## Conflicts: does the judge flag the pair a correction makes? (`bench/gate/lme_conflicts.py`)
 
-The conflict job (`tapestry judge`, `docs/capabilities/RECALL.md`: two memories that each claim to be current and conflict are shown together) asks Jev `conflicts_v1` about a lasting memory and its nearest neighbours, and flags a pair at probability 0.9 or more. Neither the wording nor the threshold has been measured. This runs the production path (`jobs.judge_pending` with `tapestry.judge.JevJudge`) over LongMemEval's 78 knowledge-update questions, whose old and new evidence turns are the pairs the dataset says are in conflict. Public data, so it needs no consent beyond the key.
+The background job used to compare memories with each other, and no longer does; this measures the judge it asked. `lme_conflicts.compare_new` asks Jev `conflicts_v1` about a lasting memory and its nearest neighbours, and flags a pair at probability 0.9 or more. Neither the wording nor the threshold has been measured. It runs `bench.judge.JevJudge` over LongMemEval's 78 knowledge-update questions, whose old and new evidence turns are the pairs the dataset says are in conflict. Public data, so it needs no consent beyond the key.
 
 Frozen before any call:
-- Seed 20261019, 25 questions from offset 0 (the same 70 eligible questions as the supersession runs, shuffled with a different seed). Turns are lasting memories filed in the shared place only; the job is run after each session's turns.
-- `conflicts_v1` and its thresholds as they are in `tapestry/judge.py`; nothing is tuned on these questions. 0.9 is the reported result; 0.5 and 0.7 are sensitivity.
+- Seed 20261019, 25 questions from offset 0 (the same 70 eligible questions as the supersession runs, shuffled with a different seed). Turns are lasting memories filed in the shared place only; the comparison is run after each session's turns.
+- `conflicts_v1` and its thresholds as they are in `bench/judge.py`; nothing is tuned on these questions. 0.9 is the reported result; 0.5 and 0.7 are sensitivity.
 - Spend is capped at $3 (resumable from the cache). `--dry-run` counts the requests first and sends none.
-- No pass or fail. The claim is recall (the true pair flagged, over true pairs the job was shown) and collateral (other pairs flagged, per question and per 100 other pairs). Precision on collateral needs a person to label `sheet.jsonl` (up to 40 flagged pairs); until then it isn't claimed.
+- No pass or fail. The claim is recall (the true pair flagged, over true pairs the judge was shown) and collateral (other pairs flagged, per question and per 100 other pairs). Precision on collateral needs a person to label `sheet.jsonl` (up to 40 flagged pairs); until then it isn't claimed.
 
 What it doesn't show:
 - Whether Jev finds conflicts in real memories, which are messier than a user saying "I now have 4 dogs".

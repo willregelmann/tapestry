@@ -242,7 +242,7 @@ SCHEMAS = [
     {"name": "tapestry_introspect",
      "description": "Look at your memory as a whole instead of searching it: topics that hold "
                     "much the same or almost nothing, memories filed apart from everything they "
-                    "resemble, memories that say the same thing, conflict or are doubted, and "
+                    "resemble, memories that say the same thing or are doubted, and "
                     "memories that are alike but were never associated. It reads every topic, "
                     "open or not, so use it only when the user asks you to look over or tidy "
                     "your memory. Counted from what is stored, with no judgment: each thing it "

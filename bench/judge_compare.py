@@ -5,7 +5,7 @@
 Pairs come from LongMemEval's knowledge-update questions, whose haystack holds an old value and, later,
 a new one (`has_answer` marks both). Each question's new evidence turn is the statement. Its candidates are every older evidence
 turn plus the nearest other user turns at cosine 0.30 or better, ten in all, which is the shape
-Mind.neighbours would hand a judge. An older evidence turn is a conflict. Any other candidate is
+bench.gate.lme_conflicts hands a judge. An older evidence turn is a conflict. Any other candidate is
 counted as no conflict, which the dataset doesn't promise: a candidate that really is a conflict
 counts against the judge, so false conflicts are an upper bound.
 
@@ -21,9 +21,9 @@ import statistics
 import time
 from pathlib import Path
 
+from bench import judge as judges
 from bench.gate.lme_update import eligible, turns
 from bench.longmemeval import DEFAULT_PATH
-from tapestry import judge as judges
 from tapestry.claude import ClaudeCode
 
 K, FLOOR = 10, 0.30
@@ -46,7 +46,7 @@ def cases(items: list[dict], encode, n: int, seed: int, exclude: set[str] = froz
         near = [i for i in order if cos[i] >= FLOOR][:K]
         reached = [i for i in olds if i in near]
         # Every old evidence turn is always a candidate, so the judge is tested on each; the rest are
-        # the nearest other turns, as Mind.neighbours would find them. How many old turns the
+        # the nearest other turns, as lme_conflicts.compare_new would find them. How many old turns the
         # neighbour rule would have reached on its own is reported separately.
         rest = [i for i in order if i not in olds and cos[i] >= FLOOR][:max(0, K - len(olds))]
         ids = olds + rest

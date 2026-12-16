@@ -54,8 +54,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import consolidate, draw as drawing, judge as judges
+from tapestry import consolidate, draw as drawing
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 

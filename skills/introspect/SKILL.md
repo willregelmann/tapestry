@@ -29,8 +29,8 @@ Look at your memory as a whole, decide what is worth fixing, fix what is safely 
 
 **2. Memories.**
 
-- *Say the same.* When one adds nothing to the other, note a single memory that says it properly and supersedes one, and tell the user the other is a candidate to forget. When they differ in a detail, they are not the same: leave them.
-- *In conflict.* When one plainly replaces the other, such as a newer value or a later decision, supersede the old one with `tapestry_note(supersedes=…)`. When you can't tell which is right, ask the user, a few at most.
+- *Say the same.* When one adds nothing to the other, note a single memory that says it properly and supersedes one, and tell the user the other is a candidate to forget. When they differ in a detail and both hold, they are not the same: leave them.
+- *In conflict.* Nothing lists these, so watch for them among the memories that say nearly the same. When one plainly replaces the other, such as a newer value or a later decision, supersede the old one with `tapestry_note(supersedes=…)`. When you can't tell which is right, ask the user, a few at most.
 - *Doubtful.* Mostly old accounts of what was happening at the time. They are candidates to forget, never to rewrite.
 - *Long.* A memory that states several things matches loosely and repeats others. Leave it unless it is causing one of the problems above.
 

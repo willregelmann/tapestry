@@ -90,7 +90,7 @@ class Viewer:
             ids = {m["id"] for m in shown}
             out, links, elsewhere = [], [], set()
             for m in shown:
-                out.append({**self._labelled(m, now), "conflicts": self.mind.conflicts(m["id"])})
+                out.append(self._labelled(m, now))
                 for other, s in self.mind.associations(m["id"], now).items():
                     if other not in ids:
                         elsewhere.add(other)
@@ -121,7 +121,6 @@ class Viewer:
                                  for e in self.mind.evidence(memory_id)],
                     "supersedes": [self._brief(i, now) for i in self.mind.supersedes(memory_id)],
                     "superseded_by": self._brief(m["superseded_by"], now) if m["superseded_by"] else None,
-                    "conflicts": [self._brief(i, now) for i in self.mind.conflicts(memory_id)],
                     "associated": self._led(self.mind.associations(memory_id, now), now),
                     "came_from": [{"source": w["source"], "text": w["text"], "when": render.learned(w["ts"])}
                                   for w in episode.words_of(self.mind, memory_id)]}
@@ -169,8 +168,7 @@ class Viewer:
         return {"id": r.id, "content": r.content, "topics": list(r.topics) or [GENERAL],
                 "match": None if r.brought_by is not None else r.match,
                 "brought_by": r.brought_by, "cosine": round(r.cosine, 3), "learned": render.learned(r.created_at),
-                "belief": _belief(r.belief, time.time()), "conflicts": list(r.conflicts),
-                "line": render.line(r)}
+                "belief": _belief(r.belief, time.time()), "line": render.line(r)}
 
 
 def _belief(b: belief.Belief | None, now: float) -> dict | None:

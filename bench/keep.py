@@ -22,8 +22,8 @@ import sys
 import time
 from pathlib import Path
 
+from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import judge as judges
 
 RESULTS = Path(__file__).resolve().parent / "results.jsonl"
 

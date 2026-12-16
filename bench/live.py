@@ -32,8 +32,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import judge as judges
 from tapestry import sample
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind

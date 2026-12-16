@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import time
 
 import numpy as np
 import pytest
@@ -104,6 +105,35 @@ def test_forgetting_leaves_nothing_that_says_what_the_memory_held(mind):
         assert mind.db.execute(f"SELECT count(*) FROM {table} WHERE {col}=?", (gone,)).fetchone()[0] == 0
     assert mind.recall("Sam bees Vermont", topics=["bees"])[0].id == keep   # the rest is untouched
     assert len(mind.evidence(keep)) == 2                                     # observe + file
+
+
+def _found_in_conflict(mind, a, b):
+    """Two memories as a mind holds them that a model once found in conflict."""
+    with mind.transaction():
+        mind.db.execute("INSERT INTO judgments VALUES (?,?,'conflicts_v1','m','conflict',1)", (a, b))
+        mind.db.execute("INSERT INTO judged VALUES (?,'conflicts_v1',1)", (a,))
+        mind.db.executemany("INSERT INTO evidence(memory_id, kind, source, trigger, reasoner, note, ts)"
+                            " VALUES (?,'contradict','user','judge:conflicts_v1','m',?,?)",
+                            [(x, f"conflicts with #{y}", time.time()) for x, y in ((a, b), (b, a))])
+
+
+def test_a_conflict_a_model_once_found_stays_on_record_and_never_moves_belief(mind):
+    # docs/primitives/MEMORY.md: how much a kind of evidence is trusted changes readings, never the evidence.
+    pink, blue = (mind.remember(f"Sam's favorite color is {c}.", source="user") for c in ("pink", "blue"))
+    now = time.time() + 60
+    before = mind.belief(pink, now)
+    _found_in_conflict(mind, pink, blue)
+    assert mind.belief(pink, now) == before
+    assert "contradict" in {e["kind"] for e in mind.evidence(pink)}
+    assert {h.id for h in mind.recall("Sam's favorite color")} == {pink, blue}
+
+
+def test_forgetting_a_memory_takes_a_conflict_a_model_once_found_with_it(mind):
+    pink, blue = (mind.remember(f"Sam's favorite color is {c}.", source="user") for c in ("pink", "blue"))
+    _found_in_conflict(mind, pink, blue)
+    mind.forget(blue)
+    assert "contradict" not in {e["kind"] for e in mind.evidence(pink)}
+    assert mind.db.execute("SELECT count(*) FROM judgments").fetchone()[0] == 0
 
 
 def test_forgetting_a_memory_removes_the_words_it_came_from_out_of_every_episode(mind):
