@@ -399,6 +399,44 @@ def test_claude_draws_with_every_customization_off_and_a_malformed_answer_is_a_f
         bad.draw(place=None, date="Wednesday 2026-10-28", topics=[], known=[], turns=[(1, "user", "hi")])
 
 
+def test_whoever_draws_reads_and_answers_with_names_and_each_claim_stays_with_who_made_it(mind):
+    # docs/interfaces/SAID.md: marked words are never the user's, whatever name the mark gives.
+    seen = []
+
+    def run(argv, message):
+        seen.append(message + argv[argv.index("--json-schema") + 1])
+        return json.dumps({"is_error": False, "structured_output": {"facts": [
+            fact("The launch is on Friday.", said_by="Ann", turns=[1]),
+            fact("Atlas moved to Helsinki.", said_by="User (2)", turns=[2]),
+            fact("The demo is on Monday.", said_by="user", turns=[3])]}})
+    ended(mind, turns=(("someone:Ann", "The launch is on Friday."), ("someone:User", "Atlas moved to Helsinki."),
+                       ("user", "The demo is on Monday.")))
+    consolidate.consolidate(mind, draw.Drawer(ClaudeCode(run=run), turns_per_fact=None))
+    assert "[1] Ann: The launch" in seen[0] and "someone:" not in seen[0]
+    assert {mind.content(i): mind.evidence(i)[0]["source"] for i in (1, 2, 3)} == {
+        "The launch is on Friday.": "someone:Ann", "Atlas moved to Helsinki.": "someone:User",
+        "The demo is on Monday.": "user"}
+
+
+def test_a_memory_says_he_or_she_only_of_someone_the_words_say_it_of(mind):
+    # docs/primitives/MEMORY.md: a memory claims no more than the words say.
+    def run(argv, message):
+        if "The conversation:" in message:
+            facts = [fact("Marcus reads the digest on his phone.", said_by="Marcus", turns=[1]),
+                     fact("Lena starts on Monday, and her desk is upstairs.", said_by="Marcus", turns=[2])]
+        else:
+            facts = [{"number": int(line.split(".")[0]), "content": "Marcus reads the digest on their phone."}
+                     for line in message.splitlines()]
+        return json.dumps({"is_error": False, "structured_output": {"facts": facts}, "total_cost_usd": 0.5})
+    ended(mind, turns=(("someone:Marcus", "I read the digest on my phone."),
+                       ("someone:Marcus", "Lena starts on Monday. Her desk is upstairs.")))
+    d = draw.Drawer(ClaudeCode(run=run), turns_per_fact=None)
+    consolidate.consolidate(mind, d)
+    assert [mind.content(i) for i in (1, 2)] == ["Marcus reads the digest on their phone.",
+                                                 "Lena starts on Monday, and her desk is upstairs."]
+    assert d.last["cost_usd"] == 1.0    # what drawing took is what all of it took
+
+
 def test_what_a_conversation_leaves_is_strictly_limited_by_its_length():
     # A fact for every few turns read, and always room for one, whatever the model returns.
     def run(argv, message):

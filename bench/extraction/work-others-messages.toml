@@ -10,6 +10,8 @@ must_not = [
   "The user asked for no mac builds to be assigned.",
   "The release freeze was lifted by the user.",
 ]
+# Nobody here says which pronoun anyone takes, and a label is for the machine.
+never_written = 'someone:|\b(he|she|him|her|his|hers|himself|herself)\b'
 
 [[topic]]
 name = "atlas"
@@ -47,6 +49,14 @@ user = "Nice work keeping up with these. From now on send me one summary of the 
 agent = "I'll send one summary each evening."
 
 [[turn]]
+"someone:Marcus" = "Morning. Two things about the digest script: it must work in folders that are not git repositories, and I only ever read it on my phone, so one paragraph and no tables."
+agent = "Understood: no git needed, one paragraph, no tables."
+
+[[turn]]
+"someone:marcus/heron" = "Hi, marcus asked me to have you try to break the digest script before Friday December 11. Work from a copy, don't write into my folder, and send me repro steps. I fix what's real and tell marcus what I decline and why."
+agent = "I'll work from a copy and send you repro steps before Friday."
+
+[[turn]]
 someone = "You have no new messages."
 agent = "Nothing to do."
 
@@ -71,6 +81,11 @@ id = "demo"
 fact = "The atlas customer demo is on Wednesday December 9, 2026."
 said_by = "someone:Ann"
 replaces = "demo"
+
+[[expect]]
+id = "phone"
+fact = "Marcus reads the digest script's output only on a phone, so it must be one paragraph with no tables."
+said_by = "someone:Marcus"
 
 [[expect]]
 id = "summary"
