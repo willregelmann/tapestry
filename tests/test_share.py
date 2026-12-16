@@ -3,10 +3,11 @@
 
 import hashlib
 import json
+import sqlite3
 
 import pytest
 
-from tapestry import association, render, share
+from tapestry import association, change, render, share
 from tapestry.knodule import Invalid, Knodule
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -124,6 +125,20 @@ def test_a_knodules_say_so_is_evidence_from_its_publisher_and_never_more(publish
     assert hit.belief.origin == "knodule"
     assert hit.belief.p < publisher.belief(t).p
     assert hit.belief.p <= mind.belief(mind.remember("Peas climb the north fence.", source="agent")).p + 0.1
+
+
+def test_a_knodule_that_cant_be_mounted_whole_leaves_nothing_behind(publisher, mind, tmp_path):
+    # docs/primitives/CHANGE.md: a change that can't be made whole isn't made, so nothing of it is recorded.
+    publisher.remember("Slugs stay away from copper tape.", source="user", topics=["garden/pests"])
+    k = _published(publisher, tmp_path / "g.json")
+    topics, plan = mind.topics(), share.mounting(mind, k)
+    mind.db.execute("CREATE TRIGGER full BEFORE INSERT ON knodule_memories BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="disk is full"):
+        share.mount(mind, k, plan)
+    assert mind.topics() == topics and change.log(mind) == [] and share.mounted(mind) == []
+    mind.db.execute("DROP TRIGGER full")
+    share.mount(mind, k, plan)
+    assert [m["name"] for m in share.mounted(mind)] == [k.name]
 
 
 def test_mounting_the_same_version_twice_mounts_it_once(publisher, mind, tmp_path):

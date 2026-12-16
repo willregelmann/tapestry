@@ -83,14 +83,14 @@ class RecallFailed(RuntimeError):
 @dataclass(frozen=True)
 class Forgotten:
     ids: list[int]        # the memory forgotten
-    restored: list[int] = field(default_factory=list)  # superseded by a forgotten memory, current again
+    restored: list[int] = field(default_factory=list)  # what would be, or is, current again
 
 
 @dataclass(frozen=True)
 class Redrawn:
     episodes: list[str]   # the conversations to draw again
     taken: list[int]      # the memories drawn from them, which go
-    restored: list[int] = field(default_factory=list)  # superseded by one of those or withdrawn by them, current again
+    restored: list[int] = field(default_factory=list)  # what would be, or is, current again
     confirmations: int = 0  # times drawing them confirmed a memory drawn or noted elsewhere
 
 
@@ -320,9 +320,8 @@ class Mind:
     def file(self, memory_id: int, topic: str, *, source: str,
              at: float | None = None) -> None:
         """Add a memory to a topic, recorded as evidence."""
-        tid = self.topic(topic)
         with self.transaction():
-            topic_.file(self, memory_id, tid, source=source, at=time.time() if at is None else at)
+            topic_.file(self, memory_id, self.topic(topic), source=source, at=time.time() if at is None else at)
 
     def unfile(self, memory_id: int, topic: str, *, source: str) -> None:
         """Take a memory out of a topic, recorded as evidence."""
@@ -360,21 +359,18 @@ class Mind:
         """
         names = sorted({topic_name(t) for t in topics})
         memory.check(content, volatility)
-        if source not in evidence.SOURCES:
-            raise ValueError(f"unknown source {source!r}; expected one of {evidence.SOURCES}")
         at = time.time() if at is None else at
         key = key or hashlib.sha256(f"{','.join(names)}\0{content}\0{at}".encode()).hexdigest()
         existing = memory.known(self, key)
         if existing is not None:
             return existing
         vector = self._encode([content])[0]
-        topic_ids = [self.topic(n) for n in names]
         with self.transaction():
             mid = memory.add(self, content, key=key, at=at, vector=vector, volatility=volatility)
             evidence.add(self, mid, "observe", source, episode=episode, ts=at, reasoner=reasoner, note=cites,
                          trigger=says_as)
-            for tid in topic_ids:
-                topic_.file(self, mid, tid, source=source, at=at, episode=episode)
+            for name in names:
+                topic_.file(self, mid, self.topic(name), source=source, at=at, episode=episode)
             links = dict.fromkeys(associate)
             for other in links:
                 if not memory.exists(self, other):
@@ -458,14 +454,14 @@ class Mind:
         """What forgetting this memory would take, without taking it."""
         if not memory.exists(self, memory_id):
             raise KeyError(f"no memory {memory_id}")
-        return Forgotten(ids=[memory_id], restored=memory.replaced_by(self, [memory_id]))
+        return Forgotten(ids=[memory_id], restored=memory.current_without(self, [memory_id]))
 
     def forget(self, memory_id: int) -> Forgotten:
         """Forget a memory completely, on its owner's request (docs/primitives/MEMORY.md).
 
         Its evidence, associations, topic filings, index entries and the turns it was drawn
-        from go with it. A memory it had superseded is current again, since the correction
-        no longer exists.
+        from go with it. A memory it had superseded passes to whatever superseded it in turn, and
+        is current again when nothing did.
         """
         plan = self.forgetting(memory_id)
         with self.transaction():
@@ -483,9 +479,7 @@ class Mind:
         for e in eps:
             episode_.can_be_drawn_again(self, e)
         taken = evidence.drawn_in(self, eps)
-        restored = memory.replaced_by(self, taken) + [
-            m for m in evidence.withdrawn_in(self, eps) if memory.superseded_by(self, m) is None]
-        return Redrawn(eps, taken, [r for r in restored if r not in taken],
+        return Redrawn(eps, taken, memory.current_without(self, taken, withdrawn=evidence.withdrawn_in(self, eps)),
                        evidence.confirmed_in(self, eps, besides=taken))
 
     def redraw(self, episodes: Iterable[str]) -> Redrawn:
@@ -493,9 +487,9 @@ class Mind:
         to be drawn again as if they never had been (docs/primitives/MEMORY.md, EPISODE.md).
 
         The memories drawn from them go, with everything forgetting takes but their words; a
-        memory one of them superseded is current again; and drawing's confirmations of other
-        memories go too. Their turns stay, and nothing is remembered as forgotten, so drawing
-        them again can give the same facts back."""
+        memory one of them superseded passes to whatever superseded that one, or is current again;
+        and drawing's confirmations of other memories go too. Their turns stay, and nothing is
+        remembered as forgotten, so drawing them again can give the same facts back."""
         plan = self.redrawing(episodes)
         with self.transaction():
             withdrawn = evidence.withdrawn_in(self, plan.episodes)
@@ -509,9 +503,10 @@ class Mind:
     def let_go(self, gone: list[int], *, words: bool) -> None:
         """Take memories out with everything that hangs off them, inside the caller's transaction,
         after which the caller scrubs. With `words`, the turns they were drawn from go too and they
-        are remembered as forgotten. What they had replaced is current again."""
+        are remembered as forgotten. What they had replaced passes to what replaced them."""
         if not gone:
             return
+        memory.hand_on(self, gone)
         evidence.forget(self, gone)
         association.forget(self, gone)
         topic_.forget(self, gone)

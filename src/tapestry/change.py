@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 # Kept out of the mind's own schema, so a mind nothing has been changed in is still one the
 # viewer can read without changing it.
-_TABLES = """
+_TABLES = ("""
 CREATE TABLE IF NOT EXISTS changes (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     at      REAL NOT NULL,
@@ -37,15 +37,14 @@ CREATE TABLE IF NOT EXISTS changes (
     reason  TEXT NOT NULL DEFAULT '',
     detail  TEXT NOT NULL,                      -- what was there before and after, by number
     undoes  INTEGER REFERENCES changes(id)
-);
+)""", """
 CREATE TABLE IF NOT EXISTS change_memories (
     change_id INTEGER NOT NULL REFERENCES changes(id),
     memory_id INTEGER NOT NULL,
     PRIMARY KEY (change_id, memory_id)
-);
+)""", """
 CREATE TRIGGER IF NOT EXISTS changes_no_edit BEFORE UPDATE OF id, at, session, by, act, detail, undoes ON changes
-BEGIN SELECT RAISE(ABORT, 'a change is never rewritten; undo it'); END;
-"""
+BEGIN SELECT RAISE(ABORT, 'a change is never rewritten; undo it'); END""")
 
 
 class Stale(RuntimeError):
@@ -71,7 +70,9 @@ def _apply(mind: "Mind", act: str, d: dict, by: str, now: float) -> list[int]:
             raise Stale(f"the topic {d['name']!r} has been {'described again' if tid is not None else 'removed'} since"
                         if d["from"] is not None else f"a topic {d['name']!r} exists already")
         if d["from"] is None:
-            d["topic"] = topic_.create(mind, d["name"], d["to"], again=d.get("topic"))
+            if d["topic"] is not None and (now_there := topic_.at(mind, d["topic"])):
+                raise Stale(f"{now_there[0]!r} has the number the topic {d['name']!r} had")
+            d["topic"] = topic_.create(mind, d["name"], d["to"], again=d["topic"])
         elif d["to"] is None:
             if (topic_.filed(mind, tid) or working.kept_in(mind, tid)
                     or any(within(n, d["name"]) for n in topic_.ids(mind) if n != d["name"])):
@@ -152,10 +153,10 @@ def _make(mind: "Mind", act: str, d: dict, *, reason: str, session: str | None, 
 def _made(mind: "Mind", steps: list[tuple[str, dict]], *, reason: str, session: str | None, by: str,
           now: float | None) -> list[dict]:
     now = time.time() if now is None else now
-    # The tables are made outside the transaction: a script would end one that is open.
-    if not _exists(mind):
-        mind.db.executescript(_TABLES)
     with mind.transaction():
+        # One by one: a script would end the transaction.
+        for table in _TABLES:
+            mind.db.execute(table)
         return [_make(mind, act, d, reason=reason, session=session, by=by, undoes=None, now=now)
                 for act, d in steps]
 

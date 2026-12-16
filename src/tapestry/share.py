@@ -187,22 +187,22 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
     if plan.nothing:
         return plan
     now = time.time() if now is None else now
-    # The topic it sits in and those under it, as changes, so the user can see where it went.
-    for t in sorted(k.topics, key=lambda t: t["name"].count("/") if t["name"] else -1):
-        full = plan.topic if not t["name"] else f"{plan.topic}/{t['name']}"
-        if topic_.id_of(mind, full) is None:
-            change.describe(mind, full, t["description"] or f"From the knodule {k.name}.",
-                            reason=f"mounting the knodule {k.name}", session=session, by=by, now=now)
-    if topic_.id_of(mind, plan.topic) is None:
-        change.describe(mind, plan.topic, k.description, reason=f"mounting the knodule {k.name}",
-                        session=session, by=by, now=now)
     vectors = []
     for i in range(0, len(plan.new), _BATCH):
         vectors.extend(mind._encode([m["content"] for m in plan.new[i:i + _BATCH]]))
     said = f"knodule:{k.name}@{k.version}"
     note = f"{k.name} v{k.version}, published by {k.publisher} (as the knodule says)"
-    tids = topic_.ids(mind)
     with mind.transaction():
+        # The topic it sits in and those under it, as changes, so the user can see where it went.
+        for t in sorted(k.topics, key=lambda t: t["name"].count("/") if t["name"] else -1):
+            full = plan.topic if not t["name"] else f"{plan.topic}/{t['name']}"
+            if topic_.id_of(mind, full) is None:
+                change.describe(mind, full, t["description"] or f"From the knodule {k.name}.",
+                                reason=f"mounting the knodule {k.name}", session=session, by=by, now=now)
+        if topic_.id_of(mind, plan.topic) is None:
+            change.describe(mind, plan.topic, k.description, reason=f"mounting the knodule {k.name}",
+                            session=session, by=by, now=now)
+        tids = topic_.ids(mind)
         knodule.put(mind, k, tids[plan.topic], now)
         ids = knodule.given(mind, k.name)
         for m, vector in zip(plan.new, vectors):

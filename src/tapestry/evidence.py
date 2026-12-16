@@ -90,6 +90,14 @@ def superseded(mind: "Mind", old: int, new: int, source: str, *, ts: float, epis
     add(mind, old, "supersede", source, episode=episode, ts=ts, note=_superseded_by(new))
 
 
+def superseded_like(mind: "Mind", memory_id: int, like: int, new: int) -> None:
+    """`new` superseded this memory too, as it did `like`: on the same word, at the same moment."""
+    mind.db.execute(
+        "INSERT INTO evidence(memory_id, kind, source, reliability, strength, episode, trigger, reasoner, note, ts, via)"
+        " SELECT ?, kind, source, reliability, strength, episode, trigger, reasoner, note, ts, via FROM evidence"
+        " WHERE memory_id=? AND kind='supersede' AND note=?", (memory_id, like, _superseded_by(new)))
+
+
 def _superseded_by(memory_id: int) -> str:
     return f"superseded by {memory_id}"
 
