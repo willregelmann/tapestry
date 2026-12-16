@@ -23,7 +23,7 @@ stateDiagram-v2
 - **A key names one agent, one machine and one mind.** It never lists, reads or writes any other mind, even one owned by the same account.
 - A session attaches only to a mind its agent holds a key to on that machine.
 - A key exists only once the owner approves it, for a mind they choose as they approve. The approval shows the agent and the machine the request names, and the person says whichever it leaves out, so two keys can always be told apart.
-- **The host holds a key, never the model.** An agent acts through its key but can never read it out or pass it on. The owner approving it never sees it, and Tapestry keeps only what it needs to recognise it.
+- **The host holds a key, and Tapestry never shows it.** It's in no conversation, no tool's answer and no page, so neither the agent nor the owner approving it is given it, and Tapestry keeps only what it needs to recognise it. A host with Tapestry's own adapter keeps it among the files of the operating-system user it runs as, so an agent that can read those files can read its key.
 - A key lasts until the owner revokes it. An agent running when nobody is there never needs the owner to approve it again.
 - A key reaches its mind either to read only, or to read and write. A session on a read-only key is told that nothing it says will be remembered. It's never shown as remembering when it isn't.
 - **Every entry a session writes names the key it attached through**, so which agent wrote it, and from where, is always known, and everything a key wrote can always be found.

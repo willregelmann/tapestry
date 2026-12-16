@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -108,14 +109,18 @@ def test_after_a_plugin_update_the_old_runtime_keeps_serving_while_the_new_one_i
     assert plugin.started() == 1
 
 
-def test_a_change_to_the_source_is_a_change_to_what_the_runtime_is_built_from(tmp_path, plugin):
+BUILT_FROM = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools"]["packages"]["find"]["where"]
+
+
+@pytest.mark.parametrize("folder", BUILT_FROM)
+def test_a_change_to_the_source_is_a_change_to_what_the_runtime_is_built_from(tmp_path, plugin, folder):
     root = tmp_path / "root"
-    (root / "src").mkdir(parents=True)
+    (root / folder).mkdir(parents=True)
     (root / "pyproject.toml").write_text("[project]\nname='t'\n")
-    (root / "src" / "a.py").write_text("x = 1\n")
+    (root / folder / "a.py").write_text("x = 1\n")
     env = {"extra_env": {"CLAUDE_PLUGIN_ROOT": str(root)}}
     before = plugin.run("source-hash", **env).stdout
-    (root / "src" / "a.py").write_text("x = 2\n")
+    (root / folder / "a.py").write_text("x = 2\n")
     assert plugin.run("source-hash", **env).stdout != before
 
 
@@ -139,6 +144,14 @@ def test_a_development_checkouts_interpreter_skips_the_build(plugin, tmp_path):
 def test_the_mcp_server_without_a_runtime_says_why_it_cannot_start(plugin):
     out = plugin.run("mcp")
     assert out.returncode == 1 and "setting itself up" in out.stderr
+
+
+def test_without_a_plugins_data_folder_the_runtime_is_kept_with_the_agents_mind(plugin, tmp_path):
+    env = {k: v for k, v in plugin.env.items() if k not in ("CLAUDE_PLUGIN_DATA", "TAPESTRY_HOME", "CLAUDE_CONFIG_DIR")}
+    for agent, kept in (({}, tmp_path), ({"CLAUDE_CONFIG_DIR": str(tmp_path / "ash")}, tmp_path / "ash")):
+        out = subprocess.run([str(LAUNCHER), "mcp"], capture_output=True, text=True, timeout=30,
+                             env={**env, "HOME": str(tmp_path), **agent})
+        assert f"{kept}/.tapestry/logs/install.log" in out.stderr
 
 
 def test_an_install_that_fails_leaves_no_marker_and_frees_the_lock(plugin, tmp_path):

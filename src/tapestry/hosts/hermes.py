@@ -211,7 +211,8 @@ TOOLS = knodule_files.SCHEMAS
 
 
 def _config_home() -> Path:
-    """Where the owner's choice of model lives, the same for every host on this machine."""
+    """Where `tapestry draw-with` keeps the owner's choice of model when no Claude Code configuration
+    directory is named."""
     return Path(os.environ.get("TAPESTRY_HOME") or Path.home() / ".tapestry")
 
 

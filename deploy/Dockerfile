@@ -5,6 +5,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY src ./src
+COPY machine-signin ./machine-signin
 ENV PATH=/app/.venv/bin:$PATH
 RUN uv sync --frozen --no-cache --no-editable --extra server \
  && TAPESTRY_MODEL_DIR=/opt/tapestry-model python -c "from tapestry import embed; embed.fetch_model(__import__('pathlib').Path('/opt/tapestry-model'))"

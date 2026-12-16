@@ -62,6 +62,9 @@ from tapestry.state import State
 logger = logging.getLogger("tapestry.server")
 tracer = trace.get_tracer("tapestry.server")
 NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+# How long a refresh token works after its first use. A client can be stopped after the server spends
+# its token and before it keeps the new one, and the spent one is then all it has.
+SPENT_WORKS_FOR = 2 * 60
 CHOOSE = "Whoever runs this server chooses one for every mind on it, by setting ANTHROPIC_API_KEY."
 
 
@@ -85,7 +88,7 @@ CREATE TABLE IF NOT EXISTS keys (
     mind_id TEXT NOT NULL REFERENCES minds(id), name TEXT NOT NULL,
     access TEXT NOT NULL CHECK (access IN ('read', 'write')), created_at REAL NOT NULL, revoked_at REAL);
 -- Codes and tokens are kept only as hashes. A refresh token has no end of its own: it lasts as
--- long as its key (docs/primitives/KEY.md), and is replaced each time it is used.
+-- long as its key (docs/primitives/KEY.md) until it is used, and then for SPENT_WORKS_FOR.
 CREATE TABLE IF NOT EXISTS oauth_codes (
     hash TEXT PRIMARY KEY, key_n INTEGER NOT NULL REFERENCES keys(n), params TEXT NOT NULL,
     expires_at REAL NOT NULL);
@@ -237,10 +240,8 @@ class Registry:
 
     def key_for(self, token: str) -> dict | None:
         """The live key an access token was given for (docs/primitives/KEY.md)."""
-        with self._db() as db:
-            row = db.execute("SELECT key_n FROM oauth_tokens WHERE hash=? AND kind='access' AND used_at IS NULL"
-                             " AND expires_at > ?", (_hash(token), time.time())).fetchone()
-        return self.key(f"k{row[0]}") if row else None
+        found = self.token(token, "access")
+        return found["key"] if found else None
 
     # -- clients asking for a key (docs/interfaces/SIGN_IN.md) -----------------------
 
@@ -332,19 +333,22 @@ class Registry:
         return access, refresh
 
     def token(self, token: str, kind: str) -> dict | None:
-        """A token not yet used up, with its live key, scopes, resource and end."""
+        """A token that still works, with its live key, scopes, resource and end. A refresh token
+        works until it has been used, and for SPENT_WORKS_FOR after its first use."""
+        now = time.time()
         with self._db() as db:
-            row = db.execute("SELECT * FROM oauth_tokens WHERE hash=? AND kind=? AND used_at IS NULL"
-                             " AND (expires_at IS NULL OR expires_at > ?)", (_hash(token), kind, time.time())).fetchone()
+            row = db.execute("SELECT * FROM oauth_tokens WHERE hash=? AND kind=?"
+                             " AND (used_at IS NULL OR used_at > ?) AND (expires_at IS NULL OR expires_at > ?)",
+                             (_hash(token), kind, now - SPENT_WORKS_FOR, now)).fetchone()
         key = self.key(f"k{row['key_n']}") if row else None
         return {"key": key, "scopes": row["scopes"].split(), "resource": row["resource"],
                 "expires_at": row["expires_at"]} if key else None
 
-    def use_refresh(self, token: str) -> bool:
-        """A refresh token is used once: True for the one use that takes it."""
+    def use_refresh(self, token: str) -> None:
+        """Spend a refresh token. Using it again never gives it longer."""
         with self._db() as db:
-            return db.execute("UPDATE oauth_tokens SET used_at=? WHERE hash=? AND kind='refresh' AND used_at IS NULL",
-                              (time.time(), _hash(token))).rowcount == 1
+            db.execute("UPDATE oauth_tokens SET used_at=? WHERE hash=? AND kind='refresh' AND used_at IS NULL",
+                       (time.time(), _hash(token)))
 
     # -- sessions in the viewer ---------------------------------------------------
 
