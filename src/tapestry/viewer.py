@@ -24,9 +24,10 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
-from tapestry import belief, change, episode, jobs, recall, render, share, unrecorded, working
-from tapestry.mind import GENERAL, Mind, RecallFailed, Recalled
+from tapestry import belief, change, episode, jobs, knodule, recall, render, share, unrecorded, working
+from tapestry.mind import Mind, RecallFailed, Recalled
 from tapestry.state import State
+from tapestry.topic import GENERAL
 
 # A deliberate lookup in the viewer finds as many as the agent's own tool may ask for.
 LOOKUP = 20
@@ -115,7 +116,7 @@ class Viewer:
             except KeyError:
                 return None
             now = time.time()
-            return {**self._labelled(m, now), "knodule": self.mind.from_knodules([memory_id]).get(memory_id),
+            return {**self._labelled(m, now), "knodule": knodule.came_from(self.mind, [memory_id]).get(memory_id),
                     "evidence": [{**e, "when": render.learned(e["ts"]), "ago": belief.ago(e["ts"], now)}
                                  for e in self.mind.evidence(memory_id)],
                     "supersedes": [self._brief(i, now) for i in self.mind.supersedes(memory_id)],

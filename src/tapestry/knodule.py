@@ -18,9 +18,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from tapestry import belief
-from tapestry.mind import topic_name
+from tapestry.topic import topic_name
+
+if TYPE_CHECKING:
+    from tapestry.mind import Mind
 
 FORMAT = "tapestry-knodule/2"
 # How many items each format's associations have. The first gave each the publisher's strength as a
@@ -134,3 +138,82 @@ def _under(name: str) -> str:
     """A topic's name under the knodule's own topic: "" for that topic itself."""
     name = name.strip().strip("/")
     return topic_name(name) if name else ""
+
+
+# -- the knodules a mind mounts ----------------------------------------------------------
+#
+# Which knodules a mind mounts, where, and which of its memories came from each, under the identity
+# each has there. Once a mind is open, only this module writes these tables. They are kept out of the mind's own schema,
+# so a mind that has never mounted one is still one the viewer can read without changing it.
+
+TABLES = """
+CREATE TABLE IF NOT EXISTS knodules (
+    name         TEXT PRIMARY KEY,
+    version      INTEGER NOT NULL,
+    publisher    TEXT NOT NULL,
+    description  TEXT NOT NULL,
+    published_at REAL NOT NULL,
+    topic_id     INTEGER NOT NULL REFERENCES topics(id),
+    mounted_at   REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knodule_memories (
+    memory_id INTEGER PRIMARY KEY REFERENCES memories(id),
+    knodule   TEXT NOT NULL REFERENCES knodules(name),
+    identity  TEXT NOT NULL,
+    UNIQUE (knodule, identity)
+);
+"""
+
+
+def _exists(mind: "Mind") -> bool:
+    return mind.db.execute("SELECT 1 FROM sqlite_master WHERE name='knodules'").fetchone() is not None
+
+
+def ready(mind: "Mind") -> None:
+    """Make the tables, outside any transaction: a script would end one that is open."""
+    if not _exists(mind):
+        mind.db.executescript(TABLES)
+
+
+def mounted_in(mind: "Mind", topic_id: int) -> str | None:
+    """The name of the knodule mounted in exactly this topic."""
+    row = _exists(mind) and mind.db.execute("SELECT name FROM knodules WHERE topic_id=?", (topic_id,)).fetchone()
+    return row[0] if row else None
+
+
+def put(mind: "Mind", k: Knodule, topic_id: int, at: float) -> None:
+    """This version of the knodule is mounted, in the topic it was first mounted in."""
+    mind.db.execute(
+        "INSERT INTO knodules VALUES (?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET version=excluded.version,"
+        " publisher=excluded.publisher, description=excluded.description, published_at=excluded.published_at",
+        (k.name, k.version, k.publisher, k.description, k.published_at, topic_id, at))
+
+
+def remove(mind: "Mind", name: str) -> None:
+    mind.db.execute("DELETE FROM knodule_memories WHERE knodule=?", (name,))
+    mind.db.execute("DELETE FROM knodules WHERE name=?", (name,))
+
+
+def gave(mind: "Mind", name: str, identity: str, memory_id: int) -> None:
+    mind.db.execute("INSERT INTO knodule_memories VALUES (?,?,?)", (memory_id, name, identity))
+
+
+def given(mind: "Mind", name: str) -> dict[str, int]:
+    """The memories a mounted knodule gave, by the identity each has in it."""
+    return dict(mind.db.execute("SELECT identity, memory_id FROM knodule_memories WHERE knodule=?", (name,)))
+
+
+def came_from(mind: "Mind", memory_ids: list[int]) -> dict[int, str]:
+    """Which knodule each of these memories is mounted from, as "name vN"
+    (docs/capabilities/SHARE.md: a knodule's memories always say which knodule they came from)."""
+    if not memory_ids or not _exists(mind):
+        return {}
+    return {mid: f"{name} v{version}" for mid, name, version in mind.db.execute(
+        f"SELECT km.memory_id, k.name, k.version FROM knodule_memories km JOIN knodules k ON k.name = km.knodule"
+        f" WHERE km.memory_id IN ({','.join('?' * len(memory_ids))})", memory_ids)}
+
+
+def forget(mind: "Mind", memory_ids: list[int]) -> None:
+    """These memories are no longer any knodule's: they are going, or are the mind's own now."""
+    if memory_ids and _exists(mind):
+        mind.db.execute(f"DELETE FROM knodule_memories WHERE memory_id IN ({','.join('?' * len(memory_ids))})", memory_ids)

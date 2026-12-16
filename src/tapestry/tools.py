@@ -15,7 +15,8 @@ from typing import Any, Callable
 from tapestry import belief, change, introspect, render, share, sources, working
 from tapestry.knodule import Invalid, Knodule
 from tapestry.episode import Episode
-from tapestry.mind import GENERAL, Mind, RecallFailed, within
+from tapestry.mind import Mind, RecallFailed
+from tapestry.topic import GENERAL, within
 
 _TOPICS_ARG = {"type": "array", "items": {"type": "string"},
                "description": "Topics to search alongside the general topic and the "

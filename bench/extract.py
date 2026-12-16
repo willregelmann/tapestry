@@ -407,7 +407,7 @@ def cmd_lme(n: int, types: list[str], model: str, judge_model: str, effort: str 
     The gaps between them are what recall, filing, routing and associations each cost or add, and
     the characters each view shows are what compartmentalizing saves."""
     from bench import longmemeval as lme
-    from tapestry import mind as mind_mod
+    from tapestry import association
     picked = _pick(types, n)
     drawer = judges.ClaudeDrawer(model, **({"effort": effort} if effort else {}))
     key = Path(os.environ.get("TAPESTRY_HOME") or Path.home() / ".tapestry") / "jev.key"
@@ -442,11 +442,11 @@ def cmd_lme(n: int, types: list[str], model: str, judge_model: str, effort: str 
                              "SELECT content FROM memories WHERE superseded_by IS NULL ORDER BY created_at")),
                          "recall_general": _recalled(mind, item["question"], []),
                          "recall_all": _recalled(mind, item["question"], every)}
-                follow, mind_mod.FOLLOW = mind_mod.FOLLOW, float("inf")
+                follow, association.FOLLOW = association.FOLLOW, float("inf")
                 try:
                     views["recall_no_links"] = _recalled(mind, item["question"], every)
                 finally:
-                    mind_mod.FOLLOW = follow
+                    association.FOLLOW = follow
                 opened = {"recall_general": [], "recall_all": every, "recall_no_links": every}
                 topics = mind.topics()
                 scores = {"local": _local_bearing(mind, item["question"], topics)}

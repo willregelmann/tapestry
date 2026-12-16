@@ -16,7 +16,8 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, Iterable
 
-from tapestry.mind import GENERAL, within
+from tapestry import topic as topic_
+from tapestry.topic import GENERAL, within
 
 if TYPE_CHECKING:
     from tapestry.mind import Mind
@@ -74,10 +75,9 @@ def write(mind: "Mind", content: str, *, topic: str | None = None, until: str | 
         raise ValueError("that end has already passed")
     tid = None
     if topic and topic != GENERAL:
-        row = mind.db.execute("SELECT id FROM topics WHERE name=?", (topic,)).fetchone()
-        if row is None:
+        tid = topic_.id_of(mind, topic)
+        if tid is None:
             raise ValueError(f"no topic {topic!r}; describe it first to create it")
-        tid = row[0]
     _sweep(mind, now)
     wid = mind.db.execute("INSERT INTO working_memories(topic_id, content, written_at, until) VALUES (?,?,?,?)",
                           (tid, content, now, end)).lastrowid
@@ -108,6 +108,17 @@ def remove(mind: "Mind", wid: int, *, now: float | None = None) -> None:
     get(mind, wid, now=now)
     mind.db.execute("DELETE FROM working_memories WHERE id=?", (wid,))
     _sweep(mind, now)
+
+
+def kept_in(mind: "Mind", topic_id: int) -> list[int]:
+    """The ids of what is kept in exactly this topic, ended or not."""
+    return [w for (w,) in mind.db.execute("SELECT id FROM working_memories WHERE topic_id=?", (topic_id,))] \
+        if _exists(mind) else []
+
+
+def move(mind: "Mind", wid: int, old: int, new: int) -> None:
+    """Keep one in another topic, when it is still in the old one."""
+    mind.db.execute("UPDATE working_memories SET topic_id=? WHERE id=? AND topic_id=?", (new, wid, old))
 
 
 def get(mind: "Mind", wid: int, *, now: float | None = None) -> dict:
