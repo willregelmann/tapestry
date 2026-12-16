@@ -228,6 +228,23 @@ def test_forgetting_a_correction_leaves_what_its_source_stopped_saying_withdrawn
     assert mind.forget(new).restored == [] and not mind.current(swarms)
 
 
+def test_forgetting_a_correction_never_brings_back_what_no_source_says_any_more(mind):
+    # docs/primitives/MEMORY.md: it is withdrawn once no source says it, superseded by then or not.
+    hives, swarms = first_reading(mind)
+    new = mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
+    assert mind.source_says(ADDRESS, [], at=200.0) == [hives]
+    assert mind.forget(new).restored == [] and not mind.current(swarms)
+
+
+def test_drawing_a_reading_again_brings_back_the_claim_it_had_replaced(mind):
+    hives, _ = first_reading(mind)
+    later = again(mind, [("Hives", "A Langstroth hive has removable frames."), SWARMS], at=200.0)
+    consolidate.consolidate(mind, Reader([{"content": "A Langstroth hive has removable frames.", "passages": [1],
+                                           "replaces": hives}]))
+    assert not mind.current(hives)
+    assert mind.redraw([later.id]).restored == [hives] and mind.current(hives)
+
+
 def test_a_source_read_again_unchanged_changes_nothing(mind):
     first_reading(mind)
     before = mind.db.execute("SELECT count(*) FROM evidence").fetchone()[0]

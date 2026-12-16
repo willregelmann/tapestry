@@ -589,15 +589,16 @@ class Mind:
                     episode: str | None = None) -> list[int]:
         """Record what a source says as of this reading, by its passages, and withdraw every memory
         only sources said that none of them says any more (docs/primitives/MEMORY.md). No passages
-        means the source is gone. Returns the memories withdrawn."""
+        means the source is gone. Returns the memories that were current until now."""
         at, now = time.time() if at is None else at, set(passages)
         with self.transaction():
             evidence.read(self, address, now, at=at, episode=episode)
-            gone = [m for m in evidence.unsaid(self, address) if self.current(m)]
+            gone = [m for m in evidence.unsaid(self, address) if not evidence.withdrawn(self, m)]
+            were_current = [m for m in gone if self.current(m)]
             for m in gone:
                 memory.withdraw(self, m, at=at, episode=episode,
                                 note=f"no longer said by {address}" if now else f"{address} is gone")
-        return gone
+        return were_current
 
     def supersedes(self, memory_id: int) -> list[int]:
         """The memories this one replaced."""

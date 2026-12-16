@@ -505,7 +505,7 @@ def _read(args) -> int:
             if args.gone:
                 for address in args.what:
                     gone = mind.source_says(address, [])
-                    print(f"{address} is gone: {len(gone)} memories only it said were withdrawn.")
+                    print(f"{address} is gone: {len(gone)} memories only it said are no longer current.")
                 return 0
             if args.topic not in {t["name"] for t in mind.topics()}:
                 print(f"tapestry read: no topic {args.topic!r}; nothing was read", file=sys.stderr)
