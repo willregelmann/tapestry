@@ -221,7 +221,7 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
         for mid in plan.repeated:
             evidence.add(mind, mid, "confirm", "knodule", ts=k.published_at, trigger=said, note=note)
         for old, identity in plan.replaced.items():
-            if mind.superseded_by(old) is None:
+            if mind.current(old):
                 memory.supersede(mind, old, ids[identity], source="knodule", at=k.published_at)
             association.link(mind, [(ids[identity], old)], at=now)
         association.link(mind, [(ids[a], ids[b]) for a, b in k.associations if a in ids and b in ids], at=now)

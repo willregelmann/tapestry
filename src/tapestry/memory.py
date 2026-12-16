@@ -130,6 +130,18 @@ def current(mind: "Mind", memory_id: int) -> bool:
     return bool(_of(mind, memory_id, CURRENT))
 
 
+class NotCurrent(ValueError):
+    """Only a current memory can be superseded, or have anything outside the mind bear on it."""
+
+
+def must_be_current(mind: "Mind", memory_id: int) -> None:
+    by = superseded_by(mind, memory_id)
+    if by is not None:
+        raise NotCurrent(f"#{memory_id} was already superseded by #{by}, so #{by} is the one to confirm or correct")
+    if not current(mind, memory_id):
+        raise NotCurrent(f"#{memory_id} was withdrawn: no source says it any more")
+
+
 def superseded_by(mind: "Mind", memory_id: int) -> int | None:
     return _of(mind, memory_id, "m.superseded_by")
 
@@ -151,9 +163,7 @@ def listed(mind: "Mind", where: str, params: list) -> list[dict]:
 
 def supersede(mind: "Mind", old: int, new: int, *, source: str, at: float, episode: str | None = None) -> None:
     """`new` is current in place of `old`, on the word of `source`."""
-    by = superseded_by(mind, old)
-    if by is not None:
-        raise ValueError(f"memory {old} was already superseded by {by}")
+    must_be_current(mind, old)
     mind.db.execute("UPDATE memories SET superseded_by=? WHERE id=?", (new, old))
     evidence.superseded(mind, old, new, source, ts=at, episode=episode)
 

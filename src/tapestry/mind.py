@@ -419,9 +419,7 @@ class Mind:
 
     def _outside_evidence(self, kind: str, memory_id: int, source: str, at, episode, reasoner,
                           drawn_from: Iterable[str], cites: str | None = None, says_as: str | None = None) -> None:
-        if not self.current(memory_id):
-            why = "superseded" if self.superseded_by(memory_id) is not None else "withdrawn"
-            raise ValueError(f"memory {memory_id} was {why}; it is no longer being checked")
+        memory.must_be_current(self, memory_id)
         # docs/primitives/MEMORY.md: repeating a memory is never evidence for it. The agent
         # saying again what was recalled into its conversation is that memory echoed back.
         if (kind == "confirm" and source in evidence.ECHOES and episode is not None
