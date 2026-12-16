@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from tapestry import said
+
 DAY = 86400.0
 YEAR = 365 * DAY
 
@@ -29,6 +31,7 @@ RELIABILITY = {
     "inference": 0.65,
     "host_memory": 0.60,      # the host's own notebook: the agent's note, low weight
     "knodule": 0.70,          # a knodule's publisher: another agent's word, and never more
+    said.SOMEONE: 0.70,       # another person's or agent's word, whoever it is
 }
 
 # Half-life of "still true now", by how quickly that kind of thing changes.
@@ -112,7 +115,7 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
     first = next((e for e in moving if e["kind"] == "observe"), None)
     if first is None:
         return None
-    p, at, origin = reliability[first["source"]], first["ts"], first["source"]
+    p, at, origin = reliability[said.kind(first["source"])], first["ts"], first["source"]
     checked, contradicted = first["ts"], False
     counted = {("for", first["source"], first.get("episode"))}
     for e in moving:
@@ -125,7 +128,7 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
         ts = max(e["ts"], at)
         p *= 2 ** (-(ts - at) / h)
         at = ts
-        r = reliability[e["source"]]
+        r = reliability[said.kind(e["source"])]
         step = (e.get("strength") or 1.0) * _logit(r)
         contradicted = contradicted or e["kind"] == "contradict"
         lo = _logit(min(max(p, _sigmoid(-_CLAMP)), _sigmoid(_CLAMP)))
@@ -138,7 +141,7 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
 _ORIGIN = {"user": "the user said it", "user_confirmed": "the user confirmed it",
            "tool": "a tool reported it", "web": "from the web", "agent": "the agent said it",
            "inference": "the agent inferred it", "host_memory": "the agent's own note",
-           "knodule": "a knodule said it"}
+           "knodule": "a knodule said it", said.SOMEONE: "someone said it (not known who)"}
 
 
 def ago(ts: float, now: float) -> str:
@@ -156,7 +159,8 @@ def ago(ts: float, now: float) -> str:
 
 def why(b: Belief, now: float) -> str:
     """The reason belief is where it is: who said it, and how long ago anything bore on it."""
-    parts = [_ORIGIN[b.origin], f"last checked {ago(b.last_checked, now)}"]
+    named = said.name(b.origin)
+    parts = [f"{named} said it" if named else _ORIGIN[b.origin], f"last checked {ago(b.last_checked, now)}"]
     if b.contradicted:
         parts.append("contradicted since")
     if b.volatility:

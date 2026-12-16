@@ -11,6 +11,7 @@ Where a host hands Tapestry control. The host is the runtime Tapestry lives insi
 | After a turn | Adds the turn, and what was recalled into it, to the session's [episode](../primitives/EPISODE.md), and has [background jobs](JOBS.md) draw its facts once the conversation goes quiet | Turn sync | Stop hook, reading the new part of the transcript |
 | Before context is compacted | Adds anything about to be lost to the episode, so facts can still be drawn from it | Pre-compress | Pre-compact hook |
 | Session ends | Adds what is left, closes the episode, and starts background jobs, which draw what is left | Session end | Session-end hook |
+| A tool's result carries [what someone said](SAID.md) | Adds each of those words to the episode, as whoever said them | None: the agent notes what matters | Post-tool hook, for tools of MCP servers |
 | The host's built-in memory is written | Adds what was written to the episode, as something the agent wrote | Memory-write notification | Writes to its memory files |
 
 ```mermaid
@@ -26,6 +27,10 @@ sequenceDiagram
         H->>T: After a turn
         Note right of T: Adds the turn and what was recalled to the episode
         T->>J: Starts background jobs, once the conversation goes quiet
+    end
+    opt A tool's result carries what someone said
+        H->>T: The result
+        Note right of T: Adds each of those words to the episode, as whoever said them
     end
     opt Context is about to be compacted
         H->>T: Before context is compacted
@@ -54,6 +59,7 @@ Subagents use their parent's mind. A session attaches only to a mind its agent h
 ## Invariants
 
 - One core, many adapters. Adapters translate between the host and Tapestry and contain no memory logic. A behaviour that differs by host is a bug.
+- **Only what is known to come from the user's own hand is the user's.** A prompt can also come from a program, another agent or the host itself, in the same place and looking the same. The host's record of who sent a prompt decides. One from another agent is that agent's, one whose sender can't be told is someone's, not known who, and what the host wrote itself is nobody's and isn't recorded.
 - The host never reaches a mind's storage directly.
 - Host quirks are absorbed by the adapter, never by the core. Examples:
   - a loader that only finds plugins by scanning for certain text;

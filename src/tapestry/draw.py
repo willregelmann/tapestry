@@ -11,6 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
+from tapestry import said
 from tapestry.claude import Claude, ClaudeApi, ClaudeCode
 
 DRAW_SYSTEM = """\
@@ -128,14 +129,22 @@ def _read_message(about, title, date, known, before, passages) -> str:
         "The page:\n" + "\n\n".join(f"[{i}] {text}" for i, text in passages)])
 
 
+def _others(turns) -> list[str]:
+    """Who speaks in these turns besides the user and the agent."""
+    return list(dict.fromkeys(who for _, who, _ in turns if said.kind(who) == said.SOMEONE))
+
+
 def _draw_message(place, date, topics, known, turns, budget) -> str:
     """What a drawer is shown of one window of a conversation."""
+    others = _others(turns)
     return "\n\n".join([
         f"The place: {place or 'none'}",
         f"The conversation took place on {date}." if date else "Each turn is marked with when it was said.",
         "Topics:\n" + ("\n".join(f"- {t['name']}: {t['description'] or 'no description'}" for t in topics)
                        or "(none yet)"),
         "Known memories:\n" + ("\n".join(f"#{i}: {text}" for i, text in known) or "(none)"),
+        *([f"Others speak in it besides the user and the agent: {', '.join(others)}. What one of them says is "
+           "their claim, so said_by is their label, exactly as it is here."] if others else []),
         "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns),
         *([f"Write at most {budget} facts: the ones most worth knowing later. Fewer is fine."] if budget else [])])
 
@@ -172,7 +181,7 @@ class Drawer:
              turns: list[tuple[int, str, str]]) -> dict:
         budget = self.budget(turns)
         answer = self.claude.ask(self.system, _draw_message(place, date, topics, known, turns, budget),
-                                 _at_most(_DRAW_SCHEMA, budget))
+                                 _at_most(_spoken_by(_DRAW_SCHEMA, _others(turns)), budget))
         return {**answer, "facts": _facts(answer)[:budget]}
 
     def read(self, *, about: str, title: str, date: str, known: list[tuple[int, str]],
@@ -181,6 +190,14 @@ class Drawer:
         each citing the passages it came from."""
         return _facts(self.claude.ask(READ_SYSTEM, _read_message(about, title, date, known, before, passages),
                                       _READ_SCHEMA))
+
+
+def _spoken_by(schema: dict, others: list[str]) -> dict:
+    """The schema with everyone who speaks in the turns among those a fact can be attributed to."""
+    fact = schema["properties"]["facts"]["items"]
+    by = {**fact["properties"]["said_by"], "enum": [*fact["properties"]["said_by"]["enum"], *others]}
+    facts = {**schema["properties"]["facts"], "items": {**fact, "properties": {**fact["properties"], "said_by": by}}}
+    return {**schema, "properties": {**schema["properties"], "facts": facts}}
 
 
 def _at_most(schema: dict, budget: int | None) -> dict:

@@ -458,6 +458,19 @@ def test_every_note_says_who_it_came_from(provider):
     assert call("tapestry_why", memory=mid)["evidence"][0]["source"] == "agent"
 
 
+def test_a_note_of_what_someone_else_said_names_them(provider):
+    provider.handle_tool_call("tapestry_note", {"content": "Atlas launches Friday.", "source": "someone", "who": "Ann"})
+    assert "Ann said it" in provider.handle_tool_call("tapestry_recall", {"query": "Atlas launches Friday."})
+
+
+def test_what_another_bot_prompts_is_that_bots_words(provider):
+    provider.sync_turn("The launch moved to Friday.", "Thanks.",
+                       turn_author={"id": "bot:wren", "name": "Wren", "is_bot": True})
+    drain(provider)
+    assert _turns(provider) == [
+        ("someone:Wren", "The launch moved to Friday."), ("agent", "Thanks.")]
+
+
 def test_a_supersede_is_recorded_as_the_agents_judgment(provider):
     # Whether a new memory replaces an old one is the agent's call
     # (docs/primitives/MEMORY.md), even when the new memory is the user's words.

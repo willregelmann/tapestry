@@ -246,7 +246,8 @@ def _mcp_setup(scn: Scenario, system) -> tuple[list[str], str]:
     config = home / "mcp.json"
     config.write_text(json.dumps({"mcpServers": {"tapestry": {
         "command": str(ROOT / "bin" / "tapestry"), "args": ["mcp"],
-        "env": {"TAPESTRY_HOME": str(home), "TAPESTRY_OWNER": "scenario",
+        # With this machine's own settings, the server would reach the mind they name.
+        "env": {"TAPESTRY_HOME": str(home), "CLAUDE_CONFIG_DIR": str(home / "claude"), "TAPESTRY_OWNER": "scenario",
                 "TAPESTRY_PYTHON": sys.executable}}}}))
     allowed = ",".join(f"mcp__tapestry__{t}" for t in TOOL_NAMES)
     return ["--mcp-config", str(config), "--allowedTools", allowed], str(cwd)

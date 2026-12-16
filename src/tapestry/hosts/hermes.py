@@ -37,7 +37,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from tapestry import draw, guide, jobs, knodule_files, remote, render
+from tapestry import draw, guide, jobs, knodule_files, remote, render, said
 from tapestry.mind import Mind
 from tapestry.reach import Here, Reach, There
 from tapestry.served import Attached, Where
@@ -72,6 +72,7 @@ def fence_safe(text: str) -> str:
     backtick breaks every one while the text stays readable. Applied at render
     time, on the only path out to Hermes, never to stored content.
     """
+    text = said.unmarked(text)
     return _NOTE.sub("[System-note:", _FENCE.sub(lambda m: f"<`{m.group(2)}memory-context", text))
 
 
@@ -342,21 +343,23 @@ class TapestryProvider(_Base):
         sid, now = session_id or self._session_id, time.time()
         if not sid or self._mind is None:
             return
-        user_source = "agent" if (turn_author or {}).get("is_bot") else "user"
+        author = turn_author or {}
+        prompt = said.marked(user_content or "", said.someone(author.get("name")) if author.get("is_bot") else "user",
+                             key=f"hermes:{sid}:{now!r}:user")
         self._add(now + 2e-3, {sid: [
-            {"key": f"hermes:{sid}:{now!r}:user", "source": user_source, "text": user_content or "", "ts": now},
+            *({**t, "ts": now} for t in prompt),
             {"key": f"hermes:{sid}:{now!r}:agent", "source": "agent", "text": assistant_content or "", "ts": now + 1e-3}]})
 
-    def _add(self, at: float, said: Dict[str, list[dict]]) -> None:
+    def _add(self, at: float, turns: Dict[str, list[dict]]) -> None:
         """Add turns to their sessions' episodes, then the notes Hermes' memory took since the last
         ones, each after the turn it came from."""
         notes, self._notes = self._notes, []
         for i, (sid, note) in enumerate(notes):
-            said.setdefault(sid, []).append(
+            turns.setdefault(sid, []).append(
                 {"key": "hermes-memory:" + hashlib.sha256(f"{sid}\0{note}".encode()).hexdigest(),
                  "source": "agent", "text": note, "ts": at + i * 1e-4})
-        for sid, turns in said.items():
-            self._mind.turns(self._where(sid), turns)
+        for sid, new in turns.items():
+            self._mind.turns(self._where(sid), new)
 
     def on_session_end(self, messages: Optional[List[Dict[str, Any]]] = None, **kwargs) -> None:
         """Add what is left and end the episode, which lets background work start."""

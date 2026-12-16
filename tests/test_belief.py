@@ -28,6 +28,13 @@ def test_a_memory_is_believed_as_far_as_its_source_is_reliable():
     assert read([ev("observe", "user", 0)]).p > read([ev("observe", "agent", 0)]).p
 
 
+def test_someone_elses_word_weighs_less_than_the_users_and_two_people_count_as_two():
+    one = [ev("observe", "someone:Ann", 0, "s1")]
+    assert read(one).p < read([ev("observe", "user", 0)]).p
+    assert read([*one, ev("confirm", "someone:Ann", 0, "s1")]).p == read(one).p
+    assert read([*one, ev("confirm", "someone:Ben", 0, "s1")]).p > read(one).p
+
+
 def test_belief_fades_without_fresh_evidence_at_a_rate_set_by_the_kind_of_thing():
     seen = [ev("observe", "user", 0)]
     pref = read(seen, "preference", now=YEAR).p

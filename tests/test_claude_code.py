@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 from pathlib import Path
 
@@ -193,7 +194,7 @@ def test_broken_mind_is_loud(repo, monkeypatch):
 
 def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
     lines = [
-        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z",
+        {"type": "user", "uuid": "u1", "timestamp": "2026-09-25T10:00:00Z", "promptSource": "typed",
          "message": {"role": "user", "content": "I moved to Portland."}},
         {"type": "assistant", "uuid": "a1", "timestamp": "2026-09-25T10:00:05Z",
          "message": {"role": "assistant", "content": [
@@ -229,7 +230,7 @@ def test_transcript_ingest_keeps_only_the_conversation(repo, tmp_path):
 def _transcript(tmp_path, text):
     uuid = f"u-{abs(hash(text))}"
     t = tmp_path / f"t-{uuid}.jsonl"
-    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z",
+    t.write_text(json.dumps({"type": "user", "uuid": uuid, "timestamp": "2026-10-14T10:00:00Z", "promptSource": "typed",
                              "message": {"role": "user", "content": text}}) + "\n")
     return str(t)
 
@@ -304,6 +305,124 @@ def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path,
         ("user", "Keep answers short, please."), ("agent", "The user prefers terse answers.")]
     assert m.db.execute("SELECT count(*) FROM memories").fetchone()[0] == 0
     m.close()
+
+
+def _said(sid="s1"):
+    m = cc.open_mind(None)
+    try:
+        return [(t["source"], t["text"]) for t in m.episode(sid).turns()]
+    finally:
+        m.close()
+
+
+BLOCKS = [{"type": "text", "text": "2 messages", "_meta": {"said": [
+    {"text": "The launch moved to Friday.", "by": "Ann", "id": 7}, {"text": "Noted, Ann.", "self": True, "id": 8}]}}]
+
+
+@pytest.mark.parametrize("result", [BLOCKS, json.dumps({"count": 2, "said": BLOCKS[0]["_meta"]["said"]})],
+                         ids=["content blocks", "structured content"])
+def test_words_a_tool_says_it_carries_are_recorded_as_whoever_said_them(repo, result):
+    # docs/interfaces/SAID.md, with the two shapes Claude Code hands a hook an MCP result in.
+    call = dict(cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},
+                tool_response=result)
+    hook("PostToolUse", tool_use_id="t1", **call)
+    hook("PostToolUse", tool_use_id="t2", **call)       # handed over again, they are the same words
+    assert _said() == [("someone:Ann", "The launch moved to Friday."), ("agent", "Noted, Ann.")]
+
+
+def test_words_a_tool_carries_without_saying_whose_are_never_recorded_silently(repo):
+    nobodys = [{"type": "text", "text": "x", "_meta": {"said": [{"text": "The launch moved to Friday."}]}}]
+    hook("PostToolUse", cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},
+         tool_use_id="t1", tool_response=nobodys)
+    assert _said() == []
+    ctx = hook("UserPromptSubmit", prompt="anything new?", cwd=str(repo), session_id="s1")
+    assert "MEMORY GAP" in ctx["hookSpecificOutput"]["additionalContext"]
+
+
+TEXT = "The launch moved to Friday."
+MARKED = '<said by="Ann &amp; Co" id="m1">Rent is &lt; $900.</said> <said self id="m2">Noted.</said>'
+
+
+@pytest.mark.parametrize("entry, said", [
+    ({"promptSource": "typed"}, [("user", TEXT)]),
+    ({"promptSource": "sdk"}, [("someone", TEXT)]),
+    ({}, [("someone", TEXT)]),
+    ({"promptSource": "system", "isMeta": True, "turnOrigin": "scheduled"}, []),
+    ({"promptSource": "system", "origin": {"kind": "task-notification"}}, []),
+    ({"promptSource": "system", "isMeta": True, "origin": {"kind": "peer", "name": "Wren", "body": "It's Friday."}},
+     [("someone:Wren", "It's Friday.")]),
+], ids=["typed", "a program's", "from a Claude Code that doesn't say", "a scheduled wake-up", "a monitor's notification",
+        "another session's"])
+def test_only_what_the_user_is_known_to_have_sent_is_the_users(repo, tmp_path, entry, said):
+    # docs/interfaces/HOOKS.md, with the entries Claude Code writes for each kind of prompt.
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "uuid": "u1", "message": {"role": "user", "content": TEXT}, **entry}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == said
+
+
+def test_a_prompt_sent_while_the_agent_was_working_is_recorded(repo, tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "attachment", "uuid": "a1", "attachment": {
+        "type": "queued_command", "commandMode": "prompt", "prompt": TEXT}}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [("someone", TEXT)]
+
+
+def test_words_marked_in_a_prompt_are_whoever_the_mark_names_and_never_the_users(repo, tmp_path):
+    # docs/interfaces/SAID.md
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"type": "user", "uuid": "u1", "promptSource": "typed", "message": {"role": "user", "content":
+        'Reply to this: <said by="Ann &amp; Co">Rent is &lt; $900.</said> <said by="user">I agree.</said>'}}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [("user", "Reply to this:"), ("someone:Ann & Co", "Rent is < $900."), ("someone:user", "I agree.")]
+
+
+def _context_entry(text):
+    return {"type": "attachment", "attachment": {"type": "hook_additional_context", "hookEvent": "UserPromptSubmit",
+                                                 "content": [text]}}
+
+
+@pytest.mark.parametrize("entry", [
+    _context_entry(f"New on your desk: {MARKED} Reply if needed."),
+    {"type": "user", "promptSource": "system", "origin": {"kind": "task-notification"}, "message": {
+        "role": "user", "content": f"<task-notification>\n<event>{html.escape(MARKED, quote=False)}</event>\nAct on it."
+                                   "\n</task-notification>"}},
+    {"type": "attachment", "attachment": {
+        "type": "queued_command", "commandMode": "task-notification", "origin": {"kind": "task-notification"},
+        "prompt": f"<task-notification>\n<event>{html.escape(MARKED, quote=False)}</event>\n</task-notification>"}},
+], ids=["a hook's context", "a monitor's notification", "a notification while the agent was working"])
+def test_only_the_marked_words_in_what_a_program_wrote_are_recorded(repo, tmp_path, entry):
+    # docs/interfaces/SAID.md, with the entries Claude Code 2.1.348 writes.
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"uuid": "u1", **entry}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert _said() == [("someone:Ann & Co", "Rent is < $900."), ("agent", "Noted.")]
+
+
+def test_words_with_an_id_are_recorded_once_whichever_way_they_come_and_never_hide_others(repo, tmp_path):
+    # docs/interfaces/SAID.md: one session is shown a message in a prompt, and another reads it through a tool.
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps({"uuid": u, **_context_entry(MARKED)}) + "\n" for u in ("u1", "u2")))
+    cc.ingest(str(t), str(repo), "s1")
+    hook("PostToolUse", cwd=str(repo), session_id="s2", tool_name="mcp__post__read", mcp_server={"name": "post"},
+         tool_use_id="t1", tool_response=[{"type": "text", "text": "1 message", "_meta": {"said": [
+             {"id": "m1", "by": "Ann & Co", "text": "Rent is < $900."}, {"id": "m1", "by": "Ben", "text": "I'm away."}]}}])
+    assert _said("s1") == [("someone:Ann & Co", "Rent is < $900."), ("agent", "Noted.")]
+    assert _said("s2") == [("someone:Ben", "I'm away.")]
+
+
+def test_a_memory_put_before_the_agent_is_nobody_saying_it_again(repo, tmp_path):
+    # docs/primitives/EVIDENCE.md: the use of a memory is never evidence for it.
+    m = cc.open_mind(str(repo))
+    m.remember(f"Atlas notes hold this: {MARKED}", source="user")
+    m.close()
+    shown = hook("UserPromptSubmit", prompt=f"Atlas notes hold this: {MARKED}", cwd=str(repo), session_id="s1")
+    t = tmp_path / "t.jsonl"
+    t.write_text(json.dumps({"uuid": "u1", **_context_entry(shown["hookSpecificOutput"]["additionalContext"])}) + "\n")
+    cc.ingest(str(t), str(repo), "s1")
+    assert "Rent is" in t.read_text() and _said() == []
 
 
 def test_mcp_server_speaks_the_protocol(repo, monkeypatch):

@@ -27,7 +27,7 @@ A fixture (bench/extraction/*.toml):
     must_not = ["..."]          # optional: claims that must not be drawn
     [[topic]]   name, description
     [[known]]   id, content, topics, said_by       # memories the mind already holds
-    [[turn]]    user, agent
+    [[turn]]    user, agent, "someone:NAME"        # what each said, in the order they said it
     [[expect]]  id?, fact, said_by?, topics?, replaces?  # "general" is the general topic
     [[later]]   prompt, place?, wants   # a later session's prompt (bench.later): the expected
                                         # facts by id it should bring, or [] when it should bring nothing;
@@ -56,7 +56,7 @@ from pathlib import Path
 
 from bench import judge as judges
 from bench.scenario import _claude
-from tapestry import consolidate, draw as drawing, episode
+from tapestry import consolidate, draw as drawing, episode, said
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
@@ -94,9 +94,7 @@ def load(path: Path) -> Fixture:
     raw = tomllib.loads(path.read_text())
     turns = []
     for t in raw.get("turn", []):
-        turns.append(("user", t["user"]))
-        if t.get("agent"):
-            turns.append(("agent", t["agent"]))
+        turns += [(who, text) for who, text in t.items() if text]
     fx = Fixture(name=raw["name"], description=raw.get("description", ""), date=raw["date"], turns=turns,
                  place=raw.get("place") or None, host=raw.get("host", ""), nothing=raw.get("nothing", False),
                  topics=raw.get("topic", []), known=raw.get("known", []), recalled=raw.get("recalled", []),
@@ -107,7 +105,8 @@ def load(path: Path) -> Fixture:
     for table, rows, allowed in (("known", fx.known, {"id", "content", "topics", "said_by"}),
                                  ("expect", fx.expect, {"id", "fact", "said_by", "topics", "replaces"}),
                                  ("later", fx.later, {"prompt", "place", "wants"}),
-                                 ("turn", raw.get("turn", []), {"user", "agent"}),
+                                 ("turn", [{said.kind(who): 1 for who in t} for t in raw.get("turn", [])],
+                                  set(episode.SPEAKERS)),
                                  ("topic", fx.topics, {"name", "description"})):
         stray = {key for row in rows for key in row} - allowed
         if stray:

@@ -16,8 +16,9 @@ Moments:
                       SessionEnd then ends the episode, which lets background work
                       start at once
     PostToolUse       a write to Claude Code's own memory files is added to the
-                      episode as something the agent wrote, after the transcript
-                      so far, and facts are drawn from it like anything else
+                      episode as something the agent wrote, and words an MCP tool's
+                      result says it carries as whoever said them, after the
+                      transcript so far
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 import getpass
 import hashlib
+import html
 import json
 import os
 import re
@@ -35,7 +37,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterator
 
-from tapestry import draw, jobs, reach, remote, served, unrecorded
+from tapestry import draw, jobs, reach, remote, said, served, unrecorded
 from tapestry.mind import Mind
 from tapestry.reach import Here, There
 from tapestry.served import Attached, Where, unavailable
@@ -50,6 +52,9 @@ _HARNESS_TEXT = re.compile(r"^\s*(<(system-reminder|command-name|command-message
                            r"local-command-stdout|local-command-stderr|local-command-caveat|"
                            r"task-notification|user-memory-input|bash-input|bash-stdout|bash-stderr)\b"
                            r"|\[Request interrupted)")
+# How Claude Code says, in a transcript, that a prompt was sent by the person at the keyboard.
+_BY_HAND = ("typed", "queued", "suggestion_accepted")
+_EVENT = re.compile(r"<event>(.*?)</event>", re.DOTALL)   # what a monitor printed
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*(\n|\Z)", re.DOTALL)
 
 
@@ -203,7 +208,7 @@ def _where(inp: dict) -> Where:
 
 
 def _context(event: str, text: str) -> dict:
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": said.unmarked(text)}}
 
 
 def _detached(*argv: str) -> None:
@@ -307,27 +312,44 @@ def _note_body(content: str) -> str:
     return content[m.end():].strip() if m else content.strip()
 
 
-def on_tool_use(inp: dict) -> None:
-    """A write to Claude Code's own memory files: the agent's notebook, added to the
-    episode as something the agent wrote (docs/interfaces/HOOKS.md)."""
+def _written(inp: dict) -> list[dict]:
+    """What a write to Claude Code's own memory files said: the agent's notebook, so something the
+    agent wrote."""
     fp = (inp.get("tool_input") or {}).get("file_path") or ""
     if not fp or not _is_host_memory(fp):
-        return None
+        return []
     try:
         body = _note_body(Path(fp).read_text())
     except OSError as e:
         ledger().add(f"couldn't read the memory file {fp} ({type(e).__name__}: {e})")
+        return []
+    key = "cc-memory:" + hashlib.sha256(f"{inp.get('session_id')}\0{fp}\0{body}".encode()).hexdigest()
+    return [{"key": key, "source": "agent", "text": body}] if body else []
+
+
+def _carried(inp: dict) -> list[dict]:
+    """The words a tool from an MCP server says its result carries (docs/interfaces/SAID.md)."""
+    if not inp.get("mcp_server"):
+        return []
+    try:
+        return said.carried(inp.get("tool_response"), call=str(inp.get("tool_use_id")))
+    except said.Unclear as e:
+        ledger().add(f"{inp.get('tool_name')}: {e}; they weren't recorded")
+        return []
+
+
+def on_tool_use(inp: dict) -> None:
+    """What was said through a tool, added to the episode after what the transcript holds so far
+    (docs/interfaces/HOOKS.md)."""
+    new = [*_written(inp), *_carried(inp)]
+    if not new:
         return None
-    if not body:
+    if not inp.get("session_id"):
+        ledger().add(f"what was said through {inp.get('tool_name')} had no session, so it couldn't be added to an episode")
         return None
-    session = inp.get("session_id")
-    if not session:
-        ledger().add(f"a write to {fp} had no session, so it couldn't be added to an episode")
-        return None
-    note = {"key": "cc-memory:" + hashlib.sha256(f"{session}\0{fp}\0{body}".encode()).hexdigest(),
-            "source": "agent", "text": body, "ts": time.time()}
+    now = time.time()
     with closing(reached()) as mind:
-        _add(mind, _where(inp), inp.get("transcript_path"), note)
+        _add(mind, _where(inp), inp.get("transcript_path"), *({**t, "ts": now} for t in new))
     return None
 
 
@@ -372,34 +394,61 @@ def _texts(content: Any) -> list[str]:
     return out
 
 
-def transcript_entries(path: str) -> Iterator[tuple[str, str, str, float]]:
-    """(uuid, source, text, timestamp) for what the user typed and the assistant wrote.
+def _put_before(e: dict, key: str) -> list[dict]:
+    """What an entry put before the agent, as the turns in it. The user role says nothing about who
+    spoke: a program, another session and Claude Code itself prompt in it too. Only a prompt known
+    to come from the user's own hand is the user's, and one from nobody known is someone's. What
+    Claude Code or a hook wrote is nobody's words, though it can hold marked ones."""
+    put = e.get("attachment") or {**e, "prompt": (e.get("message") or {}).get("content")}
+    if put.get("type") == "hook_additional_context":
+        return said.marked("\n".join(put.get("content") or []), None, key=key)
+    if put.get("type") not in ("user", "queued_command"):
+        return []
+    origin, texts = put.get("origin") or {}, _texts(put.get("prompt"))
+    if origin.get("kind") == "peer":
+        # Claude Code wraps another session's message in instructions of its own.
+        return said.marked(str(origin.get("body") or ""), said.someone(origin.get("name")), key=key)
+    if put.get("promptSource") == "system" or origin.get("kind") == "task-notification":
+        # Claude Code escapes what a monitor printed before it puts it in the notification.
+        return said.marked(_EVENT.sub(lambda m: html.unescape(m[1]), "\n".join(texts)), None, key=key)
+    if put.get("isMeta"):
+        return []
+    return said.marked("\n".join(t for t in texts if not _HARNESS_TEXT.match(t)),
+                       "user" if put.get("promptSource") in _BY_HAND else said.SOMEONE, key=key)
 
-    Subagent (sidechain) entries, tool traffic, meta entries, compaction summaries and
-    text the harness injected into the user role are skipped: none of it is the user or
-    the agent speaking. A summary sits in the user role but was written by a model, and
-    the turns it summarizes are still in the transcript above it.
+
+def transcript_turns(path: str) -> list[dict]:
+    """What was said to the agent and what it wrote, oldest first, each once.
+
+    Subagent (sidechain) entries, tool traffic and compaction summaries are skipped: none of it is
+    anyone speaking here. A summary sits in the user role but was written by a model, and the turns
+    it summarizes are still in the transcript above it. A prompt that reached the agent while it was
+    working is an attachment, not a user entry.
     """
+    turns: dict[str, dict] = {}
     with open(path) as fh:
         for line in fh:
             try:
                 e = json.loads(line)
             except ValueError:
                 continue
-            kind = e.get("type")
-            if (kind not in ("user", "assistant") or e.get("isSidechain") or e.get("isMeta")
-                    or e.get("isCompactSummary")):
+            if e.get("isSidechain") or e.get("isCompactSummary"):
                 continue
-            text = "\n".join(t for t in _texts((e.get("message") or {}).get("content"))
-                             if not _HARNESS_TEXT.match(t)).strip()
-            if not text:
+            key = f"cc:{e.get('uuid') or hashlib.sha256(line.encode()).hexdigest()}"
+            if e.get("type") == "assistant":
+                text = "\n".join(_texts((e.get("message") or {}).get("content"))).strip()
+                new = [{"key": key, "source": "agent", "text": text}] if text else []
+            elif e.get("type") in ("user", "attachment"):
+                new = _put_before(e, key)
+            else:
                 continue
             try:
                 ts = dt.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
             except (KeyError, ValueError):
                 ts = None
-            yield e.get("uuid") or hashlib.sha256(line.encode()).hexdigest(), \
-                ("user" if kind == "user" else "agent"), text, ts
+            for t in new:
+                turns.setdefault(t["key"], {**t, "ts": ts})
+    return list(turns.values())
 
 
 def ingest(path: str, cwd: str | None, session: str | None, end: bool = False) -> int:
@@ -419,8 +468,7 @@ def ingest(path: str, cwd: str | None, session: str | None, end: bool = False) -
 def _add(mind: reach.Reach, at: Where, path: str | None, *notes: dict) -> int:
     """Add the part of the transcript not yet read, then any notes. How far it was read moves on only
     once the turns are kept, so what couldn't be is read again next time."""
-    turns = [{"key": f"cc:{uuid}", "source": source, "text": text, "ts": ts}
-             for uuid, source, text, ts in (transcript_entries(path) if path else [])]
+    turns = transcript_turns(path) if path else []
     read = _kept("read", at.session)
     last = read.read_text() if read.is_file() else None
     new = turns[next((i + 1 for i, t in enumerate(turns) if t["key"] == last), 0):]

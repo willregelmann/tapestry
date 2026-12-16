@@ -4,7 +4,8 @@ A model reads what an episode said and proposes the facts it taught. Deciding wh
 taught, and what each fact builds on, is the model's judgment. Everything else is fixed
 here, whatever the model says:
 - a fact cites the turns it came from, and is attributed to whoever said them;
-- it can only build on, repeat or replace memories the model was shown;
+- it can only build on, repeat or replace memories the model was shown, and someone who is neither
+  the user nor the agent replaces only what they alone said before;
 - a fact the mind already holds gets the conversation as evidence, never a second copy;
 - facts drawn from one moment, the same turns, are linked to each other and to what they build on;
 - it only adds; a replacement goes through the same supersession as any other;
@@ -25,7 +26,7 @@ from typing import Protocol
 
 from opentelemetry import trace
 
-from tapestry import belief
+from tapestry import belief, evidence, said
 from tapestry.episode import Episode, passage, waiting
 from tapestry.evidence import says
 from tapestry.mind import Mind
@@ -40,9 +41,6 @@ SAME = 0.9              # a fact read this close in meaning to one held is that 
 
 tracer = trace.get_tracer("tapestry.consolidate")
 
-SAID_BY = {"user": "user", "agent": "agent", "inferred": "inference"}
-
-
 class Drawer(Protocol):
     prompt: str    # what it was asked
     model: str     # who answers
@@ -50,7 +48,7 @@ class Drawer(Protocol):
     def draw(self, *, place: str | None, date: str, topics: list[dict], known: list[tuple[int, str]],
              turns: list[tuple[int, str, str]]) -> dict:
         """The facts these turns taught, said on `date`: {"facts": [...], "new_topics": [...]}. Each fact has
-        content, said_by (user, agent or inferred), turns (the numbers given), topics, and
+        content, said_by (a speaker as the turns name them, or inferred), turns (the numbers given), topics, and
         optionally volatility, builds_on, same_as and replaces (ids from `known`)."""
 
 
@@ -73,11 +71,11 @@ def _shown(text: str) -> str:
 
 def _known(mind: Mind, ep: Episode, window: list[dict]) -> list[tuple[int, str]]:
     """What the model may say a fact builds on, repeats or replaces: what was in mind during
-    these turns, and what the mind holds nearest what the user said."""
+    these turns, and what the mind holds nearest what anyone but the agent said."""
     ids = ep.recalled_between(window[0]["ts"], window[-1]["ts"])
     every = [t["name"] for t in mind.topics()]
     for t in window:
-        if t["source"] == "user":
+        if t["source"] != "agent":
             ids += [r.id for r in mind.recall(t["text"][:1000], topics=every, k=3)]
     ids = list(dict.fromkeys(ids))[:KNOWN]
     return [(i, mind.content(i)) for i in ids]
@@ -128,19 +126,22 @@ def _record(mind, ep, drawer, window, fact, known_ids, existing, described, born
     cited = [window[i - 1] for i in fact.get("turns") or [] if isinstance(i, int) and 1 <= i <= len(window)]
     if not content or not cited:
         return None
-    said = SAID_BY.get(fact.get("said_by"), "inference")
     # Attributed to whoever said it: a claim put in a speaker's mouth that none of its turns
     # has them saying is the model's inference.
-    if said in ("user", "agent") and not any(t["source"] == said for t in cited):
-        said = "inference"
+    by = fact.get("said_by") if any(t["source"] == fact.get("said_by") for t in cited) else "inference"
     ids = lambda f: {i for i in (fact.get(f) if isinstance(fact.get(f), list) else [fact.get(f)])
                      if isinstance(i, int) and i in known_ids and mind.current(i)}
     same, replaces, builds_on = ids("same_as"), ids("replaces"), ids("builds_on")
+    if said.kind(by) == said.SOMEONE:
+        # Two people who disagree each keep their claim, and one nobody can name is never known to
+        # be the one who spoke before.
+        own = {m for m in replaces if said.name(by) and evidence.said_only_by(mind, m, by)}
+        replaces, builds_on = own, builds_on | (replaces - own)
     keys = [t["key"] for t in cited]
     at = cited[-1]["ts"]
     if same:
         mid = min(same)
-        mind.confirm(mid, source=said, at=at, episode=ep.id, reasoner=drawer.model, drawn_from=keys)
+        mind.confirm(mid, source=by, at=at, episode=ep.id, reasoner=drawer.model, drawn_from=keys)
         return "confirmed", mid, {mid} | builds_on
     topics = set()
     for name in fact.get("topics") or []:
@@ -160,7 +161,7 @@ def _record(mind, ep, drawer, window, fact, known_ids, existing, described, born
     volatility = fact.get("volatility") if fact.get("volatility") in belief.HALF_LIFE else None
     old = min(replaces) if replaces else None
     key = "drawn:" + hashlib.sha256(f"{ep.id}\0{window[-1]['seq']}\0{content}".encode()).hexdigest()
-    mid = mind.remember(content, source=said, topics=sorted(topics), at=at, episode=ep.id, key=key,
+    mid = mind.remember(content, source=by, topics=sorted(topics), at=at, episode=ep.id, key=key,
                         volatility=volatility, supersedes=old, superseded_by_judgment_of="inference",
                         associate=[*(m for m, ks in born if ks & set(keys)), *sorted(builds_on),
                                    *([old] if old else [])],

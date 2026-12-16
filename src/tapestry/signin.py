@@ -319,9 +319,9 @@ class Pages:
             'placeholder="work laptop"></label><br>It tells this key apart from others with the same name.</p>')
         days = int(episode.KEEP // 86400)
         if client.software_id == SOFTWARE_ID:
-            sends = ("conversations", f"""<p>From that machine, this server receives what you and the agent say in
-each conversation, and what the agent writes to its own memory files. Tool output isn't sent. Conversations
-are kept here for {days} days so lasting facts can be drawn from them, then let go.</p>""")
+            sends = ("conversations", f"""<p>From that machine, this server receives what you, the agent and others say in
+each conversation, and what the agent writes to its own memory files. Of a tool's output, only the words it marks
+as said by someone are sent. Conversations are kept here for {days} days so lasting facts can be drawn from them, then let go.</p>""")
         else:
             sends = ("tools", """<p>It gets Tapestry's tools. What it notes through them is remembered. Its
 conversations aren't sent here, so nothing from them is remembered on its own.</p>""")
