@@ -49,6 +49,40 @@ def hook(event, **kw):
     return json.loads(out) if out else None
 
 
+SIGNED_IN = {"url": "http://127.0.0.1:9", "client_id": "c", "token_endpoint": "http://127.0.0.1:9/token",
+             "resource": None, "access_token": "a", "refresh_token": "r", "expires_at": 4102444800}
+
+
+def runs_with(monkeypatch, user_home, own):
+    """A Claude Code of the user whose home this is, with a configuration directory of its own there, or the usual one."""
+    monkeypatch.setenv("HOME", str(user_home))
+    if own:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(user_home / own))
+    else:
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+
+def test_each_configuration_directory_is_an_agent_with_a_mind_and_a_key_of_its_own(repo, tmp_path, monkeypatch):
+    """docs/interfaces/HOOKS.md."""
+    monkeypatch.delenv("TAPESTRY_HOME")
+    runs_with(monkeypatch, tmp_path, None)
+    assert cc.mind_path() == tmp_path / ".tapestry" / "minds" / "tester.db"
+    for own in (None, "agents/ash", "agents/wren"):
+        runs_with(monkeypatch, tmp_path, own)
+        shown = hook("UserPromptSubmit", cwd=str(repo), session_id="s1", prompt="Sam keeps bees in Vermont?")
+        assert "Sam keeps bees" not in json.dumps(shown)
+        mind = cc.open_mind()
+        mind.remember("Sam keeps bees in Vermont.", source="user")
+        mind.close()
+    runs_with(monkeypatch, tmp_path, None)
+    shown = hook("UserPromptSubmit", cwd=str(repo), session_id="s2", prompt="Sam keeps bees in Vermont?")
+    assert "Sam keeps bees" in json.dumps(shown)
+    (cc.home() / "remote.json").write_text(json.dumps(SIGNED_IN))
+    assert cc.server()["url"] == SIGNED_IN["url"]
+    runs_with(monkeypatch, tmp_path, "agents/ash")
+    assert cc.server() is None
+
+
 def test_project_topic_is_the_git_root(repo):
     assert cc.project_topic(str(repo / "src")) == "atlas"
 
@@ -272,15 +306,15 @@ def test_conversations_waiting_for_a_model_nobody_chose_are_told_to_the_next_ses
     assert "1 past conversation is waiting" in ctx and "tapestry draw-with claude" in ctx
 
 
-def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("own", [None, "agents/ash"])
+def test_host_memory_writes_join_the_episode_as_the_agents_words(repo, tmp_path, monkeypatch, own):
     # docs/interfaces/HOOKS.md: the host's memory writes are the agent's own words in the
     # episode, drawn like anything else it said, never a memory on their own.
-    fake_home = tmp_path / "fakehome"
-    mem = fake_home / ".claude" / "projects" / "p" / "memory" / "note.md"
+    runs_with(monkeypatch, tmp_path, own)
+    mem = tmp_path / (own or ".claude") / "projects" / "p" / "memory" / "note.md"
     mem.parent.mkdir(parents=True)
     mem.write_text("---\nname: terse\ndescription: answers\nmetadata:\n  type: feedback\n---\n\n"
                    "The user prefers terse answers.\n")
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
     write = dict(tool_name="Write", tool_input={"file_path": str(mem)}, cwd=str(repo),
                  session_id="s1", transcript_path=_transcript(tmp_path, "Keep answers short, please."))
     hook("PostToolUse", **write)

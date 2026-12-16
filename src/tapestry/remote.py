@@ -1,7 +1,7 @@
 """Reaching a mind on a Tapestry server (PLAN.md stage 6).
 
 A machine connected to a server keeps its sign-in there, in `remote.json` beside its own state
-(docs/primitives/KEY.md: the host holds a key, never the model). Everything the hooks and tools would
+(docs/primitives/KEY.md: the host holds a key, and shows it to no one). Everything the hooks and tools would
 do to a mind on this machine is sent there instead, and the server does it with the same code. How a
 machine signs in, stays signed in and lets go is `machine_signin`'s.
 """

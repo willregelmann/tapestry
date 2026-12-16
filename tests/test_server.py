@@ -39,7 +39,7 @@ class FakeGitHub:
 
 @pytest.fixture
 def srv(tmp_path, monkeypatch):
-    monkeypatch.delenv(cc.SERVER_OPTION, raising=False)
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_SERVER", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
     monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "")
     # What a hook leaves to a process of its own happens at once, in this one.
@@ -455,7 +455,7 @@ def test_a_read_only_key_keeps_nothing_even_while_its_server_is_away(tmp_path, m
 def test_what_is_said_before_a_machines_key_is_approved_is_added_once_it_is(tmp_path, monkeypatch, srv, repo):
     """docs/interfaces/HOOKS.md: until the person approves it, a session is one that can't reach its mind."""
     monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path / "new"))
-    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", srv["url"])
     monkeypatch.setattr(cc, "connect_in_background", lambda url: None)
     hook("SessionEnd", session_id="s1", cwd=str(repo), transcript_path=str(transcript(tmp_path, ("user", "Sam keeps bees."))))
     assert "MEMORY IS BEHIND: 1 turn " in hook("SessionStart", session_id="s2", cwd=str(repo))
@@ -1269,6 +1269,22 @@ def test_an_answer_to_another_request_never_connects_a_machine_or_stops_it_waiti
     assert who["mind"] == "ash"
 
 
+def test_two_agents_on_one_machine_ask_for_keys_that_can_be_told_apart(tmp_path, monkeypatch, srv):
+    """docs/primitives/KEY.md: two keys can always be told apart."""
+    import webbrowser
+    _, session = owner_session(srv)
+    monkeypatch.setattr(webbrowser, "open", browser(srv, session, mind="ash"))
+    monkeypatch.delenv("TAPESTRY_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for own in (".claude-ash", ".claude-wren"):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / own))
+        assert cli.main(["connect", srv["url"]]) == 0
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    assert cli.main(["connect", srv["url"], "--hermes"]) == 0
+    assert [k["name"].split(" on ")[0] for k in srv["reg"].keys()] == [
+        "Claude Code (~/.claude-ash)", "Claude Code (~/.claude-wren)", "Hermes (~/.hermes)"]
+
+
 def test_disconnecting_a_machine_revokes_its_key(tmp_path, monkeypatch, srv):
     """docs/interfaces/COMMANDS.md."""
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
@@ -1298,7 +1314,7 @@ def test_a_host_with_no_key_sends_the_person_to_sign_in_itself(tmp_path, monkeyp
     the session is one that can't reach its mind."""
     home = tmp_path / "new-machine"
     monkeypatch.setenv("TAPESTRY_HOME", str(home))
-    monkeypatch.setenv(cc.SERVER_OPTION, srv["url"])
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", srv["url"])
     asked = []
     monkeypatch.setattr(cc, "connect_in_background", asked.append)
     assert hook("SessionStart", session_id="s1", cwd=str(repo)).startswith("[MEMORY UNAVAILABLE")
