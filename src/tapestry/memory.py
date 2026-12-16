@@ -176,6 +176,35 @@ def replaced_by(mind: "Mind", memory_ids: list[int]) -> list[int]:
         f"SELECT id FROM memories WHERE superseded_by IN ({_marks(memory_ids)}) ORDER BY id", memory_ids)]
 
 
+def current_without(mind: "Mind", gone: Iterable[int], *, withdrawn: Iterable[int] = ()) -> list[int]:
+    """What would be current again if `gone` went, and what they had `withdrawn` no longer were."""
+    gone, withdrawn = set(gone), set(withdrawn)
+    return [m for m in sorted({*replaced_by(mind, list(gone)), *withdrawn} - gone)
+            if _past(mind, m, gone)[1] is None
+            and (m in withdrawn or mind.db.execute("SELECT withdrawn_at FROM memories WHERE id=?", (m,)).fetchone()[0] is None)]
+
+
+def _past(mind: "Mind", memory_id: int, gone: set[int]) -> tuple[int, int | None]:
+    """The last in this memory's line of replacements before the first that isn't in `gone`, and
+    that one, or None when the line ends with them."""
+    last, after = memory_id, superseded_by(mind, memory_id)
+    while after in gone:
+        last, after = after, superseded_by(mind, after)
+    return last, after
+
+
+def hand_on(mind: "Mind", gone: list[int]) -> None:
+    """Whatever a memory about to go had replaced passes to what replaced that memory in turn, on the
+    same word, and is superseded by nothing when nothing did."""
+    going = set(gone)
+    for m in replaced_by(mind, gone):
+        if m not in going:
+            last, after = _past(mind, m, going)
+            mind.db.execute("UPDATE memories SET superseded_by=? WHERE id=?", (after, m))
+            if after is not None:
+                evidence.superseded_like(mind, m, last, after)
+
+
 def replacements(mind: "Mind") -> tuple[dict[int, int], dict[int, list[int]]]:
     """Each superseded memory's current replacement, and each memory's predecessors."""
     nxt = dict(mind.db.execute("SELECT id, superseded_by FROM memories WHERE superseded_by IS NOT NULL"))
@@ -201,10 +230,9 @@ def surface(mind: "Mind", memory_ids: Iterable[int], *, at: float) -> None:
 def forget(mind: "Mind", gone: list[int], *, for_good: bool) -> None:
     """Take these memories out, last, once nothing hangs off them. `for_good` remembers that each
     was forgotten, never what it said, so it's never recorded again; otherwise only that its number
-    was used. What they had replaced is current again."""
+    was used."""
     marks = _marks(gone)
     rows = mind.db.execute(f"SELECT id, content, key FROM memories WHERE id IN ({marks})", gone).fetchall()
-    mind.db.execute(f"UPDATE memories SET superseded_by=NULL WHERE superseded_by IN ({marks})", gone)
     mind.db.execute(f"DELETE FROM surfaced WHERE memory_id IN ({marks})", gone)
     mind.db.executemany("INSERT INTO memories_fts(memories_fts, rowid, content) VALUES('delete', ?, ?)",
                         [(mid, said) for mid, said, _ in rows])

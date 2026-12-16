@@ -11,7 +11,7 @@ What the mind learns is not a change. A fact noted or drawn from a conversation,
 - **Every deliberate change is recorded as it is made.** A change that can't be recorded isn't made, and nothing of this kind is done to a mind any other way.
 - **A recorded change is never rewritten or removed.** Undoing one adds a change that puts back what was there, and that one can be undone in turn.
 - **Undoing reaches only what the change touched.** Everything learned or changed since stays as it is.
-- An undo applies only where the mind is still as the change left it. Otherwise it changes nothing and says what is in the way.
+- An undo applies only where the mind is still as the change left it. Otherwise it changes nothing and says what is in the way. A topic made since is never taken for one that was removed.
 - Everything one session changed can be undone together. A change that can't be undone is passed over and named, and the rest are still undone.
 - **A change never holds what a memory says.** It names memories by number, and when a memory is forgotten the reasons given for changing it go too. Forgetting is not a change and can't be undone.
 - A change to how a memory is filed is still recorded as evidence on that memory, and so is undoing it.

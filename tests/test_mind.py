@@ -137,6 +137,28 @@ def test_forgetting_a_correction_makes_what_it_corrected_current_again(mind):
     assert not [e for e in mind.evidence(old) if e["kind"] == "supersede"]
 
 
+def test_forgetting_a_correction_since_corrected_leaves_what_it_corrected_in_the_past(mind):
+    # docs/primitives/MEMORY.md: what it had replaced passes to whatever replaced it in turn.
+    pink = mind.remember("The user's favorite color is pink.", source="user", at=1.0)
+    blue = mind.remember("The user's favorite color is blue.", source="user", at=2.0, supersedes=pink)
+    teal = mind.remember("The user's favorite color is teal.", source="user", at=3.0, supersedes=blue)
+    green = mind.remember("The user's favorite color is green.", source="tool", at=4.0, supersedes=teal)
+    assert mind.forget(blue).restored == []
+    assert mind.forget(teal).restored == []
+    assert [m["id"] for m in mind.memories(["general"])] == [green] and mind.superseded_by(pink) == green
+    last = mind.evidence(pink)[-1]
+    assert (last["kind"], last["source"], last["ts"], last["note"]) == ("supersede", "tool", 4.0, f"superseded by {green}")
+    assert len(mind.evidence(pink)) == 2    # nothing left says what it was superseded by before
+    assert mind.forget(green).restored == [pink] and mind.current(pink)
+
+
+def test_a_note_that_cant_be_made_leaves_no_topic_behind(mind):
+    # docs/primitives/MEMORY.md: a fact that can't be recorded is reported; nothing of it is kept.
+    with pytest.raises(KeyError):
+        mind.remember("Hives face south.", source="user", topics=["bees"], associate=[99])
+    assert "bees" not in [t["name"] for t in mind.topics()]
+
+
 def test_superseding_an_unknown_memory_rolls_back_the_whole_note(mind):
     before = mind.db.execute("SELECT count(*) FROM memories").fetchone()[0]
     with pytest.raises(KeyError):

@@ -220,6 +220,14 @@ def test_drawing_a_reading_again_leaves_what_was_since_superseded_in_the_past(mi
     assert mind.superseded_by(swarms) == new and not mind.current(swarms)
 
 
+def test_forgetting_a_correction_leaves_what_its_source_stopped_saying_withdrawn(mind):
+    _, swarms = first_reading(mind)
+    again(mind, [HIVES], at=200.0)
+    consolidate.consolidate(mind, Reader([]))
+    new = mind.remember("Colonies swarm in spring.", source="user", supersedes=swarms)
+    assert mind.forget(new).restored == [] and not mind.current(swarms)
+
+
 def test_a_source_read_again_unchanged_changes_nothing(mind):
     first_reading(mind)
     before = mind.db.execute("SELECT count(*) FROM evidence").fetchone()[0]

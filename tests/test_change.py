@@ -131,6 +131,19 @@ def test_an_undo_refuses_and_changes_nothing_where_the_mind_has_moved_on(mind, i
     assert _state(mind) == standing
 
 
+def test_undoing_a_merge_never_files_a_memory_in_a_topic_made_since(mind):
+    # docs/primitives/CHANGE.md: a topic made since is never taken for one that was removed.
+    mind.topic("bees", "The hives.")
+    hives = mind.remember("Sam keeps two hives.", source="user", topics=["bees"])
+    filed, _ = change.move(mind, "bees", "atlas", session="s1")
+    mind.topic("salary", "What Sam earns.")
+    with pytest.raises(change.Stale, match="removed since"):
+        change.undo(mind, filed["change"])
+    assert mind.memory(hives)["topics"] == ["atlas"]
+    assert change.undo_session(mind, "s1")["refused"] == []
+    assert mind.memory(hives)["topics"] == ["bees"] and mind.memories(["salary"]) == []
+
+
 def test_a_change_is_undone_only_once(mind):
     made = change.describe(mind, "atlas", "The atlas office.")
     change.undo(mind, made["change"])

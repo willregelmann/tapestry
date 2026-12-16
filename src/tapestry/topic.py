@@ -4,6 +4,8 @@ Rules this module enforces:
 - A memory filed in no topic is in the general one, which every lookup searches.
 - A topic is everything under it too, and never what is above or beside it.
 - A topic sits under one that exists.
+- A topic's number is never given to another, even after it has gone, so undoing a change can't file
+  a memory in a stranger.
 - Filing a memory, and taking it out again, are recorded as evidence on that memory.
 
 Once a mind is open, only this module writes these tables, always inside a transaction its caller holds (Mind.transaction).
@@ -84,14 +86,20 @@ def ids(mind: "Mind") -> dict[str, int]:
 
 
 def create(mind: "Mind", name: str, description: str = "", *, again: int | None = None) -> int:
-    """A new topic. One put back after it was removed is given its id `again`, when that is free."""
+    """A new topic. One put back after it was removed is given its number `again`."""
     over = above(name)
     if over and id_of(mind, over) is None:
         raise ValueError(f"there is no topic {over!r} to put {name!r} under; describe {over!r} first")
-    if again is not None and at(mind, again) is not None:
-        again = None
     return mind.db.execute("INSERT INTO topics(id, name, description, created_at) VALUES (?,?,?,?)",
-                           (again, name, description, time.time())).lastrowid
+                           (_next_id(mind) if again is None else again, name, description, time.time())).lastrowid
+
+
+def _next_id(mind: "Mind") -> int:
+    # A topic is removed only by a change, which is kept for good and names its number.
+    changed = mind.db.execute("SELECT 1 FROM sqlite_master WHERE name='changes'").fetchone()
+    had = changed and mind.db.execute(
+        "SELECT max(json_extract(detail, '$.topic')) FROM changes WHERE act='describe'").fetchone()[0]
+    return max(mind.db.execute("SELECT coalesce(max(id), 0) FROM topics").fetchone()[0], had or 0) + 1
 
 
 def describe(mind: "Mind", topic_id: int, description: str) -> None:
