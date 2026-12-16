@@ -37,6 +37,18 @@ jobs:
         run: uv run --frozen python -c "from tapestry.embed import fetch_model; fetch_model()"
       - run: uv run --frozen pytest -q
 
+  image:
+    name: Server image
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --tag tapestry --file deploy/Dockerfile .
+      - name: Embed a sentence in it
+        run: docker run --rm tapestry python -c "from tapestry.embed import Encoder; print(Encoder()(['Sam keeps bees.']).shape)"
+      - name: Start the server's command line in it
+        run: docker run --rm tapestry tapestry server account
+
   plugin:
     name: Plugin manifests
     runs-on: ubuntu-26.04
