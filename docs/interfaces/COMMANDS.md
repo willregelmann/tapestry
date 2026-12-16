@@ -11,6 +11,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Attach | Sets which mind, among those an agent holds keys to, its sessions on a machine, or in one place, attach to |
 | Keys | Shows each key's agent, machine and mind, what it may do, and when it was last used |
 | Revoke | Cuts a key off. The mind, and what the key wrote, are untouched |
+| Disconnect | Has an agent on this machine give up its key, which revokes it. Its sessions here attach to the mind kept on this machine |
 | History | Every change to what the owner's [account](../primitives/ACCOUNT.md) owns, and any reading of a mind by whoever runs Tapestry |
 | Status | Shows whether a mind is behind, and whether [background work](JOBS.md) is behind |
 | Model | Chooses the model that draws facts in the [background](JOBS.md) for the minds on the owner's own machine, or none, after saying what it would send where |
@@ -27,6 +28,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 - A host with no choice made gets one default mind, so ordinary use never needs a command.
 - Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind, redrawing its conversations, and mounting a newer knodule or removing one, say what will go and ask the owner first.
 - Redrawing never runs alongside background work on the same mind, so no conversation is taken back halfway through being drawn.
+- Disconnecting always leaves the machine without its key. When the key couldn't be revoked, it says that the key still stands, and how to revoke it.
 - Revoking a key never takes anything from a mind. Only destroying does.
 - A model that can't run on the owner's machine is never chosen. Choosing it says why, and changes nothing.
 - Commands show only the signed-in owner's minds, and never reveal that other accounts or their minds exist.

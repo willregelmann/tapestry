@@ -134,7 +134,8 @@ def server() -> dict | None:
         return srv
     url = (os.environ.get(SERVER_OPTION) or _plugin_option("server")).strip().rstrip("/")
     return {"url": url, "why": f"this machine isn't approved on {url} yet: a page to approve it opens in the browser"
-                               f" when a session starts (or run `tapestry connect {url}`)"} if url else None
+                               f" when a session starts (or run `tapestry connect {url}`, with `--no-browser` when"
+                               " the browser is on another machine)"} if url else None
 
 
 def connect_in_background(url: str) -> None:

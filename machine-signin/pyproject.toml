@@ -1,0 +1,13 @@
+[project]
+name = "machine-signin"
+version = "0.0.0"
+description = "Signs a program on one machine in to a server with OAuth, once a person approves it in a browser, and keeps it signed in."
+requires-python = ">=3.11"
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["machine_signin*"]
