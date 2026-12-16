@@ -11,6 +11,7 @@ The pages a person opens in their own browser to sign in to Tapestry, and to app
 
 ## Invariants
 
+- Only people that whoever runs the server lets in can sign in. Anyone else is told so, and no account is opened for them.
 - **A key comes to exist only here, by the account's person approving it.** Approving a key for a new mind creates that mind in their account.
 - **The person always says which mind.** The page shows every mind they own and a new one they name there, and none is chosen until they choose it, however few there are.
 - The approval says what will be sent from the agent's machine, how long it is kept, and whether it goes on to a model. It never promises more is remembered than the host can send: a host without Tapestry's hooks gets the tools, and nothing from its conversations is remembered on its own.

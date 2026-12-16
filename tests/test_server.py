@@ -18,6 +18,7 @@ from tests.test_mind import toy_encode
 
 
 OWNER = 4417
+LET_IN = {OWNER, 7}   # the GitHub accounts the server lets in
 
 
 class FakeGitHub:
@@ -47,7 +48,7 @@ def srv(tmp_path, monkeypatch):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
-    web = app.listen(app.create_app(served_, url, FakeGitHub()), "127.0.0.1", port)
+    web = app.listen(app.create_app(served_, url, FakeGitHub(), LET_IN), "127.0.0.1", port)
     t = threading.Thread(target=web.run, daemon=True)
     t.start()
     while not web.started:
@@ -112,11 +113,11 @@ def approval_page(srv, session, ask):
 
 
 def decide(srv, session, request, origin=None, **form):
-    """Answer the approval page. Returns (status, headers, body)."""
+    """Answer the approval page, for a client running on a laptop. Returns (status, headers, body)."""
     return http(srv, "POST", "/approve", {"Cookie": f"{signin.SESSION_COOKIE}={session}",
                                           "Origin": origin or srv["url"],
                                           "Content-Type": "application/x-www-form-urlencoded"},
-                urllib.parse.urlencode({"request": request, "decision": "approve", **form}))
+                urllib.parse.urlencode({"request": request, "decision": "approve", "runs_on": "laptop", **form}))
 
 
 def submitted(page):
@@ -565,7 +566,7 @@ def test_a_session_opens_its_own_accounts_minds_in_the_viewer_and_a_key_never_op
     assert session.encode() not in (srv["home"] / "control.db").read_bytes()
 
 
-def test_anyone_who_signs_in_with_github_has_an_account_of_their_own_that_starts_empty(srv):
+def test_whoever_is_let_in_has_an_account_of_their_own_that_starts_empty(srv):
     """docs/primitives/ACCOUNT.md: a person signs in with an identity they already have somewhere else."""
     code, session = sign_in(srv, github_id=7)
     assert code == 302 and session
@@ -675,7 +676,7 @@ def test_redrawing_a_served_mind_waits_for_the_server_s_background_work_on_it(mo
 def test_what_background_work_left_for_one_account_is_never_told_to_another(tmp_path, monkeypatch, srv, repo):
     """docs/primitives/ACCOUNT.md: nothing done in one account can reach another account's minds."""
     desk = tmp_path / "desk"
-    connected(srv, desk, "Claude Code on desk", github_id=7)
+    connected(srv, desk, "Claude Code on desk", github_id=7, mind="new", new_name="sam")
     theirs = srv["reg"].minds(srv["reg"].account_called("user7")["id"])[0]
     srv["app"].served(theirs).state.behind.add("drawing facts failed (sam's secret reason)")
     laptop = machine(tmp_path, monkeypatch, srv, "laptop")
@@ -1066,22 +1067,45 @@ def test_approving_a_key_for_a_new_mind_creates_that_mind_in_their_account(tmp_p
     assert any("Created the mind 'link'" in w for w in said) and any(f"Approved key {who['id']}" in w for w in said)
 
 
-def test_a_person_with_no_mind_or_one_approves_without_choosing_a_mind(tmp_path, srv):
+def chosen(page):
+    """The minds the approval page offers, and whether it has chosen each for the person."""
+    import re
+    return {value: "checked" in rest for value, rest in re.findall(r'name="mind" value="([^"]*)"([^>]*)>', page)}
+
+
+def test_the_person_always_says_which_mind_however_few_they_own(srv):
+    """docs/interfaces/SIGN_IN.md: none is chosen until they choose it."""
     _, session = sign_in(srv, github_id=7)
-    pages = []
-    for machine_name in ("laptop", "desktop"):
-        ask, exchange = ask_as(srv, f"Claude Code on {machine_name}", software_id="tapestry")
+    for owned in ([], ["kestrel"], ["kestrel", "rook"]):
+        ask, _ = ask_as(srv)
         _, page, request = approval_page(srv, session, ask)
-        pages.append(page)
+        assert chosen(page) == {**{name: False for name in owned}, "new": False}
         code, h, _ = decide(srv, session, request, **submitted(page))
-        assert code == 302, page
-        exchange(h["Location"])
-    minds = srv["reg"].minds(srv["reg"].account_called("user7")["id"])
-    assert [m["name"] for m in minds] == ["user7"]
-    assert {k["mind"] for k in srv["reg"].keys(minds[0]["account_id"])} == {"user7"}
-    assert all(" required" not in page for page in pages)
-    _, owners_page, _ = approval_page(srv, owner_session(srv)[1], ask_as(srv)[0])
-    assert " required" in owners_page   # two minds: the owner chooses
+        assert code == 200 and "Location" not in h
+        assert len(srv["reg"].keys()) == len(owned)
+        decide(srv, session, request, mind="new", new_name="rook" if owned else "kestrel")
+
+
+def test_two_keys_can_always_be_told_apart_by_where_they_run(srv):
+    """docs/primitives/KEY.md: the person says whichever of the agent and machine the request leaves out."""
+    _, session = owner_session(srv)
+    ask, _ = ask_as(srv, "Claude Desktop")
+    _, _, request = approval_page(srv, session, ask)
+    code, h, _ = decide(srv, session, request, mind="will", runs_on=" ")
+    assert code == 200 and "Location" not in h and srv["reg"].keys() == []
+    decide(srv, session, request, mind="will", runs_on="the kitchen pi")
+    ask, _ = ask_as(srv, "Claude Code on desk", software_id="tapestry")
+    _, _, request = approval_page(srv, session, ask)
+    decide(srv, session, request, mind="will", runs_on="")
+    assert [k["name"] for k in srv["reg"].keys()] == ["Claude Desktop on the kitchen pi", "Claude Code on desk"]
+
+
+def test_only_people_the_server_lets_in_can_sign_in(srv):
+    """docs/interfaces/SIGN_IN.md: anyone else is told so, and no account is opened for them."""
+    before = srv["reg"].accounts()
+    code, session = sign_in(srv, github_id=666)
+    assert code == 403 and session is None
+    assert srv["reg"].accounts() == before
 
 
 def test_the_approval_never_promises_more_is_remembered_than_the_host_can_send(srv):
