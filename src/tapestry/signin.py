@@ -343,7 +343,7 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
     <label class="choice"><input type="radio" name="access" value="write" checked> Read and write</label>
     <label class="choice"><input type="radio" name="access" value="read"> Read only: nothing it says is remembered</label>
   </fieldset>
-  <p class="quiet">The key goes to the program on that machine, never to the model, and never appears on this page.</p>
+  <p class="quiet">The key goes to the program on that machine, and never appears on this page.</p>
   <button name="decision" value="approve">Approve</button>
   <button name="decision" value="decline" class="quiet" formnovalidate>Decline</button>
 </form>"""

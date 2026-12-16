@@ -25,7 +25,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 ## Invariants
 
 - **No session is ever attached to a mind its owner didn't choose.** Attaching is explicit, and a session can always tell which mind it is attached to.
-- A host with no choice made gets one default mind, so ordinary use never needs a command.
+- An agent with no choice made gets one default mind of its own, so ordinary use never needs a command.
 - Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind, redrawing its conversations, and mounting a newer knodule or removing one, say what will go and ask the owner first.
 - Redrawing never runs alongside background work on the same mind, so no conversation is taken back halfway through being drawn.
 - Disconnecting always leaves the machine without its key. When the key couldn't be revoked, it says that the key still stands, and how to revoke it.

@@ -50,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("hook")
     sub.add_parser("mcp")
     jb = sub.add_parser("jobs")
-    jb.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    jb.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     jw = sub.add_parser("draw-with")
     jw.add_argument("which", choices=draw.CHOICES)
     ing = sub.add_parser("ingest")
@@ -64,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--cwd", default=".")
     rec.add_argument("-k", type=int, default=5)
     vw = sub.add_parser("view")
-    vw.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    vw.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     vw.add_argument("--port", type=int, default=0)
     vw.add_argument("--no-browser", action="store_true", help="print the address without opening it")
     vw.add_argument("--detach", action="store_true",
@@ -76,16 +76,16 @@ def main(argv: list[str] | None = None) -> int:
     rf.add_argument("--base", default="", help="where the files are found: each one's address is BASE/its path"
                                                " as given, rather than where it is on this machine")
     rf.add_argument("--gone", action="store_true", help="these sources are gone: what only they said is withdrawn")
-    rf.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    rf.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     rd = sub.add_parser("redraw")
     rd.add_argument("conversations", nargs="*", help="the session ids of the conversations")
     rd.add_argument("--all", action="store_true", help="every kept conversation anything was drawn from")
-    rd.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    rd.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     rd.add_argument("--yes", action="store_true", help="don't ask before taking anything back")
     cn = sub.add_parser("connect", help="reach this machine's mind on a Tapestry server")
     cn.add_argument("url")
     cn.add_argument("--name", default="", help="what the key is called, e.g. 'Ash (Hermes) on the pi';"
-                                               " default: the agent and this machine's name")
+                                               " default: the agent, by the directory it runs with, and this machine's name")
     cn.add_argument("--no-browser", action="store_true", help="print the approval page's address, to open on"
                     " any machine, and read back the address that browser ends at")
     cn.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     ka.add_argument("verb", choices=["list", "revoke"])
     ka.add_argument("id", nargs="?", help="the key to revoke")
     sm = sub.add_parser("sample", help="rate a few recent highlights: relevant, in context, used, and still true?")
-    sm.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    sm.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     sm.add_argument("-n", type=int, default=10, help="how many highlights to rate")
     sm.add_argument("--days", type=float, default=7.0, help="how far back to look, and to report")
     sm.add_argument("--report", action="store_true", help="only report precision so far")
@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     kn.add_argument("--name", default="", help="publish: its name, if not the topic's")
     kn.add_argument("--follows", default="", help="publish: the file of the version this one follows")
     kn.add_argument("--topic", default="", help="mount: the topic to mount it in, if not its own name")
-    kn.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
+    kn.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     kn.add_argument("--yes", action="store_true", help="don't ask first")
     imp = sub.add_parser("import-mnemonic")
     imp.add_argument("args", nargs=argparse.REMAINDER)
@@ -246,10 +246,12 @@ def main(argv: list[str] | None = None) -> int:
         from pathlib import Path
         from tapestry.hosts import claude_code as cc
         if args.hermes is None:
-            home, who_uses = cc.home(), "Sessions on this machine"
+            host, runs_with, home = "Claude Code", cc.config_dir(), cc.home()
         else:
-            home = Path(args.hermes or os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser() / "tapestry"
-            who_uses = "Hermes on this machine"
+            runs_with = Path(args.hermes or os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser().absolute()
+            host, home = "Hermes", runs_with / "tapestry"
+        shown = f"~/{runs_with.relative_to(Path.home())}" if runs_with.is_relative_to(Path.home()) else runs_with
+        agent = f"{host} ({shown})"
         if args.cmd == "disconnect":
             if (srv := remote.configured(home)) is None:
                 print("Not connected to a server; nothing changed.")
@@ -259,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
                 remote.disconnect(home)
             except remote.Unreachable as e:
                 stands = e
-            print(f"Disconnected: {who_uses} will use the mind kept on this machine.")
+            print(f"Disconnected: {agent} will use the mind kept on this machine.")
             if held := remote.Outbox(home / "outbox.jsonl").waiting():
                 print(f"{held} turns held for the server weren't sent. Connect to the same mind again to send them.")
             if stands:
@@ -269,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         import socket
         import webbrowser
-        name = args.name or f"{'Claude Code' if args.hermes is None else 'Hermes'} on {socket.gethostname().split('.')[0]}"
+        name = args.name or f"{agent} on {socket.gethostname().split('.')[0]}"
         quiet = (lambda text: None) if args.quiet else print
         try:
             who = remote.connect(home, args.url, name, said=quiet, pasted=sys.stdin if args.no_browser else None,
@@ -277,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         except remote.Unreachable as e:
             print(f"Not connected: {e}", file=sys.stderr)
             return 1
-        quiet(f"Connected: {who_uses} will reach the mind {who['mind']!r} on {args.url}, "
+        quiet(f"Connected: {agent} will reach the mind {who['mind']!r} on {args.url}, "
               f"as {who['name']} (key {who['id']}, {'reads and writes' if who['access'] == 'write' else 'reads only'}).")
         if args.hermes is not None:
             print("Restart the Hermes gateway for it to take effect.")
@@ -540,7 +542,7 @@ def _read(args) -> int:
 
 
 def _draws_for(mind: str):
-    """What gives the model that draws for the mind in this file, or the Claude Code user's when none
+    """What gives the model that draws for the mind in this file, or this Claude Code's when none
     is named: for that one the plugin's settings count, for any other only the choice made on this
     machine."""
     from pathlib import Path

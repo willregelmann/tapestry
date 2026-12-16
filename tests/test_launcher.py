@@ -146,6 +146,14 @@ def test_the_mcp_server_without_a_runtime_says_why_it_cannot_start(plugin):
     assert out.returncode == 1 and "setting itself up" in out.stderr
 
 
+def test_without_a_plugins_data_folder_the_runtime_is_kept_with_the_agents_mind(plugin, tmp_path):
+    env = {k: v for k, v in plugin.env.items() if k not in ("CLAUDE_PLUGIN_DATA", "TAPESTRY_HOME", "CLAUDE_CONFIG_DIR")}
+    for agent, kept in (({}, tmp_path), ({"CLAUDE_CONFIG_DIR": str(tmp_path / "ash")}, tmp_path / "ash")):
+        out = subprocess.run([str(LAUNCHER), "mcp"], capture_output=True, text=True, timeout=30,
+                             env={**env, "HOME": str(tmp_path), **agent})
+        assert f"{kept}/.tapestry/logs/install.log" in out.stderr
+
+
 def test_an_install_that_fails_leaves_no_marker_and_frees_the_lock(plugin, tmp_path):
     broken = tmp_path / "broken-root"          # has source to fingerprint, but can't be installed
     (broken / "src").mkdir(parents=True)
