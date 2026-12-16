@@ -11,16 +11,66 @@ Rules this module enforces:
   never added again.
 - An episode goes only after it has ended, every turn has had its facts drawn, and its
   time is up.
+- The words a forgotten memory came from leave every episode.
+
+Once a mind is open, only this module writes these tables.
 """
 
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import time
 from typing import TYPE_CHECKING, Iterable
 
+from tapestry.memory import CURRENT
+
 if TYPE_CHECKING:
     from tapestry.mind import Mind
+
+TABLES = """
+-- Episodes (docs/primitives/EPISODE.md): a session's conversation, word for word, kept for a
+-- while. `drawn_through` is the last turn facts have been drawn from.
+CREATE TABLE IF NOT EXISTS episodes (
+    id            TEXT PRIMARY KEY,
+    place         TEXT,
+    started_at    REAL NOT NULL,
+    ended_at      REAL,
+    drawn_through INTEGER NOT NULL DEFAULT 0,
+    kind          TEXT NOT NULL DEFAULT 'conversation',
+    address       TEXT,
+    title         TEXT,
+    topic         TEXT,
+    session       TEXT
+);
+CREATE TABLE IF NOT EXISTS turns (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    episode TEXT NOT NULL REFERENCES episodes(id),
+    key     TEXT NOT NULL UNIQUE,
+    source  TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    ts      REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS turns_episode ON turns(episode, seq);
+-- Which memories were recalled into an episode, and when.
+CREATE TABLE IF NOT EXISTS recalled (
+    episode   TEXT NOT NULL REFERENCES episodes(id),
+    memory_id INTEGER NOT NULL REFERENCES memories(id),
+    ts        REAL NOT NULL,
+    PRIMARY KEY (episode, memory_id, ts)
+);
+-- The turns a memory was drawn from, so forgetting it can take their words.
+CREATE TABLE IF NOT EXISTS drawn_from (
+    memory_id INTEGER NOT NULL REFERENCES memories(id),
+    turn_key  TEXT NOT NULL,
+    PRIMARY KEY (memory_id, turn_key)
+);
+-- Turns that were added once and have gone, expired or forgotten: only their keys, so
+-- a transcript read again doesn't bring them back.
+CREATE TABLE IF NOT EXISTS spent_turns (key TEXT PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS turns_no_edit BEFORE UPDATE ON turns
+BEGIN SELECT RAISE(ABORT, 'an episode is never edited'); END;
+"""
 
 KEEP = 30 * 86400          # how long an episode is kept once it ends: a tuning decision
 IDLE = 30 * 60             # an episode untouched this long has ended, said so or not
@@ -59,8 +109,7 @@ class Episode:
         asked = session_id or f"owner\0{at!r}"
         rid = "reading:" + hashlib.sha256(f"{asked}\0{address}".encode()).hexdigest()[:24]
         db = mind.db
-        with db:
-            db.execute("BEGIN IMMEDIATE")
+        with mind.transaction():
             fresh = db.execute(
                 "INSERT OR IGNORE INTO episodes(id, place, started_at, ended_at, kind, address, title, topic, session)"
                 " VALUES (?,?,?,?,'reading',?,?,?,?)", (rid, place, at, at, address, title, topic, session_id)).rowcount
@@ -126,7 +175,7 @@ class Episode:
         """The current memories that were in mind from `start` to `end`."""
         return [r[0] for r in self.mind.db.execute(
             "SELECT DISTINCT r.memory_id FROM recalled r JOIN memories m ON m.id = r.memory_id"
-            " WHERE r.episode=? AND r.ts BETWEEN ? AND ? AND m.superseded_by IS NULL AND m.withdrawn_at IS NULL",
+            f" WHERE r.episode=? AND r.ts BETWEEN ? AND ? AND {CURRENT}",
             (self.id, start, end))]
 
     def noted_this_moment(self) -> list[int]:
@@ -176,8 +225,7 @@ def expire(mind: "Mind", *, now: float | None = None, keep: float = KEEP, idle: 
         " < ?", (idle, idle, now - keep))]
     if not gone:
         return 0
-    with mind.db:
-        mind.db.execute("BEGIN IMMEDIATE")
+    with mind.transaction():
         for eid in gone:
             mind.db.execute("INSERT OR IGNORE INTO spent_turns SELECT key FROM turns WHERE episode=?", (eid,))
             mind.db.execute("DELETE FROM drawn_from WHERE turn_key IN (SELECT key FROM turns WHERE episode=?)",
@@ -187,3 +235,70 @@ def expire(mind: "Mind", *, now: float | None = None, keep: float = KEEP, idle: 
             mind.db.execute("DELETE FROM episodes WHERE id=?", (eid,))
     mind.scrub()
     return len(gone)
+
+
+# -- the words memories came from --------------------------------------------------------
+
+def drew(mind: "Mind", memory_id: int, turn_keys: Iterable[str]) -> None:
+    """Keep which turns a memory was drawn from, or said again in."""
+    mind.db.executemany("INSERT OR IGNORE INTO drawn_from VALUES (?,?)", [(memory_id, k) for k in turn_keys])
+
+
+def was_recalled(mind: "Mind", episode: str, memory_id: int) -> bool:
+    """Whether recall brought this memory into this episode."""
+    return mind.db.execute("SELECT 1 FROM recalled WHERE episode=? AND memory_id=?",
+                           (episode, memory_id)).fetchone() is not None
+
+
+def happened_in(mind: "Mind", place: str) -> bool:
+    """Whether any kept episode happened in this place."""
+    return mind.db.execute("SELECT 1 FROM episodes WHERE place=? LIMIT 1", (place,)).fetchone() is not None
+
+
+def drawn(mind: "Mind") -> list[str]:
+    """Every kept episode that something has been drawn from, oldest first."""
+    return [e for (e,) in mind.db.execute(
+        "SELECT e.id FROM episodes e WHERE EXISTS (SELECT 1 FROM turns t WHERE t.episode = e.id)"
+        " AND (e.drawn_through > 0 OR EXISTS (SELECT 1 FROM evidence v WHERE v.episode = e.id"
+        " AND v.reasoner IS NOT NULL)) ORDER BY e.started_at")]
+
+
+def can_be_drawn_again(mind: "Mind", episode: str) -> None:
+    """Refuse an episode that isn't there or whose words have gone."""
+    if mind.db.execute("SELECT 1 FROM episodes WHERE id=?", (episode,)).fetchone() is None:
+        raise KeyError(f"no conversation {episode}")
+    if mind.db.execute("SELECT 1 FROM turns WHERE episode=?", (episode,)).fetchone() is None:
+        raise ValueError(f"the words of conversation {episode} are gone, so it can't be drawn again")
+
+
+def take_back(mind: "Mind", episodes: list[str]) -> None:
+    """Leave these episodes as if nothing had been drawn from them. Their words stay."""
+    marks = ",".join("?" * len(episodes))
+    mind.db.execute(f"DELETE FROM drawn_from WHERE turn_key IN (SELECT key FROM turns WHERE episode IN ({marks}))", episodes)
+    mind.db.execute(f"UPDATE episodes SET drawn_through=0 WHERE id IN ({marks})", episodes)
+
+
+def forget(mind: "Mind", gone: list[int], *, words: bool) -> None:
+    """Let go of what ties these memories to episodes. With `words`, the turns they were drawn from
+    go too, and other memories drawn from the same turns no longer point at words that are gone."""
+    marks = ",".join("?" * len(gone))
+    keys = mind.db.execute(f"SELECT turn_key FROM drawn_from WHERE memory_id IN ({marks})", gone).fetchall() if words else []
+    mind.db.execute(f"DELETE FROM recalled WHERE memory_id IN ({marks})", gone)
+    mind.db.execute(f"DELETE FROM drawn_from WHERE memory_id IN ({marks})", gone)
+    mind.db.executemany("DELETE FROM turns WHERE key=?", keys)
+    mind.db.executemany("DELETE FROM drawn_from WHERE turn_key=?", keys)
+    mind.db.executemany("INSERT OR IGNORE INTO spent_turns VALUES (?)", keys)
+
+
+# -- minds written by older versions -----------------------------------------------------
+
+def upgrade(db: sqlite3.Connection) -> None:
+    """The key each turn came through (docs/primitives/KEY.md), and what makes an episode a reading:
+    where its source is found, what it is called, the topic it was read for and the session that asked."""
+    for table, cols in (("turns", (("via", "TEXT"),)),
+                        ("episodes", (("kind", "TEXT NOT NULL DEFAULT 'conversation'"), ("address", "TEXT"),
+                                      ("title", "TEXT"), ("topic", "TEXT"), ("session", "TEXT")))):
+        have = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
+        for col, decl in cols:
+            if col not in have:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")

@@ -27,7 +27,9 @@ from opentelemetry import trace
 
 from tapestry import belief
 from tapestry.episode import Episode, passage, waiting
-from tapestry.mind import GENERAL, Mind, above, says, topic_name
+from tapestry.evidence import says
+from tapestry.mind import Mind
+from tapestry.topic import GENERAL, above, topic_name
 
 WINDOW_CHARS = 48_000   # what one call reads at most
 TURN_CHARS = 8_000      # what one turn shows at most, so one long paste can't fill a window

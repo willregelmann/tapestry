@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from tapestry import render, share
+from tapestry import association, render, share
 from tapestry.knodule import Invalid, Knodule
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -83,8 +83,8 @@ def test_a_knodules_associations_say_which_memories_are_associated_never_how_str
     assert [len(a) for a in json.loads((tmp_path / "g.json").read_text())["associations"]] == [2]
     _mounted(mind, k)
     (a, b) = (h.id for h in mind.recall("tomatoes south bed aphids roses", topics=["garden"], k=2))
-    assert mind.associations(a)[b] == pytest.approx(share.BORN_STRENGTH, abs=1e-3)
-    assert mind.associations(b)[a] == pytest.approx(share.BORN_STRENGTH, abs=1e-3)
+    assert mind.associations(a)[b] == pytest.approx(association.BORN_STRENGTH, abs=1e-3)
+    assert mind.associations(b)[a] == pytest.approx(association.BORN_STRENGTH, abs=1e-3)
 
 
 def test_a_knodule_in_the_first_format_still_mounts_without_its_strengths(publisher, mind, tmp_path):
@@ -96,7 +96,7 @@ def test_a_knodule_in_the_first_format_still_mounts_without_its_strengths(publis
     first = {**raw, "format": "tapestry-knodule/1", "associations": [[*a, 0.9] for a in raw["associations"]]}
     _mounted(mind, Knodule.parse(first))
     strengths = [s for m in mind.memories(["garden"]) for s in mind.associations(m["id"]).values()]
-    assert strengths and all(s == pytest.approx(share.BORN_STRENGTH, abs=1e-3) for s in strengths)
+    assert strengths and all(s == pytest.approx(association.BORN_STRENGTH, abs=1e-3) for s in strengths)
 
 
 def test_a_mounted_knodule_is_a_topic_searched_only_when_opened(publisher, mind, tmp_path):

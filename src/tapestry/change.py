@@ -19,7 +19,8 @@ import json
 import time
 from typing import TYPE_CHECKING, Iterable
 
-from tapestry.mind import BORN_STRENGTH, STRENGTHEN, _faded, topic_name
+from tapestry import association, knodule, memory, topic as topic_, working
+from tapestry.topic import topic_name, within
 
 if TYPE_CHECKING:
     from tapestry.mind import Mind
@@ -45,7 +46,6 @@ CREATE TABLE IF NOT EXISTS change_memories (
 CREATE TRIGGER IF NOT EXISTS changes_no_edit BEFORE UPDATE OF id, at, session, by, act, detail, undoes ON changes
 BEGIN SELECT RAISE(ABORT, 'a change is never rewritten; undo it'); END;
 """
-WEAKEN = 0.5   # weakening halves a strength, as half a year unused would
 
 
 class Stale(RuntimeError):
@@ -56,10 +56,6 @@ def _exists(mind: "Mind") -> bool:
     return mind.db.execute("SELECT 1 FROM sqlite_master WHERE name='changes'").fetchone() is not None
 
 
-def _topic(mind: "Mind", tid: int) -> tuple[str, str] | None:
-    return mind.db.execute("SELECT name, description FROM topics WHERE id=?", (tid,)).fetchone()
-
-
 # -- what each act does, and its opposite -----------------------------------------------
 #
 # A detail says what was there (`from`) and what is there after (`to`). Applying one checks the
@@ -68,76 +64,62 @@ def _topic(mind: "Mind", tid: int) -> tuple[str, str] | None:
 def _apply(mind: "Mind", act: str, d: dict, by: str, now: float) -> list[int]:
     """Make the change `d` describes, inside the caller's transaction. Returns the memories it
     names that are no longer there, which it passes over."""
-    db, gone = mind.db, []
+    gone = []
     if act == "describe":
-        row = db.execute("SELECT id, description FROM topics WHERE name=?", (d["name"],)).fetchone()
-        if (row[1] if row else None) != d["from"]:
-            raise Stale(f"the topic {d['name']!r} has been {'described again' if row else 'removed'} since"
+        tid = topic_.id_of(mind, d["name"])
+        if (topic_.at(mind, tid)[1] if tid is not None else None) != d["from"]:
+            raise Stale(f"the topic {d['name']!r} has been {'described again' if tid is not None else 'removed'} since"
                         if d["from"] is not None else f"a topic {d['name']!r} exists already")
         if d["from"] is None:
-            mind.topic(d["name"])   # refuses a topic with nothing above it to sit under
-            if d.get("topic") is not None and _topic(mind, d["topic"]) is None:
-                db.execute("UPDATE topics SET id=? WHERE name=?", (d["topic"], d["name"]))
-            db.execute("UPDATE topics SET description=? WHERE name=?", (d["to"], d["name"]))
-            d["topic"] = db.execute("SELECT id FROM topics WHERE name=?", (d["name"],)).fetchone()[0]
+            d["topic"] = topic_.create(mind, d["name"], d["to"], again=d.get("topic"))
         elif d["to"] is None:
-            held = db.execute("SELECT 1 FROM memory_topics WHERE topic_id=?", (row[0],)).fetchone()
-            under = db.execute("SELECT 1 FROM topics WHERE name LIKE ? ESCAPE '\\'",
-                               (d["name"].replace("_", "\\_") + "/%",)).fetchone()
-            kept = db.execute("SELECT 1 FROM sqlite_master WHERE name='working_memories'").fetchone() and \
-                db.execute("SELECT 1 FROM working_memories WHERE topic_id=?", (row[0],)).fetchone()
-            if held or under or kept:
+            if (topic_.filed(mind, tid) or working.kept_in(mind, tid)
+                    or any(within(n, d["name"]) for n in topic_.ids(mind) if n != d["name"])):
                 raise Stale(f"the topic {d['name']!r} holds something now")
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name='knodules'").fetchone() and \
-                    db.execute("SELECT 1 FROM knodules WHERE topic_id=?", (row[0],)).fetchone():
+            if knodule.mounted_in(mind, tid):
                 raise Stale(f"a knodule is mounted in {d['name']!r}; remove it first")
-            db.execute("DELETE FROM topics WHERE id=?", (row[0],))
+            topic_.remove(mind, tid)
         else:
-            db.execute("UPDATE topics SET description=? WHERE id=?", (d["to"], row[0]))
+            topic_.describe(mind, tid, d["to"])
     elif act == "rename":
         names = {int(t): pair for t, pair in d["names"].items()}
         for tid, (old, _) in names.items():
-            if (_topic(mind, tid) or (None,))[0] != old:
+            if (topic_.at(mind, tid) or (None,))[0] != old:
                 raise Stale(f"the topic {old!r} has been moved or removed since")
-        taken = {n for (n,) in db.execute("SELECT name FROM topics")} - {old for old, _ in names.values()}
+        taken = set(topic_.ids(mind)) - {old for old, _ in names.values()}
         if clash := sorted(taken & {new for _, new in names.values()}):
             raise Stale(f"a topic {clash[0]!r} exists already")
-        # Through names no topic can have, so that swapping two never collides halfway.
-        for tid in names:
-            db.execute("UPDATE topics SET name=? WHERE id=?", (f"\0{tid}", tid))
-        for tid, (_, new) in names.items():
-            db.execute("UPDATE topics SET name=? WHERE id=?", (new, tid))
+        topic_.rename(mind, {tid: new for tid, (_, new) in names.items()})
     elif act == "file":
         for mid, where in d["memories"].items():
             mid = int(mid)
-            if db.execute("SELECT 1 FROM memories WHERE id=?", (mid,)).fetchone() is None:
+            if not memory.exists(mind, mid):
                 gone.append(mid)
                 continue
             for tid in where["add"]:
-                if (t := _topic(mind, tid)) is None:
+                if topic_.at(mind, tid) is None:
                     raise Stale("a topic these memories were filed in has been removed since")
-                mind._file(mid, tid, t[0], by, now, None)
+                topic_.file(mind, mid, tid, source=by, at=now)
             for tid in where["remove"]:
-                if (t := _topic(mind, tid)) and db.execute(
-                        "DELETE FROM memory_topics WHERE memory_id=? AND topic_id=?", (mid, tid)).rowcount:
-                    mind._evidence(mid, "unfile", by, ts=now, note=t[0])
+                topic_.unfile(mind, mid, tid, source=by, at=now)
         for wid, (old, new) in (d.get("working") or {}).items():
-            db.execute("UPDATE working_memories SET topic_id=? WHERE id=? AND topic_id=?", (new, int(wid), old))
+            working.move(mind, int(wid), old, new)
     elif act == "associate":
         for src, dst, was, to in d["links"]:
-            if any(db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone() is None for m in (src, dst)):
+            if not (memory.exists(mind, src) and memory.exists(mind, dst)):
                 gone += [src, dst]
                 continue
-            row = db.execute("SELECT strength, last_used_at FROM associations WHERE src=? AND dst=?",
-                             (src, dst)).fetchone()
-            if (None if row is None else [round(row[0], 6), round(row[1], 3)]) != was:
+            if _strength(association.between(mind, src, dst)) != was:
                 raise Stale(f"the association from #{src} to #{dst} has changed since")
-            db.execute("DELETE FROM associations WHERE src=? AND dst=?", (src, dst))
-            if to is not None:
-                db.execute("INSERT INTO associations VALUES (?,?,?,?)", (src, dst, *to))
+            association.put(mind, src, dst, to)
     else:
         raise ValueError(f"no such act {act!r}")
     return sorted(set(gone))
+
+
+def _strength(held: tuple[float, float] | None) -> list[float] | None:
+    """An association's strength and when it was last used, as a change records them."""
+    return None if held is None else [round(held[0], 6), round(held[1], 3)]
 
 
 def _opposite(act: str, d: dict) -> dict:
@@ -173,8 +155,7 @@ def _made(mind: "Mind", steps: list[tuple[str, dict]], *, reason: str, session: 
     # The tables are made outside the transaction: a script would end one that is open.
     if not _exists(mind):
         mind.db.executescript(_TABLES)
-    with mind.db:
-        mind.db.execute("BEGIN IMMEDIATE")
+    with mind.transaction():
         return [_make(mind, act, d, reason=reason, session=session, by=by, undoes=None, now=now)
                 for act, d in steps]
 
@@ -185,10 +166,11 @@ def describe(mind: "Mind", topic: str, description: str, *, reason: str = "", se
              by: str = "agent", now: float | None = None) -> dict | None:
     """Create a topic, or say again what one holds. None when it already says exactly that."""
     name, description = topic_name(topic), description.strip()
-    row = mind.db.execute("SELECT id, description FROM topics WHERE name=?", (name,)).fetchone()
-    if row and row[1] == description:
+    tid = topic_.id_of(mind, name)
+    said = topic_.at(mind, tid)[1] if tid is not None else None
+    if said == description:
         return None
-    d = {"topic": row[0] if row else None, "name": name, "from": row[1] if row else None, "to": description}
+    d = {"topic": tid, "name": name, "from": said, "to": description}
     return _made(mind, [("describe", d)], reason=reason, session=session, by=by, now=now)[0]
 
 
@@ -200,16 +182,16 @@ def file(mind: "Mind", memories: Iterable[int], *, add: Iterable[str] = (), remo
 
 
 def _filing(mind: "Mind", memories: Iterable[int], add: Iterable[str], remove: Iterable[str]) -> dict:
-    ids = {n: mind.db.execute("SELECT id FROM topics WHERE name=?", (n,)).fetchone() for n in {*add, *remove}}
-    if missing := sorted(n for n, row in ids.items() if row is None):
+    ids = {n: topic_.id_of(mind, n) for n in {*add, *remove}}
+    if missing := sorted(n for n, tid in ids.items() if tid is None):
         raise ValueError(f"no topic {', '.join(missing)}")
     out = {}
     for mid in dict.fromkeys(memories):
-        if mind.db.execute("SELECT 1 FROM memories WHERE id=?", (mid,)).fetchone() is None:
+        if not memory.exists(mind, mid):
             raise KeyError(f"no memory {mid}")
-        inside = {t for (t,) in mind.db.execute("SELECT topic_id FROM memory_topics WHERE memory_id=?", (mid,))}
-        adding = [ids[n][0] for n in dict.fromkeys(add) if ids[n][0] not in inside]
-        removing = [ids[n][0] for n in dict.fromkeys(remove) if ids[n][0] in inside and n not in set(add)]
+        inside = topic_.of(mind, mid)
+        adding = [ids[n] for n in dict.fromkeys(add) if ids[n] not in inside]
+        removing = [ids[n] for n in dict.fromkeys(remove) if ids[n] in inside and n not in set(add)]
         if adding or removing:
             out[str(mid)] = {"add": adding, "remove": removing}
     return {"memories": out, "working": {}}
@@ -222,19 +204,17 @@ def move(mind: "Mind", topic: str, to: str, *, reason: str = "", session: str | 
     two changes, the filing and then the removal."""
     plan = mind.moving(topic, to)
     name, to = topic_name(topic), topic_name(to)
-    tid = lambda n: mind.db.execute("SELECT id FROM topics WHERE name=?", (n,)).fetchone()[0]
+    tid = lambda n: topic_.id_of(mind, n)
     if not plan["into_existing"]:
         d = {"names": {str(tid(old)): [old, new] for old, new in plan["renamed"].items()}}
         return _made(mind, [("rename", d)], reason=reason, session=session, by=by, now=now)
     old, new = tid(name), tid(to)
-    filed = [m for (m,) in mind.db.execute("SELECT memory_id FROM memory_topics WHERE topic_id=?", (old,))]
+    filed = topic_.filed(mind, old)
     d = _filing(mind, filed, [to], [])
     for m in filed:
         d["memories"].setdefault(str(m), {"add": [], "remove": []})["remove"] = [old]
-    if mind.db.execute("SELECT 1 FROM sqlite_master WHERE name='working_memories'").fetchone():
-        d["working"] = {str(w): [old, new] for (w,) in mind.db.execute(
-            "SELECT id FROM working_memories WHERE topic_id=?", (old,))}
-    gone = {"topic": old, "name": name, "from": _topic(mind, old)[1], "to": None}
+    d["working"] = {str(w): [old, new] for w in working.kept_in(mind, old)}
+    gone = {"topic": old, "name": name, "from": topic_.at(mind, old)[1], "to": None}
     return _made(mind, [("file", d), ("describe", gone)], reason=reason, session=session, by=by, now=now)
 
 
@@ -252,21 +232,17 @@ def associate(mind: "Mind", a: int, b: int, how: str, *, reason: str, session: s
     links = []
     for src, dst in ((a, b), (b, a)):
         for m in (src, dst):
-            if mind.db.execute("SELECT 1 FROM memories WHERE id=?", (m,)).fetchone() is None:
+            if not memory.exists(mind, m):
                 raise KeyError(f"no memory {m}")
-        row = mind.db.execute("SELECT strength, last_used_at FROM associations WHERE src=? AND dst=?",
-                              (src, dst)).fetchone()
-        was = None if row is None else [round(row[0], 6), round(row[1], 3)]
-        if how == "link":
-            if row is not None:
-                continue
-            to = BORN_STRENGTH
-        elif row is None:
+        held = association.between(mind, src, dst)
+        if (held is None) != (how == "link"):
             continue
+        if held is None:
+            to = association.BORN_STRENGTH
         else:
-            s = _faded(row[0], row[1], now)
-            to = s + STRENGTHEN * (1 - s) if how == "strengthen" else s * WEAKEN
-        links.append([src, dst, was, [round(to, 6), round(now, 3)]])
+            s = association.faded(*held, now)
+            to = association.stronger(s) if how == "strengthen" else s * association.WEAKEN
+        links.append([src, dst, _strength(held), [round(to, 6), round(now, 3)]])
     if not links:
         raise ValueError(f"#{a} and #{b} are already associated; strengthen or weaken it" if how == "link"
                          else f"#{a} and #{b} are not associated; link them first")
@@ -287,7 +263,7 @@ def _in_force(rows: list[tuple]) -> set[int]:
 
 
 def _says(mind: "Mind", act: str, d: dict) -> str:
-    name = lambda tid: (_topic(mind, tid) or ("a topic since removed",))[0]
+    name = lambda tid: (topic_.at(mind, tid) or ("a topic since removed",))[0]
     if act == "describe":
         return (f"created the topic {d['name']}" if d["from"] is None else
                 f"removed the emptied topic {d['name']}" if d["to"] is None else f"described the topic {d['name']} again")
@@ -328,8 +304,7 @@ def undo(mind: "Mind", change_id: int, *, reason: str = "", session: str | None 
         raise KeyError(f"no change {change_id}")
     if change_id not in _in_force(mind.db.execute("SELECT id, undoes FROM changes").fetchall()):
         raise Stale(f"change {change_id} has already been undone")
-    with mind.db:
-        mind.db.execute("BEGIN IMMEDIATE")
+    with mind.transaction():
         return _make(mind, row[0], _opposite(row[0], json.loads(row[1])), reason=reason, session=session,
                      by=by, undoes=change_id, now=now)
 
@@ -355,7 +330,7 @@ def undo_session(mind: "Mind", of: str, *, reason: str = "", session: str | None
     return {"undone": undone, "refused": refused}
 
 
-def forgetting(mind: "Mind", memories: Iterable[int]) -> None:
+def forget(mind: "Mind", memories: Iterable[int]) -> None:
     """A reason given for changing a memory may repeat it, so it goes when the memory does.
     Inside the caller's transaction."""
     ids = list(memories)

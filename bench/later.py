@@ -42,13 +42,12 @@ import hashlib
 import json
 import sqlite3
 import sys
-import types
 from pathlib import Path
 
 import numpy as np
 
 from bench import extract
-from tapestry import consolidate, judge as judges, mind as mind_mod, recall
+from tapestry import association, consolidate, judge as judges, recall
 from tapestry.mind import Mind
 
 DATA = extract.ROOT / "data" / "later"
@@ -259,34 +258,34 @@ def _edges(mind: Mind, found: list[int], seen: set[int], now: float):
             f" OR src IN ({','.join('?' * len(found))})", [*found, *found]):
         if src not in seen or dst not in seen:
             continue
-        s = mind_mod._faded(s, used, now)
+        s = association.faded(s, used, now)
         inflow[dst] = inflow.get(dst, 0.0) + s
         out_degree[src] = out_degree.get(src, 0) + 1
         if src in found and dst not in found:
             edges.append((src, dst, s))
-    return [(src, dst, s * min(1.0, mind_mod.INFLOW_CAP / inflow[dst]), out_degree[src]) for src, dst, s in edges]
+    return [(src, dst, s * min(1.0, association.INFLOW_CAP / inflow[dst]), out_degree[src]) for src, dst, s in edges]
 
 
 def _spreading(fan: bool, converge: bool):
-    """A replacement for Mind._brought_to_mind: the same edges, read with the fan effect, converging
+    """A replacement for association.brought_to_mind: the same edges, read with the fan effect, converging
     cues, or both. Neither changes which memories a lookup can see."""
-    def brought(self: Mind, found: list[int], by_id: dict, now: float, *, limit: int) -> dict:
+    def brought(mind: Mind, found: list[int], seen, now: float, *, limit: int) -> dict:
         if not found:
             return {}
         reached: dict[int, tuple[float, str, int]] = {}
-        for src, dst, s, degree in _edges(self, found, set(by_id), now):
+        for src, dst, s, degree in _edges(mind, found, set(seen), now):
             if fan:
                 s *= min(1.0, FAN / degree)
             if converge and dst in reached:
                 reached[dst] = (reached[dst][0] + s, "association", reached[dst][2])
             elif dst not in reached or reached[dst][0] < s:
                 reached[dst] = (s, "association", src)
-        kept = {d: r for d, r in reached.items() if r[0] >= mind_mod.FOLLOW}
+        kept = {d: r for d, r in reached.items() if r[0] >= association.FOLLOW}
         return dict(sorted(kept.items(), key=lambda kv: -kv[1][0])[:limit])
     return brought
 
 
-SPREADING = {"as built": None, "none": lambda self, found, by_id, now, *, limit: {},
+SPREADING = {"as built": None, "none": lambda mind, found, seen, now, *, limit: {},
              "fan": _spreading(True, False), "converge": _spreading(False, True), "fan+converge": _spreading(True, True)}
 
 
@@ -295,12 +294,12 @@ def lookup(mind: Mind, prompt: str, place: str | None, wants: dict[str, set[int]
     names = {r[0] for ids in wants.values() for mid in ids for r in mind.db.execute(
             "SELECT t.name FROM memory_topics x JOIN topics t ON t.id = x.topic_id WHERE x.memory_id = ?", (mid,))}
     searched = sorted(names | ({place} if place else set()))
-    if SPREADING[arm] is not None:
-        mind._brought_to_mind = types.MethodType(SPREADING[arm], mind)
+    as_built = association.brought_to_mind
+    association.brought_to_mind = SPREADING[arm] or as_built
     try:
         got = {h.id for h in mind.recall(prompt, topics=searched, k=LOOKUP_K)}
     finally:
-        mind.__dict__.pop("_brought_to_mind", None)
+        association.brought_to_mind = as_built
     return {"wanted": len(wants), "found": sum(1 for ids in wants.values() if ids & got)}
 
 

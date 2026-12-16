@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from tapestry import belief, working
-from tapestry.mind import GENERAL, within
+from tapestry.memory import CURRENT
+from tapestry.topic import GENERAL, within
 
 if TYPE_CHECKING:
     from tapestry.mind import Mind
@@ -48,8 +49,8 @@ class _Whole:
     """Every current memory, where it is filed, and the few it most resembles."""
 
     def __init__(self, mind: "Mind") -> None:
-        rows = mind.db.execute("SELECT id, content, created_at, volatility, embedding FROM memories"
-                               " WHERE superseded_by IS NULL AND withdrawn_at IS NULL AND embedding IS NOT NULL ORDER BY id").fetchall()
+        rows = mind.db.execute("SELECT id, content, created_at, volatility, embedding FROM memories m"
+                               f" WHERE {CURRENT} AND embedding IS NOT NULL ORDER BY id").fetchall()
         self.ids = [r[0] for r in rows]
         self.at = {i: n for n, i in enumerate(self.ids)}
         self.text = {r[0]: r[1] for r in rows}

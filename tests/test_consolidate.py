@@ -355,6 +355,15 @@ def test_drawing_a_conversation_again_takes_back_only_what_drawing_it_gave(mind)
     assert again and again[0] > drawn[0] and mind.superseded_by(old) == again[0]   # never a reused number
 
 
+def test_the_owner_is_told_of_confirmations_that_go_when_no_memory_does(mind):
+    # docs/primitives/EVIDENCE.md: drawing a conversation again takes back the entries drawing it added.
+    held = mind.remember("Atlas is written in Go.", source="user", topics=["atlas"], at=20.0)
+    ended(mind, turns=(("user", "Atlas is still Go."), ("agent", "Got it.")))
+    consolidate.consolidate(mind, Scripted({"facts": [fact("Atlas is written in Go.", same_as=held)]}))
+    plan = mind.redrawing(["s1"])
+    assert (plan.taken, plan.confirmations) == ([], 1)
+
+
 def test_a_conversation_whose_words_are_gone_cant_be_drawn_again(mind):
     ended(mind)
     consolidate.consolidate(mind, Scripted({"facts": [fact("Atlas deploys to Fly.io.")]}))
