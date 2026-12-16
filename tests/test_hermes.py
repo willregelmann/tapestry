@@ -8,7 +8,6 @@ import sqlite3
 import pytest
 
 from tapestry.hosts import hermes
-from tapestry.mind import RecallFailed
 from tapestry.state import State
 from tests.test_mind import toy_encode
 
@@ -106,12 +105,17 @@ def test_the_system_prompt_names_the_mind(provider, tmp_path):
     assert str(tmp_path / "tapestry" / "mind.db") in provider.system_prompt_block()
 
 
-def test_failed_recall_is_loud_not_empty(provider, monkeypatch):
-    _mind(provider).remember("Sam likes tea.", source="user")
-    def boom(*a, **k):
-        raise RecallFailed("disk I/O error")
-    monkeypatch.setattr(_mind(provider), "recall", boom)
-    assert provider.prefetch("what does Sam like to drink").startswith("[MEMORY UNAVAILABLE")
+def test_failed_recall_is_loud_not_empty(tmp_path):
+    def encode(texts):
+        if "what does Sam like to drink" in texts:
+            raise OSError("model file vanished")
+        return toy_encode(texts)
+    p = hermes.TapestryProvider(encoder_factory=lambda: (encode, "toy"))
+    p.initialize("s1", hermes_home=str(tmp_path), platform="cli")
+    _mind(p).remember("Sam likes tea.", source="user")
+    out = p.prefetch("what does Sam like to drink")
+    p.shutdown()
+    assert out.startswith("[MEMORY UNAVAILABLE") and "model file vanished" in out
 
 
 def test_fence_sequences_are_neutralized_on_the_way_out(provider):
@@ -576,7 +580,7 @@ def test_one_memory_over_the_budget_is_cut_and_says_so(provider):
 def test_a_budget_drops_the_weakest_matches_first_never_a_stronger_one_for_a_weaker():
     # docs/capabilities/RECALL.md: when recall leaves things out, the weakest go first.
     from tapestry import render
-    from tapestry.mind import Recalled
+    from tapestry.recall import Recalled
     r = lambda i, n: Recalled(i, "x" * n, (), 1.0 / i, 0.9, "semantic", 0.0)
     out = render.budgeted([r(1, 100), r(2, 5000), r(3, 100)], budget=600)
     shown = [l.split(" ·")[0] for l in out.splitlines() if l.startswith("[#")]
@@ -592,11 +596,9 @@ def test_a_session_start_that_cannot_read_memory_says_so(provider, monkeypatch):
     assert "[MEMORY UNAVAILABLE" in provider.system_prompt_block()
 
 
-def test_a_failed_recall_of_any_kind_is_loud_not_empty(provider, monkeypatch):
+def test_a_failed_recall_of_any_kind_is_loud_not_empty(provider):
     _mind(provider).remember("Sam likes tea.", source="user")
-    def boom(*a, **k):
-        raise OSError("disk I/O error")
-    monkeypatch.setattr(_mind(provider), "recall", boom)
+    _mind(provider).db.execute("DROP TABLE memories_fts")      # the store fails partway through a lookup
     assert provider.prefetch("what does Sam like to drink").startswith("[MEMORY UNAVAILABLE")
 
 

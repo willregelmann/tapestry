@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, NamedTuple
 
 from tapestry import guide, jobs, recall, render, share, sources, tools, unrecorded, working
-from tapestry.mind import Mind, RecallFailed
+from tapestry.mind import Mind
+from tapestry.recall import RecallFailed
 from tapestry.state import State
 
 logger = logging.getLogger(__name__)

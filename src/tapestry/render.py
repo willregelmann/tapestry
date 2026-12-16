@@ -12,8 +12,7 @@ import datetime as dt
 import time
 
 from tapestry import belief
-from tapestry.mind import Recalled
-from tapestry.recall import Automatic
+from tapestry.recall import Automatic, Recalled
 
 # The most characters of recall put in front of the agent before a turn, in every host.
 PROMPT_BUDGET = 9_000
