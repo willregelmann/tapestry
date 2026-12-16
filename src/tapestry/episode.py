@@ -23,7 +23,7 @@ import sqlite3
 import time
 from typing import TYPE_CHECKING, Iterable
 
-from tapestry import said
+from tapestry import belief, said
 from tapestry.memory import CURRENT
 
 if TYPE_CHECKING:
@@ -75,7 +75,7 @@ BEGIN SELECT RAISE(ABORT, 'an episode is never edited'); END;
 
 KEEP = 30 * 86400          # how long what was said is kept: a tuning decision
 QUIET = 30 * 60            # a pause this long ends an exchange, said so or not
-LONGEST = 86400            # an exchange ends after this long without one, so a busy one is drawn too
+LONGEST = belief.EXCHANGE   # an exchange ends after this long without one, so a busy one is drawn too
 SPEAKERS = ("user", "agent", said.SOMEONE)
 SOURCE = "source"          # who says a reading's passages
 _COLUMNS = "id, place, kind, address, title, topic, session"

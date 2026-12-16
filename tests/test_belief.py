@@ -73,12 +73,29 @@ def test_belief_is_never_certain_however_long_the_record():
     assert read(record, "immutable", now=200 * DAY).p < 0.999
 
 
-def test_the_same_source_repeating_in_one_episode_counts_once():
+def test_the_same_source_repeating_in_one_exchange_counts_once():
     once = [ev("observe", "user", 0), ev("confirm", "user", DAY, episode="s1")]
     echoed = once + [ev("confirm", "user", DAY + i, episode="s1") for i in range(1, 20)]
     assert read(echoed, now=DAY).p == pytest.approx(read(once, now=DAY).p)
     elsewhere = once + [ev("confirm", "user", 2 * DAY, episode="s2")]
     assert read(elsewhere, now=2 * DAY).p > read(once, now=2 * DAY).p
+
+
+def test_what_is_confirmed_again_weeks_later_in_a_conversation_still_going_counts_again():
+    # docs/primitives/EVIDENCE.md: one conversation can last for as long as the agent does.
+    once = [ev("observe", "user", 0, episode="s1")]
+    later = once + [ev("confirm", "user", 30 * DAY, episode="s1")]
+    assert read(later, now=30 * DAY).p > read(once, now=30 * DAY).p
+    assert read(later, now=30 * DAY).last_checked == 30 * DAY
+    repeated = later + [ev("confirm", "user", 30 * DAY + 600, episode="s1")]
+    assert read(repeated, now=31 * DAY).p == pytest.approx(read(later, now=31 * DAY).p)
+
+
+def test_the_agent_repeating_itself_in_one_conversation_is_never_more_evidence():
+    # docs/primitives/EVIDENCE.md: it still has what it said, however long ago that was.
+    said = [ev("observe", "agent", 0, episode="s1")]
+    again = said + [ev("confirm", "agent", 30 * DAY, episode="s1")]
+    assert read(again, now=30 * DAY).p == pytest.approx(read(said, now=30 * DAY).p)
 
 
 def test_recording_the_same_observation_again_is_not_a_second_report():
