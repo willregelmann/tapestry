@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from tapestry.evidence import ECHOES
+
 DAY = 86400.0
 YEAR = 365 * DAY
 
@@ -41,6 +43,10 @@ HALF_LIFE = {
 }
 # What a memory nobody classified is assumed to be, until a model says otherwise.
 UNCLASSIFIED = "preference"
+
+# What a source says again within this long, in the same episode, is the same report: no exchange
+# lasts longer (tapestry.episode), and an entry keeps its moment but not which exchange it was in.
+EXCHANGE = DAY
 
 _CLAMP = 6.0   # log-odds: no single record, however long, makes belief certain
 # Evidence that moves belief. Filing and superseding say where a memory lives and
@@ -98,11 +104,12 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
     The first observation sets how likely the memory is to have been right, which is how
     reliable its source is. Each confirmation or contradiction moves that by the source's
     reliability. Between entries it decays. Repeating the same thing from the same source
-    in the same episode counts once, and silence is no entry at all.
+    in the same exchange counts once, and silence is no entry at all. The agent still has what it
+    said earlier in a conversation, so saying it again there is an echo however much later it is.
 
     One report is one report however it was written down. A note the agent made in a
     conversation and drawing's confirmation of the same words from that conversation share
-    a source and an episode, so the confirmation is the observation again. Drawing stamps
+    a source and an exchange, so the confirmation is the observation again. Drawing stamps
     it with the time the words were said, which can be before the note was made, so an
     entry dated before the first observation is read as of that observation.
     """
@@ -114,15 +121,16 @@ def read(evidence: list[dict], volatility: str | None, now: float, *,
         return None
     p, at, origin = reliability[first["source"]], first["ts"], first["source"]
     checked, contradicted = first["ts"], False
-    counted = {("for", first["source"], first.get("episode"))}
+    counted = {("for", first["source"], first.get("episode")): at}   # when each report was last counted
     for e in moving:
         if e is first or e["kind"] == "observe":    # a second observation is the memory recorded again
             continue
         key = ("for" if e["kind"] == "confirm" else "against", e["source"], e.get("episode"))
-        if e.get("episode") is not None and key in counted:
-            continue
-        counted.add(key)
         ts = max(e["ts"], at)
+        if e.get("episode") is not None and key in counted and (
+                ts - counted[key] < EXCHANGE or e["source"] in ECHOES):
+            continue
+        counted[key] = ts
         p *= 2 ** (-(ts - at) / h)
         at = ts
         r = reliability[e["source"]]

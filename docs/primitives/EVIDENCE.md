@@ -16,7 +16,7 @@ The mind's notebook. Each entry records that something observed, confirmed, cont
   - the agent's own inference
 - Every entry written from a session also names the [key](KEY.md) it attached through, and every entry the owner made directly says so, so which agent and which machine it came from is always known, and one agent's inference is never read as another's report.
 - Sources aren't equal. What the owner or the user says outweighs what the agent infers, and a direct answer to a direct question outweighs everything.
-- An agent's own use, repetition or echo of a memory is not evidence. Repeated reports of the same thing from the same source count once.
+- An agent's own use, repetition or echo of a memory is not evidence, however long after in the same conversation. Repeated reports of the same thing from the same source in one conversation count once, for as long as an exchange can last. Said again after that, or in another conversation, it counts again.
 - Silence is weak evidence at best. A question nobody answered is no evidence at all.
 - A memory's confidence can be rebuilt entirely by replaying its evidence. The evidence is the record, and confidence is only a summary of it.
 - A model's judgment is recorded with what it was asked, which model answered and what it said, so any judgment can be revisited when the model changes. A model states its confidence in coarse categories, never as a precise number.
