@@ -82,6 +82,15 @@ class Belief:
         return ("very likely" if self.p >= 0.9 else "likely" if self.p >= 0.7
                 else "uncertain" if self.p >= 0.4 else "doubtful")
 
+    @property
+    def shown(self) -> float:
+        """As a number to show, never certain."""
+        return round(min(self.p, 0.99), 2)
+
+    @property
+    def label(self) -> str:
+        return f"{self.word} ({self.shown:.2f})"
+
 
 def read(evidence: list[dict], volatility: str | None, now: float, *,
          reliability: dict[str, float] = RELIABILITY,

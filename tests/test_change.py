@@ -214,6 +214,19 @@ def test_forgetting_a_memory_takes_the_reasons_given_for_changing_it(mind, ids):
     assert "six hundred" not in json.dumps(mind.db.execute("SELECT reason, detail FROM changes").fetchall())
 
 
+def test_every_tool_given_a_forgotten_memory_says_it_was_forgotten(mind, ids):
+    # docs/primitives/MEMORY.md: afterward the mind can say that something was forgotten, never what.
+    s, gone = _session(mind), ids["budget"]
+    mind.forget(gone)
+    for name, args in (("why", {"memory": gone}), ("forget", {"memory": gone}),
+                       ("file", {"memories": [gone], "add": ["atlas"]}),
+                       ("associate", {"memories": [gone, ids["quote"]], "reason": "same money"}),
+                       ("note", {"confirms": gone}),
+                       ("note", {"content": "Groceries cost more.", "source": "user", "supersedes": gone})):
+        error = _call(s, f"tapestry_{name}", **args)["error"]
+        assert "forgotten" in error and "six hundred" not in error
+
+
 def test_undoing_a_change_to_a_forgotten_memory_passes_over_it(mind, ids):
     made = change.file(mind, [ids["budget"], ids["boiler"]], add=["atlas"])
     mind.forget(ids["budget"])

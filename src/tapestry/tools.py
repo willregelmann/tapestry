@@ -15,6 +15,7 @@ from typing import Any, Callable
 from tapestry import belief, change, introspect, render, share, sources, working
 from tapestry.knodule import Invalid, Knodule
 from tapestry.episode import Episode
+from tapestry.memory import NotCurrent
 from tapestry.mind import Mind, RecallFailed
 from tapestry.topic import GENERAL, within
 
@@ -261,6 +262,10 @@ KNODULE_CONTENT = ("knodule", "follows_knodule")
 _KNODULE_ARGS = {a for t in SCHEMAS if t["name"] == "tapestry_knodule" for a in t["parameters"]["properties"]}
 
 
+class Refused(Exception):
+    """What was asked can't be done, in words for whoever asked: why, and that nothing was."""
+
+
 class Session:
     """What a tool call needs: the mind, the session's open topics, the place it happens
     in, and its episode when the host keeps one."""
@@ -289,6 +294,10 @@ class Session:
             return json.dumps(self._call(name, args))
         except RecallFailed as e:
             return json.dumps({"error": f"recall failed ({e}); no memories were searched"})
+        except Refused as e:
+            return json.dumps({"error": str(e)})
+        except NotCurrent as e:
+            return json.dumps({"error": f"{e}; nothing was changed"})
         except Exception as e:
             why = "this key reads only" if self.mind.refused(e) else f"{type(e).__name__}: {e}"
             return json.dumps({"error": f"{why}; nothing was changed"})
@@ -306,6 +315,28 @@ class Session:
     def _unknown(self, names: list[str]) -> list[str]:
         known = {t["name"] for t in self.mind.topics()}
         return [n for n in names if n not in known]
+
+    def _topics(self, names: Any, nothing: str = "nothing was changed") -> list[str]:
+        """The topics a call names, all of which exist."""
+        names = list(names or [])
+        if missing := self._unknown(names):
+            raise Refused(f"no topic {', '.join(missing)}; {nothing}. tapestry_topics lists the ones that exist.")
+        return names
+
+    def _seen(self, refs: list, what: str, topics: list[str], nothing: str = "nothing was changed", *,
+              named_in: str = "topics") -> list[int]:
+        """The memories a call gives as `what`, all of which this session can see, with the `topics`
+        it names in `named_in` searched for this one call. One it can't see gets the same answer as
+        one that doesn't exist, so a topic that isn't searched leaves no trace (docs/primitives/TOPIC.md)."""
+        ids = [self._memory_id(r) for r in refs]
+        if None in ids:
+            raise Refused(f"{what} takes memories by #number, got {', '.join(map(repr, refs))}; {nothing}")
+        if hidden := [m for m in ids if not self.mind.visible(m, self.searched(topics))]:
+            if forgotten := [m for m in hidden if self.mind.was_forgotten(m)]:
+                raise Refused(f"already forgotten: {', '.join(f'#{m}' for m in forgotten)}; {nothing}")
+            raise Refused(f"no memory {', '.join(f'#{m}' for m in hidden)} in the topics searched; if it's filed in "
+                          f"another, name that one in {named_in} or open it; {nothing}")
+        return ids
 
     def _read(self, args: dict) -> dict:
         """Read a source the agent chose, now, as a reading of this session
@@ -327,31 +358,23 @@ class Session:
                 "topic": topic, "reading": ep.id,
                 "note": "Read. What it says is drawn into memory after this session ends; recall won't find it until then."}
 
-    def _confirmed(self, args: dict) -> int | dict:
-        """The memory the user confirmed, or why it can't be recorded: one this session can see,
-        still current, and with nothing else asked of the same note."""
-        mid = self._memory_id(args.get("confirms"))
-        if mid is None:
-            return {"error": f"confirms must be a memory's #number, got {args.get('confirms')!r}; nothing recorded"}
+    def _confirm(self, args: dict) -> dict:
+        """Record the user's answer that a memory is still true, with nothing else asked of the
+        same note."""
         if args.get("source") not in (None, "user"):
             return {"error": "a confirmation is the user's answer: source is 'user'. Nothing recorded."}
         if (args.get("content") or "").strip() or args.get("supersedes") is not None:
             return {"error": "confirms records that the memory is still true, so it takes no content "
                              "or supersedes; to save what changed, note it with supersedes instead. "
                              "Nothing recorded."}
-        names = ([self.place] if self.place else []) if args.get("topics") is None else list(args["topics"])
-        if missing := self._unknown(list(args.get("topics") or [])):
-            return {"error": f"no topic {', '.join(missing)}; nothing was recorded. "
-                             "tapestry_topics lists the ones that exist."}
-        if not self.mind.visible(mid, self.searched(names)):
-            return {"error": f"no memory #{mid} in the topics searched; if it's filed "
-                             "in another, name that topic or open it. Nothing recorded."}
-        by = self.mind.superseded_by(mid)
-        if by is not None:
-            return {"error": f"#{mid} was superseded by #{by}; answer about #{by} instead. Nothing recorded."}
-        if not self.mind.current(mid):
-            return {"error": f"#{mid} was withdrawn: no source says it any more. Nothing recorded."}
-        return mid
+        names = [self.place] if args.get("topics") is None and self.place else self._topics(args.get("topics"))
+        [mid] = self._seen([args["confirms"]], "confirms", names)
+        self.mind.confirm(mid, source="user_confirmed", episode=self.episode.id if self.episode else None)
+        return {"recorded": "confirmed", "memory": mid, "belief": self._belief(mid)}
+
+    def _belief(self, memory_id: int) -> dict:
+        b = self.mind.belief(memory_id)
+        return {"label": b.label, "because": belief.why(b, time.time())}
 
     def _knodule(self, args: dict) -> dict:
         """Publish, mount or remove a knodule, only once the user has seen what it would do
@@ -368,8 +391,7 @@ class Session:
                 topic, publisher = (args.get("topic") or "").strip(), (args.get("publisher") or "").strip()
                 if not topic or not publisher:
                     return {"error": "publish needs a topic and the publisher's name; nothing was published"}
-                if self._unknown([topic]):
-                    return {"error": f"no topic {topic!r}; nothing was published"}
+                self._topics([topic], "nothing was published")
                 k, left_out = share.publishing(self.mind, topic, publisher=publisher,
                                                name=(args.get("name") or "").strip() or None,
                                                follows=given("follows_knodule"))
@@ -440,11 +462,7 @@ class Session:
             query = args.get("query")
             if not isinstance(query, str) or not query.strip():
                 return {"error": "no query received, so no search ran"}
-            extra = list(args.get("topics") or [])
-            missing = self._unknown(extra)
-            if missing:
-                return {"error": f"no topic {', '.join(missing)}; nothing was searched. "
-                                 "tapestry_topics lists the ones that exist."}
+            extra = self._topics(args.get("topics"), "nothing was searched")
             searched = self.searched(extra)
             try:
                 limit = int(args.get("limit") or 5)
@@ -466,42 +484,17 @@ class Session:
                 self.mind.surface(h.id for h in hits[:render.fitting(hits, render.PROMPT_BUDGET)])
             return {**result, "memories": shown}
         if name == "tapestry_why":
-            mid = self._memory_id(args.get("memory"))
-            if mid is None:
-                return {"error": f"memory must be a #number, got {args.get('memory')!r}"}
             # Like recall, why can name topics for this one lookup: naming one IS searching
             # it, so a memory recall just returned from there can be explained ("Why do you
             # believe this?" always has an answer, docs/primitives/EVIDENCE.md).
-            extra = list(args.get("topics") or [])
-            missing = self._unknown(extra)
-            if missing:
-                return {"error": f"no topic {', '.join(missing)}; nothing was looked up. "
-                                 "tapestry_topics lists the ones that exist."}
-            # A memory outside what's searched gets the same answer as one that doesn't
-            # exist: a topic that isn't searched leaves no trace (docs/primitives/TOPIC.md).
-            ev = self.mind.evidence(mid) if self.mind.visible(mid, self.searched(extra)) else []
-            if not ev and self.mind.was_forgotten(mid):
-                return {"error": f"memory #{mid} was forgotten"}
-            if not ev:
-                return {"error": f"no memory #{mid} in the topics searched; if it's filed "
-                                 "in another, name that topic or open it"}
-            b, now = self.mind.belief(mid), time.time()
-            return {"memory": mid, "belief": {"label": f"{b.word} ({min(b.p, 0.99):.2f})", "because": belief.why(b, now)},
-                    "evidence": [{**e, "when": render.learned(e["ts"])} for e in ev]}
+            nothing = "nothing was looked up"
+            [mid] = self._seen([args.get("memory")], "memory", self._topics(args.get("topics"), nothing), nothing)
+            return {"memory": mid, "belief": self._belief(mid),
+                    "evidence": [{**e, "when": render.learned(e["ts"])} for e in self.mind.evidence(mid)]}
         if name == "tapestry_read":
             return self._read(args)
         if name == "tapestry_forget":
-            mid = self._memory_id(args.get("memory"))
-            if mid is None:
-                return {"error": f"memory must be a #number, got {args.get('memory')!r}; nothing forgotten"}
-            extra = list(args.get("topics") or [])
-            missing = self._unknown(extra)
-            if missing:
-                return {"error": f"no topic {', '.join(missing)}; nothing was forgotten. "
-                                 "tapestry_topics lists the ones that exist."}
-            if not self.mind.visible(mid, self.searched(extra)):
-                return {"error": f"no memory #{mid} in the topics searched; if it's filed "
-                                 "in another, name that topic or open it. Nothing forgotten."}
+            [mid] = self._seen([args.get("memory")], "memory", self._topics(args.get("topics")))
             plan = self.mind.forgetting(mid)
             if args.get("confirmed") is not True:
                 return {"forgotten": False, "memory": mid,
@@ -518,15 +511,7 @@ class Session:
             if args.get("confirms") is not None:
                 # They said it's still true: their answer is recorded against it, and there is
                 # nothing new to keep.
-                mid = self._confirmed(args)
-                if isinstance(mid, dict):
-                    return mid
-                self.mind.confirm(mid, source="user_confirmed",
-                                  episode=self.episode.id if self.episode else None)
-                b = self.mind.belief(mid)
-                return {"recorded": "confirmed", "memory": mid,
-                        "belief": {"label": f"{b.word} ({min(b.p, 0.99):.2f})",
-                                   "because": belief.why(b, time.time())}}
+                return self._confirm(args)
             if not isinstance(content, str) or not content.strip():
                 return {"error": "empty note; nothing saved"}
             source = args.get("source")
@@ -538,28 +523,8 @@ class Session:
                 else list(args["topics"])
             old = args.get("supersedes")
             if old is not None:
-                ref, old = old, self._memory_id(old)
-                if old is None:
-                    return {"error": f"supersedes must be a memory's #number, got {ref!r}; "
-                                     "nothing saved"}
-                # Visibility first, and an unknown id gets the same answer as a hidden one:
-                # otherwise the refusal tells a session which ids exist in topics it can't
-                # see (and whether they've been superseded).
-                if not self.mind.visible(old, self.searched(names)):
-                    return {"error": f"no memory #{old} this session can see; if it's filed in "
-                                     "another topic, open that or file this note there. "
-                                     "Nothing saved."}
-                by = self.mind.superseded_by(old)
-                if by is not None:
-                    return {"error": f"#{old} was already superseded by #{by}; supersede #{by} "
-                                     "instead if it's the one that's wrong. Nothing saved."}
-                if not self.mind.current(old):
-                    return {"error": f"#{old} was withdrawn: no source says it any more, so there "
-                                     "is nothing current to supersede. Nothing saved."}
-            builds_on = [self._memory_id(b) for b in args.get("builds_on") or []]
-            if any(b is None or not self.mind.visible(b, self.searched(names)) for b in builds_on):
-                return {"error": f"builds_on must be #numbers of memories this session can see, got "
-                                 f"{args.get('builds_on')!r}; nothing saved"}
+                [old] = self._seen([old], "supersedes", names)
+            builds_on = self._seen(args.get("builds_on") or [], "builds_on", names)
             # Born linked to what it builds on and corrects, and to whatever else was noted in
             # this moment of the conversation (docs/primitives/ASSOCIATION.md).
             moment = self.episode.noted_this_moment() if self.episode else []
@@ -613,33 +578,20 @@ class Session:
                     "note": "The general topic is always searched. A topic with topics under it "
                             "says how many; name it here to list them."}
         if name == "tapestry_file":
-            ids = [self._memory_id(m) for m in args.get("memories") or []]
-            add, remove = list(args.get("add") or []), list(args.get("remove") or [])
-            if not ids or None in ids:
-                return {"error": "memories must be #numbers; nothing was changed"}
+            add, remove = self._topics(args.get("add")), self._topics(args.get("remove"))
             if not add and not remove:
                 return {"error": "name topics to add, to remove, or both; nothing was changed"}
-            if missing := self._unknown([*add, *remove]):
-                return {"error": f"no topic {', '.join(missing)}; nothing was changed. "
-                                 "tapestry_topics creates one."}
-            # The same answer for a memory that doesn't exist as for one this session can't see.
-            if hidden := [m for m in ids if not self.mind.visible(m, self.searched(remove))]:
-                return {"error": f"no memory {', '.join(f'#{m}' for m in hidden)} in the topics searched; "
-                                 "open the topic it is filed in, or name it in remove. Nothing was changed."}
+            ids = self._seen(args.get("memories") or [], "memories", remove, named_in="remove")
+            if not ids:
+                return {"error": "name the memories to file, by #number; nothing was changed"}
             made = change.file(self.mind, ids, add=add, remove=remove, **self._logged(args))
             now = {m: self.mind.memory(m)["topics"] or ["general"] for m in ids}
             return {"filed": len(ids), "now_in_general": [m for m, t in now.items() if t == ["general"]],
                     **({"change": made["change"]} if made else {})}
         if name == "tapestry_associate":
-            pair = [self._memory_id(m) for m in args.get("memories") or []]
-            if len(pair) != 2 or None in pair:
-                return {"error": "memories must be two #numbers; nothing was changed"}
-            extra = list(args.get("topics") or [])
-            if missing := self._unknown(extra):
-                return {"error": f"no topic {', '.join(missing)}; nothing was changed"}
-            if hidden := [m for m in pair if not self.mind.visible(m, self.searched(extra))]:
-                return {"error": f"no memory {', '.join(f'#{m}' for m in hidden)} in the topics searched; "
-                                 "if it's filed in another, name that topic or open it. Nothing was changed."}
+            pair = self._seen(args.get("memories") or [], "memories", self._topics(args.get("topics")))
+            if len(pair) != 2:
+                return {"error": "name two memories, by #number; nothing was changed"}
             how = args.get("how") or "link"
             made = change.associate(self.mind, *pair, how, **self._logged(args))
             return {"associated": pair, "how": how, **made}
@@ -663,8 +615,7 @@ class Session:
             return self._knodule(args)
         if name == "tapestry_introspect":
             topic = (args.get("topic") or "").strip() or None
-            if topic and self._unknown([topic]):
-                return {"error": f"no topic {topic!r}; nothing was looked at"}
+            self._topics([topic] if topic else [], "nothing was looked at")
             limit = args.get("limit")
             found = introspect.digest(self.mind, section=args.get("section") or None, topic=topic,
                                       limit=min(max(int(limit), 1), 30) if isinstance(limit, int) else 10)
