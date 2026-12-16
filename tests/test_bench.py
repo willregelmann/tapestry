@@ -11,6 +11,7 @@ import pytest
 from bench import fixture, run
 from bench.metrics import Hit, brier, ece, score_query
 from bench.systems.bm25 import BM25
+from tapestry.claude import ClaudeCode
 
 FIXTURES = Path(__file__).resolve().parent.parent / "bench" / "fixtures"
 
@@ -331,7 +332,7 @@ def _split(written: list[dict], p):
                             for k, q in body["questions"].items()},
                 "provider_metadata": {"gateway": {"routing": {"finalProvider": judges.PROVIDER,
                                                               "modelAttempts": [{}]}}}}
-    return split.SplitDrawer(run=run, jev=judges.JevJudge(key="k", send=send), turns_per_fact=None), sent
+    return split.SplitDrawer(ClaudeCode(run=run), jev=judges.JevJudge(key="k", send=send), turns_per_fact=None), sent
 
 
 def test_split_drawing_files_and_replaces_by_what_jev_decides():
@@ -386,7 +387,7 @@ def _reader(answers: list[list[dict]]):
         sent.append(message)
         return json.dumps({"structured_output": {"facts": left.pop(0)}, "total_cost_usd": 0.001,
                            "usage": {"output_tokens": 40}, "modelUsage": {"haiku-x": {}}})
-    return learn.PageDrawer(run=run), sent
+    return learn.PageDrawer(ClaudeCode(run=run)), sent
 
 
 def _page(title: str, *texts: str) -> dict:

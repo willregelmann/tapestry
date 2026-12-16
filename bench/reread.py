@@ -31,7 +31,8 @@ from pathlib import Path
 import numpy as np
 
 from bench.extract import RESULTS
-from tapestry import consolidate, embed, episode, judge, sources
+from tapestry import consolidate, draw as drawing, embed, episode, sources
+from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
 LOST_COSINE = 0.85
@@ -118,7 +119,7 @@ def main() -> int:
     ap.add_argument("--effort", default="medium")
     ap.add_argument("--log", action="store_true", help="append the result to bench/results.jsonl")
     a = ap.parse_args()
-    drawer = judge.ClaudeDrawer(a.model, effort=a.effort)
+    drawer = drawing.Drawer(ClaudeCode(a.model, effort=a.effort))
     encode = embed.Encoder()
     rows = []
     for path, older, newer in pairs(Path(a.repo), a.pairs):
@@ -131,7 +132,7 @@ def main() -> int:
     if a.log and rows:
         with open(RESULTS, "a") as fh:
             fh.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                                 "kind": "reread", "drawer": drawer.model, "prompt": judge.READ_PROMPT,
+                                 "kind": "reread", "drawer": drawer.model, "prompt": drawing.READ_PROMPT,
                                  "effort": a.effort, "pairs": len(rows), "metrics": total, "rows": rows}) + "\n")
     return 0
 

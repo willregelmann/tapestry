@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -401,10 +400,24 @@ def test_background_work_follows_the_plugin_setting_as_it_is_now(repo, tmp_path,
     (tmp_path / "claude" / "settings.json").write_text(json.dumps(
         {"pluginConfigs": {"tapestry@tapestry": {"options": {"judge": "none"}}}}))
     seen = []
-    monkeypatch.setattr(jobs, "start", lambda log: seen.append(os.environ["CLAUDE_PLUGIN_OPTION_JUDGE"]))
+    monkeypatch.setattr(jobs, "start", lambda log: seen.append(cc.drawer()))
     hook("SessionStart", cwd=str(repo), session_id="s1")
     hook("SessionEnd", cwd=str(repo), session_id="s1")
-    assert seen == ["none"]
+    assert seen == [None]
+
+
+def test_the_plugins_setting_is_for_claude_codes_mind_and_no_other_on_the_machine(tmp_path, monkeypatch, capsys):
+    # docs/interfaces/HOOKS.md: a host's quirks stay in its adapter.
+    from tapestry import cli, embed
+    monkeypatch.setenv("TAPESTRY_HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_JUDGE", "gpt")      # any use of it fails, whatever can run here
+    monkeypatch.setattr(embed, "Encoder", lambda: toy_encode)
+    assert cli.main(["jobs", "--mind", str(tmp_path / "hermes.db")]) == 0
+    assert "no model chosen" in capsys.readouterr().out
+    for own in ([], ["--mind", str(cc.mind_path())]):
+        assert cli.main(["jobs", *own]) == 0
+        assert "failed" in capsys.readouterr().out
 
 
 def test_a_session_starts_with_the_working_memory_of_the_topics_it_searches(repo):

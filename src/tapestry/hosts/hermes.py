@@ -37,7 +37,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from tapestry import guide, jobs, knodule_files, remote, render
+from tapestry import draw, guide, jobs, knodule_files, remote, render
 from tapestry.mind import Mind
 from tapestry.reach import Here, Reach, There
 from tapestry.served import Attached, Where
@@ -200,7 +200,7 @@ def _reached(home: Path, encoder_factory: EncoderFactory) -> tuple[Reach, "_Writ
                     return Mind(db, encode=encode, model_tag=tag)
                 later = _Writer()
                 way = Here(open_mind, lambda mind: Attached(
-                    mind, state, name=f"at {db}", draws=lambda: jobs.draws(_config_home()),
+                    mind, state, name=f"at {db}", draws=lambda: jobs.draws(_drawer),
                     start_jobs=lambda: jobs.start(state.folder / "jobs.log", "--mind", str(db))), state, later=later)
             _REACHED[key] = way, later
         return _REACHED[key]
@@ -212,6 +212,10 @@ TOOLS = knodule_files.SCHEMAS
 def _config_home() -> Path:
     """Where the owner's choice of model lives, the same for every host on this machine."""
     return Path(os.environ.get("TAPESTRY_HOME") or Path.home() / ".tapestry")
+
+
+def _drawer() -> draw.Drawer | None:
+    return draw.drawer(draw.choice(_config_home()))
 
 
 class TapestryProvider(_Base):

@@ -24,7 +24,8 @@ import sys
 from pathlib import Path
 
 from bench.extract import RESULTS
-from tapestry import consolidate, embed, judge as judges
+from tapestry import consolidate, draw as drawing, embed
+from tapestry.claude import ClaudeCode
 from tapestry.episode import Episode
 from tapestry.mind import Mind
 
@@ -32,16 +33,16 @@ MIN_TURNS = 10
 SEED = 13
 
 
-def _arm(name: str) -> judges.ClaudeDrawer:
+def _arm(name: str) -> drawing.Drawer:
     name, _, effort = name.partition("@")
     model, _, per = name.partition("/")
-    return judges.ClaudeDrawer(model, turns_per_fact=int(per) if per else None, **({"effort": effort} if effort else {}))
+    return drawing.Drawer(ClaudeCode(model, **({"effort": effort} if effort else {})), turns_per_fact=int(per) if per else None)
 
 
 class Counted:
     """A drawer that adds up what every call cost, since an episode can take several."""
 
-    def __init__(self, drawer: judges.ClaudeDrawer) -> None:
+    def __init__(self, drawer: drawing.Drawer) -> None:
         self.drawer, self.cost, self.calls, self.output_tokens, self.seconds = drawer, 0.0, 0, 0, 0.0
         self.prompt, self.model = drawer.prompt, drawer.model
 

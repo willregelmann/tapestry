@@ -28,7 +28,8 @@ import argparse
 import os
 import sys
 
-from tapestry import judge
+from tapestry import draw
+from tapestry.claude import ClaudeApi
 
 
 def _hold_runtime() -> None:
@@ -51,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     jb = sub.add_parser("jobs")
     jb.add_argument("--mind", default="", help="a mind other than the Claude Code user's, e.g. Hermes'")
     jw = sub.add_parser("draw-with")
-    jw.add_argument("which", choices=judge.CHOICES)
+    jw.add_argument("which", choices=draw.CHOICES)
     ing = sub.add_parser("ingest")
     ing.add_argument("transcript")
     ing.add_argument("--cwd", default="")
@@ -134,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
                else "tapestry draw-with")
         print("\nTapestry draws lasting facts from your conversations in the background, with a model you "
               "choose. Until you choose, nothing is sent anywhere.\n"
-              + "\n".join(f"  {how} {c}: {judge.DISCLOSURE[c]}" for c in judge.CHOICES))
+              + "\n".join(f"  {how} {c}: {draw.DISCLOSURE[c]}" for c in draw.CHOICES))
         return 0
     if args.cmd == "hook":
         from tapestry.hosts import claude_code as cc
@@ -152,12 +153,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"tapestry draw-with: this machine's mind is on {srv['url']}, where background work runs with the "
                   "model whoever runs that server chose. Nothing was changed.", file=sys.stderr)
             return 1
-        if why := judge.unavailable(cc.home(), args.which):
+        if why := draw.unavailable(args.which):
             print(f"tapestry draw-with: {args.which} can't run here: {why}. Nothing was changed.", file=sys.stderr)
             return 1
-        print(judge.choose(cc.home(), args.which))
-        if os.environ.get(judge.PLUGIN_JUDGE):
-            print(f"Note: the plugin's own setting ({os.environ[judge.PLUGIN_JUDGE]}) takes precedence "
+        print(draw.choose(cc.home(), args.which))
+        if setting := cc.chosen_in_settings():
+            print(f"Note: the plugin's own setting ({setting}) takes precedence "
                   "where it is set. Change it with /plugin configure tapestry@tapestry.")
         return 0
     if args.cmd == "jobs":
@@ -173,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             state, open_mind = cc.state(), cc.open_mind
         print(f"{dt.datetime.now().isoformat(timespec='seconds')} "
-              + jobs.run(state, open_mind, lambda: judge.drawer(cc.home())))
+              + jobs.run(state, open_mind, _draws_for(args.mind)))
         return 0
     if args.cmd == "ingest":
         import datetime as dt
@@ -220,8 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         except Unreadable as e:
             print(f"tapestry view: {e}", file=sys.stderr)
             return 1
-        server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(State(path), cc.home()), name=path.stem),
-                              port=args.port)
+        notices = viewer.notices(State(path), _draws_for(args.mind))
+        server = viewer.serve(viewer.Viewer(mind, notices=notices, name=path.stem), port=args.port)
         print(f"Viewing {path} (read-only) at\n  {server.url}", flush=True)
         if args.idle:
             # Started by --detach, which has what it needs: nothing more is said, to anyone.
@@ -357,8 +358,8 @@ def _server(args) -> int:
         print("Nobody could sign in or approve a key: set " + ", ".join(f"TAPESTRY_{k}" for k, v in env.items() if not v),
               file=sys.stderr)
         return 1
-    why = judge.unavailable(home, "claude-api")
-    served = server.Server(home, drawer=None if why else judge.ApiDrawer())
+    why = draw.unavailable("claude-api")
+    served = server.Server(home, drawer=None if why else draw.Drawer(ClaudeApi()))
     print("Drawing facts for every mind here with Claude, through the Claude API." if not why else
           f"Drawing no facts: {why}.", flush=True)
     traced = app.export_traces()
@@ -517,6 +518,17 @@ def _read(args) -> int:
         finally:
             mind.close()
     return 0
+
+
+def _draws_for(mind: str):
+    """What gives the model that draws for the mind in this file, or the Claude Code user's when none
+    is named: for that one the plugin's settings count, for any other only the choice made on this
+    machine."""
+    from pathlib import Path
+    from tapestry.hosts import claude_code as cc
+    if Path(mind or cc.mind_path()).resolve() == cc.mind_path().resolve():
+        return cc.drawer
+    return lambda: draw.drawer(draw.choice(cc.home()))
 
 
 def _mind_at(args):

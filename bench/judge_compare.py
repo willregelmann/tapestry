@@ -24,6 +24,7 @@ from pathlib import Path
 from bench.gate.lme_update import eligible, turns
 from bench.longmemeval import DEFAULT_PATH
 from tapestry import judge as judges
+from tapestry.claude import ClaudeCode
 
 K, FLOOR = 10, 0.30
 
@@ -85,9 +86,9 @@ class JevArm:
 
 def make_arm(name: str, jev_key: Path | None):
     if name == "haiku":
-        return judges.ClaudeJudge("haiku", effort=None)
+        return judges.ClaudeJudge(ClaudeCode("haiku", effort=None))
     if name == "haiku-low":
-        return judges.ClaudeJudge("haiku", effort="low")
+        return judges.ClaudeJudge(ClaudeCode("haiku", effort="low"))
     if name == "jev":
         if not jev_key:
             raise SystemExit("--jev-key-file is needed for the jev arm")

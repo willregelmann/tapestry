@@ -41,6 +41,7 @@ from tapestry import sources
 from bench.extract import RESULTS
 from bench.scenario import DEFAULT_CONTEXT, HARNESS_NOTE, ROOT, _claude
 from tapestry import consolidate, embed
+from tapestry.claude import ClaudeCode
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 
@@ -230,7 +231,7 @@ def cmd_learn(subject: str, arm: str, run: int, model: str, budget: float, drawe
     drawn = {"sources": 0, "facts": 0, "confirmed": 0, "cost_usd": 0.0, "seconds": 0.0, "failed": []}
     if arm == "read" and queue.exists():
         mind = _with_env(env, lambda: Mind(cc.mind_path(), encode=embed.Encoder(), model_tag=embed.MODEL_TAG))
-        drawer = learn.PageDrawer("haiku", effort=drawer_effort)
+        drawer = learn.PageDrawer(ClaudeCode("haiku", effort=drawer_effort))
         try:
             seen = set()
             for line in queue.read_text().splitlines():

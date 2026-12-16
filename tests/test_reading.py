@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tapestry import consolidate, episode, judge, sources, tools
+from tapestry import consolidate, episode, sources, tools
 from tapestry.memory import NotCurrent
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -306,10 +306,6 @@ def test_a_long_section_is_split_at_paragraphs_and_nothing_is_cut():
     parts = sources._split([("Body", text)])
     assert len(parts) > 1 and all(len(t) <= sources.PASSAGE for _, t in parts)
     assert "".join(t.replace("\n", "") for _, t in parts) == text.replace("\n", "")
-
-
-def test_both_drawers_can_read():
-    assert hasattr(judge.ClaudeDrawer, "read") and hasattr(judge.ApiDrawer, "read")
 
 
 # -- the owner's command (docs/interfaces/COMMANDS.md) -------------------------------------------

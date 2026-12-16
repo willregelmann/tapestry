@@ -55,7 +55,7 @@ def view(written, tmp_path):
     behind = State(path).behind
     behind.add("drawing facts from s1 failed (the model timed out)")
     mind = Mind.reading(path, encode=toy_encode, model_tag="toy")
-    server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(State(path), tmp_path)))
+    server = viewer.serve(viewer.Viewer(mind, notices=viewer.notices(State(path), lambda: None)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
 

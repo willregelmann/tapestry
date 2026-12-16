@@ -2,7 +2,7 @@
 
 Hosts differ in what they offer for this, so Tapestry starts its own jobs, from the hook that
 ends a session. A job runs detached, in the owner's process space, and reaches outside only
-the model the owner chose to make its judgments. It runs whatever other sessions are open:
+the model the owner chose to draw with. It runs whatever other sessions are open:
 it draws only from conversations that have ended (episode.waiting), asks the model nothing
 while it holds a write, and does a capped amount per run, one run at a time.
 """
@@ -18,8 +18,8 @@ from typing import Callable
 
 from opentelemetry import trace
 
-from tapestry import consolidate, episode
-from tapestry import judge as judges
+from tapestry import consolidate, draw, episode
+from tapestry.judge import Judge
 from tapestry.mind import Mind
 from tapestry.state import State
 
@@ -35,7 +35,7 @@ def behind_notice(reasons: list[str]) -> str:
             " haven't been made, so what follows may not reflect them.]")
 
 
-def judge_pending(mind: Mind, judge: judges.Judge, *, limit: int = 25) -> int:
+def judge_pending(mind: Mind, judge: Judge, *, limit: int = 25) -> int:
     """Have the judge compare each current memory not yet compared with the ones nearest it.
 
     Running it again over the same material changes nothing: a memory is marked done once
@@ -54,12 +54,12 @@ def judge_pending(mind: Mind, judge: judges.Judge, *, limit: int = 25) -> int:
 CHOOSE_HERE = "The owner chooses one with `tapestry draw-with claude`, or in the plugin's settings."
 
 
-def draws(home: Path) -> bool:
-    """Whether the owner chose a model to draw with for the minds kept at `home`. One that can't
-    run still counts: the job reports it as background work that is behind."""
+def draws(choose: Callable[[], draw.Drawer | None]) -> bool:
+    """Whether `choose` gives a model to draw with. One that was chosen and can't run still counts:
+    the job reports it as background work that is behind."""
     try:
-        return judges.drawer(home) is not None
-    except judges.JudgeUnavailable:
+        return choose() is not None
+    except draw.Unavailable:
         return True
 
 
@@ -74,7 +74,7 @@ def waiting_notice(mind: Mind, draws: bool, choose: str = CHOOSE_HERE) -> str:
             f" only what you note with tapestry_note is remembered from them. {choose}]")
 
 
-def run(state: State, open_mind: Callable[[], Mind], choose: Callable[[], "judges.ClaudeDrawer | None"]) -> str:
+def run(state: State, open_mind: Callable[[], Mind], choose: Callable[[], draw.Drawer | None]) -> str:
     """One background run on the mind `state` belongs to: old episodes go, and facts are drawn
     from ended ones with the model `choose` gives, or none. Returns what happened, for the log.
     Never raises.
@@ -92,7 +92,7 @@ def _run(span: trace.Span, state: State, open_mind, choose) -> str:
         span.set_status(trace.StatusCode.ERROR, why)
     try:
         drawer = choose()
-    except judges.JudgeUnavailable as e:
+    except draw.Unavailable as e:
         failed(str(e), e)
         return f"failed: {e}"
     with state.alone(wait=False) as alone:
