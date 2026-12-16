@@ -326,7 +326,7 @@ are kept here for {days} days so lasting facts can be drawn from them, then let 
         else:
             sends = ("tools", """<p>It gets Tapestry's tools. What it notes through them is remembered. Its
 conversations aren't sent here, so nothing from them is remembered on its own.</p>""")
-        drawn = ("After each conversation ends, it is sent to Claude (Haiku) through the Claude API, with the "
+        drawn = ("Each conversation, once it goes quiet or ends, is sent to Claude (Haiku) through the Claude API, with the "
                  "memories nearest it, to draw the lasting facts it taught." if self.draws() else
                  "Nothing is drawn from conversations here: this server has no model to draw them with.")
         body = f"""

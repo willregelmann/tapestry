@@ -32,7 +32,7 @@ def temp_home(tmp_path, monkeypatch):
     # What a hook leaves to a process of its own happens at once, in this one.
     monkeypatch.setattr(cc, "_detached", lambda *argv: cli.main(list(argv)))
     started = []
-    monkeypatch.setattr(jobs, "start", lambda log: started.append(log))
+    monkeypatch.setattr(jobs, "start", lambda log, *, when_quiet: started.append(when_quiet))
     return started
 
 
@@ -147,6 +147,18 @@ def test_background_work_starts_when_a_session_ends_whatever_else_is_open(repo, 
     assert temp_home == []
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     assert len(temp_home) == 1
+
+
+def test_what_is_said_has_a_job_wait_for_the_conversation_to_go_quiet_where_a_model_was_chosen(
+        repo, tmp_path, temp_home, monkeypatch):
+    # docs/interfaces/JOBS.md: a conversation that never ends is drawn from too, and with no model nothing is sent.
+    t = lambda text: hook("Stop", cwd=str(repo), session_id="s1", transcript_path=_transcript(tmp_path, text))
+    t("We use ruff for lint.")
+    assert temp_home == []
+    monkeypatch.setattr(cc, "drawer", Drawer)
+    t("We use pytest for tests.")
+    t("We use pytest for tests.")                 # nothing new was said
+    assert temp_home == [True]
 
 
 def test_a_session_that_ends_has_its_last_words_added_before_its_episode_ends(repo, tmp_path, temp_home):
@@ -303,7 +315,7 @@ def test_conversations_waiting_for_a_model_nobody_chose_are_told_to_the_next_ses
     cc.ingest(_transcript(tmp_path, "We use ruff for lint."), str(repo), "s1")
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     ctx = hook("SessionStart", cwd=str(repo), session_id="s2")["hookSpecificOutput"]["additionalContext"]
-    assert "1 past conversation is waiting" in ctx and "tapestry draw-with claude" in ctx
+    assert "1 conversation is waiting" in ctx and "tapestry draw-with claude" in ctx
 
 
 @pytest.mark.parametrize("own", [None, "agents/ash"])
@@ -434,7 +446,7 @@ def test_background_work_follows_the_plugin_setting_as_it_is_now(repo, tmp_path,
     (tmp_path / "claude" / "settings.json").write_text(json.dumps(
         {"pluginConfigs": {"tapestry@tapestry": {"options": {"judge": "none"}}}}))
     seen = []
-    monkeypatch.setattr(jobs, "start", lambda log: seen.append(cc.drawer()))
+    monkeypatch.setattr(jobs, "start", lambda log, when_quiet: seen.append(cc.drawer()))
     hook("SessionStart", cwd=str(repo), session_id="s1")
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     assert seen == [None]

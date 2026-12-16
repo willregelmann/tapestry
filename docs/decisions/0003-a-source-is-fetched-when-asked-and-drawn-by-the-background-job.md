@@ -1,3 +1,7 @@
+---
+status: the wait for the session to end is superseded by [0008](0008-a-conversation-is-drawn-an-exchange-at-a-time.md); the rest stands
+---
+
 # A source is fetched when the agent asks, and drawn by the background job once its session ends
 
 ## Context and Problem Statement

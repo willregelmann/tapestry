@@ -9,6 +9,7 @@
     tapestry view [--mind DB] [--detach]  look at a mind in the browser, without changing it
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
     tapestry jobs [--mind DB]          run the background jobs once
+                  [--when-quiet]       or each time a conversation in progress goes quiet, until none is
     tapestry draw-with claude|claude-api|none  choose the model that draws facts
     tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
     tapestry disconnect                give up this machine's key, and use the mind on this machine again
@@ -51,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("mcp")
     jb = sub.add_parser("jobs")
     jb.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
+    jb.add_argument("--when-quiet", action="store_true",
+                    help="wait for the conversations in progress to go quiet, and run then")
     jw = sub.add_parser("draw-with")
     jw.add_argument("which", choices=draw.CHOICES)
     ing = sub.add_parser("ingest")
@@ -164,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "jobs":
         import datetime as dt
+        from pathlib import Path
         from tapestry import jobs
         from tapestry.hosts import claude_code as cc
         if args.mind:
@@ -174,8 +178,11 @@ def main(argv: list[str] | None = None) -> int:
             open_mind = lambda: Mind(args.mind, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
         else:
             state, open_mind = cc.state(), cc.open_mind
-        print(f"{dt.datetime.now().isoformat(timespec='seconds')} "
-              + jobs.run(state, open_mind, _draws_for(args.mind)))
+        say = lambda out: print(f"{dt.datetime.now().isoformat(timespec='seconds')} {out}", flush=True)
+        if args.when_quiet:
+            jobs.when_quiet(Path(args.mind or cc.mind_path()), open_mind, _draws_for(args.mind), say=say)
+        else:
+            say(jobs.run(state, open_mind, _draws_for(args.mind)))
         return 0
     if args.cmd == "ingest":
         import datetime as dt

@@ -77,13 +77,13 @@ class Attached:
     """An open mind with what is kept beside it, as the sessions attached to it use it."""
 
     def __init__(self, mind: Mind, state: State, *, name: str, draws: Callable[[], bool],
-                 start_jobs: Callable[[], Any], choose: str = jobs.CHOOSE_HERE,
+                 start_jobs: Callable[[bool], Any], choose: str = jobs.CHOOSE_HERE,
                  read: Callable[[str], dict] = lambda url: sources.read(url)) -> None:
         self.mind, self.state = mind, state
         self.name = name              # what a session is told it is attached to
         self._draws = draws           # whether a model was chosen to draw facts here, and who chooses one
         self._choose = choose
-        self._start_jobs = start_jobs
+        self._start_jobs = start_jobs   # now, or once the conversations in progress go quiet
         self._read = read
 
     def _records(self, where: Where) -> bool:
@@ -156,20 +156,26 @@ class Attached:
         return Shown(gap + "From long-term memory:\n" + shown if shown else gap.strip(), len(ids))
 
     def turns(self, where: Where, turns: list[dict]) -> dict:
-        """Add what the user and the agent said to the session's episode. A turn added before,
-        under the same key, is added once (docs/primitives/EPISODE.md)."""
+        """Add what the user and the agent said to the session's episode, and have it drawn once it
+        has gone quiet. A turn added before, under the same key, is added once
+        (docs/primitives/EPISODE.md)."""
         self._opened(where)
         ep = self.mind.episode(where.session, where.place)
         stats = {"added": 0, "already": 0}
         for t in turns:
             stats["added" if ep.add_turn(t["key"], t["source"], t["text"], t.get("ts")) else "already"] += 1
+        if stats["added"] and self._draws():
+            self._background(when_quiet=True)
         return stats
 
     def end(self, where: Where) -> None:
         """End the session's episode, then let background work start."""
         self.mind.episode(where.session, where.place).end()
+        self._background(when_quiet=False)
+
+    def _background(self, *, when_quiet: bool) -> None:
         try:
-            self._start_jobs()
+            self._start_jobs(when_quiet)
         except Exception as e:
             logger.exception("background work couldn't start")
             self.state.behind.add(f"couldn't start background work ({type(e).__name__}: {e})")

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -169,26 +171,145 @@ def test_only_turns_not_yet_drawn_are_read_again_when_a_session_resumes(mind):
     assert [t[2] for t in drawer.shown[0]["turns"]] == ["Also, atlas uses Postgres 16."]
 
 
-def test_an_episode_never_goes_before_its_facts_are_drawn_and_goes_entirely_once_its_time_is_up(mind):
+def test_what_was_said_never_goes_before_its_facts_are_drawn_and_goes_entirely_once_its_time_is_up(mind):
     # docs/primitives/EPISODE.md.
     ep = ended(mind)
     much_later = 200.0 + episode.KEEP * 2
     assert episode.expire(mind, now=much_later) == 0 and ep.turns()
     consolidate.consolidate(mind, Scripted({"facts": [fact("Atlas deploys to Fly.io.")]}))
     assert episode.expire(mind, now=200.0 + episode.KEEP / 2) == 0
-    assert episode.expire(mind, now=much_later) == 1
+    assert episode.expire(mind, now=much_later) == 2
     assert mind.db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
+    assert mind.db.execute("SELECT count(*) FROM episodes").fetchone()[0] == 0
     assert b"We deploy atlas" not in mind.path.read_bytes()
     assert memories(mind) == ["Atlas deploys to Fly.io."]                 # what it taught stays
     assert mind.evidence(1)[0]["source"] == "user"                         # and so does who said it
     assert not ended(mind).turns()                                         # read again: not back
 
 
-def test_a_session_still_in_a_conversation_is_not_drawn_from(mind):
-    ep = mind.episode("live", "atlas")
-    ep.add_turn("live:0", "user", "We deploy atlas to Fly.io now.", 10_000.0)
+def talk(mind, *said, sid="live"):
+    """A conversation nobody has ended: each thing the user said, and when."""
+    ep = mind.episode(sid, "atlas")
+    for text, at in said:
+        ep.add_turn(f"{sid}:{at}", "user", text, at)
+    return ep
+
+
+def over(ep, now):
+    return [[t["text"] for t in exchange] for exchange in ep.settled(now=now)]
+
+
+def test_an_exchange_still_in_progress_is_not_drawn_from(mind):
+    # docs/interfaces/JOBS.md: what has been said is drawn once the conversation has gone quiet.
+    ep = talk(mind, ("We deploy atlas to Fly.io now.", 10_000.0))
     assert episode.waiting(mind, now=10_060.0) == []
-    assert [e.id for e in episode.waiting(mind, now=10_000.0 + episode.IDLE + 1)] == ["live"]
+    assert [e.id for e in episode.waiting(mind, now=10_000.0 + episode.QUIET)] == ["live"]
+    talk(mind, ("And it uses Postgres 16.", 20_000.0))
+    assert over(ep, 20_060.0) == [["We deploy atlas to Fly.io now."]]
+
+
+def test_a_conversation_that_never_goes_quiet_is_still_drawn_from(mind):
+    said = [(f"Tick {n}.", n * 600.0) for n in range(1, 160)]      # every ten minutes, for over a day
+    (first,) = over(talk(mind, *said), 160 * 600.0)
+    assert first == [text for text, at in said if at < said[0][1] + episode.LONGEST]
+
+
+def test_each_thing_said_in_a_conversation_that_never_ends_is_drawn_once_and_dated_by_its_own_day(mind):
+    class Dated(Scripted):
+        def draw(self, *, date, turns, **kw):
+            self.shown.append((date, [t[2] for t in turns]))
+            return {"facts": []}
+    drawer, evening = Dated(), 7 * 86400 + 80_000.0
+    talk(mind, ("We deploy atlas to Fly.io now.", 100.0))
+    consolidate.consolidate(mind, drawer)
+    talk(mind, ("Atlas uses Postgres 16.", evening), ("The launch is tomorrow.", evening + 10_000))
+    consolidate.consolidate(mind, drawer)
+    assert drawer.shown == [("Thursday 1970-01-01", ["We deploy atlas to Fly.io now."]),
+                            ("Thursday 1970-01-08", ["Atlas uses Postgres 16."]),
+                            ("Friday 1970-01-09", ["The launch is tomorrow."])]
+
+
+def test_a_conversation_taken_up_again_is_open_again(mind):
+    # docs/primitives/EPISODE.md: it ended, so all of it was over; what is said now isn't.
+    ep = ended(mind)
+    consolidate.consolidate(mind, Scripted())
+    now = time.time()
+    ep.add_turn("s1:9", "user", "One more thing about atlas.", now)
+    assert episode.waiting(mind, now=now + 60) == []
+    ep.end(now + 60)
+    assert [e.id for e in episode.waiting(mind, now=now + 60)] == ["s1"]
+
+
+def test_the_old_words_of_a_conversation_still_going_fade_and_its_later_ones_stay(mind):
+    # docs/primitives/EPISODE.md: what was said is kept for a limited time, however long the conversation.
+    later = 100.0 + episode.KEEP
+    ep = talk(mind, ("We deploy atlas to Fly.io now.", 100.0), ("Atlas uses Postgres 16.", later))
+    consolidate.consolidate(mind, Scripted())
+    assert episode.expire(mind, now=later + 60) == 1
+    assert [t["text"] for t in ep.turns()] == ["Atlas uses Postgres 16."]
+    assert not ep.add_turn("live:100.0", "user", "We deploy atlas to Fly.io now.", 100.0)    # read again: not back
+
+
+def test_drawing_a_conversation_again_keeps_what_its_faded_words_taught(mind):
+    # docs/primitives/EPISODE.md: words that have gone couldn't give their facts back.
+    later = 100.0 + episode.KEEP
+    talk(mind, ("We deploy atlas to Fly.io now.", 100.0), ("Atlas uses Postgres 16.", later))
+    consolidate.consolidate(mind, Scripted({"facts": [fact("Atlas deploys to Fly.io.")]},
+                                           {"facts": [fact("Atlas uses Postgres 16.")]}))
+    episode.expire(mind, now=later + 60)
+    mind.redraw(["live"])
+    assert memories(mind) == ["Atlas deploys to Fly.io."]
+
+
+def _when_quiet(mind, drawer, sleep):
+    jobs.when_quiet(mind.path, lambda: Mind(mind.path, encode=toy_encode, model_tag="toy"), lambda: drawer, sleep=sleep)
+
+
+class Clock:
+    """The clock a waiting job goes by: sleeping moves it on."""
+
+    def __init__(self, monkeypatch):
+        self.now, self.slept = time.time(), []
+        monkeypatch.setattr(time, "time", lambda: self.now)
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def test_the_last_thing_said_in_a_quiet_conversation_is_drawn_without_its_session_ending(mind, monkeypatch):
+    # docs/interfaces/JOBS.md: nothing follows it, so Tapestry's own timer starts the job.
+    clock, drawer = Clock(monkeypatch), Scripted({"facts": [fact("Atlas deploys to Fly.io.")]})
+    talk(mind, ("We deploy atlas to Fly.io now.", clock.now))
+    _when_quiet(mind, drawer, clock.sleep)
+    assert clock.slept == [pytest.approx(episode.QUIET)] and memories(mind) == ["Atlas deploys to Fly.io."]
+
+
+def test_a_conversation_that_goes_on_while_a_job_waits_is_drawn_once_it_is_quiet(mind, monkeypatch):
+    clock, drawer = Clock(monkeypatch), Scripted()
+    talk(mind, ("We deploy atlas to Fly.io now.", clock.now))
+
+    def sleep(seconds):
+        if not clock.slept:                                  # ten minutes in, the user says more
+            talk(mind, ("And it uses Postgres 16.", clock.now + 600))
+            _when_quiet(mind, drawer, clock.sleep)           # started for that, it leaves the waiting to the first
+        clock.sleep(seconds)
+    _when_quiet(mind, drawer, sleep)
+    assert [[t[2] for t in s["turns"]] for s in drawer.shown] == [
+        ["We deploy atlas to Fly.io now.", "And it uses Postgres 16."]]
+    assert clock.slept == [pytest.approx(episode.QUIET), pytest.approx(600)]
+
+
+def test_a_drawing_that_fails_is_not_tried_again_until_more_is_said(mind, monkeypatch):
+    clock, tries = Clock(monkeypatch), []
+
+    class Broken(Scripted):
+        def draw(self, **kw):
+            tries.append(1)
+            raise RuntimeError("claude exited 1")
+    talk(mind, ("We deploy atlas to Fly.io now.", clock.now))
+    _when_quiet(mind, Broken(), clock.sleep)
+    assert len(tries) == 1
 
 
 def test_a_drawing_that_fails_is_told_to_the_next_session_and_the_turns_wait(tmp_path, mind):
@@ -308,9 +429,8 @@ class Probing(Scripted):
         return super().draw(**kw)
 
 
-def test_a_job_draws_from_ended_conversations_beside_one_still_going_and_never_from_it(tmp_path, mind):
-    # docs/interfaces/JOBS.md: a job never draws from a conversation that is still going.
-    import time
+def test_a_job_draws_from_ended_conversations_beside_an_exchange_in_progress_and_never_from_it(tmp_path, mind):
+    # docs/interfaces/JOBS.md: a job never draws from an exchange still in progress.
     ended(mind, "done")
     going = mind.episode("going", "atlas")
     going.add_turn("going:0", "user", "Atlas moved to Render this morning.", time.time())
@@ -456,5 +576,11 @@ def test_one_job_runs_at_a_time_for_each_mind_and_another_minds_job_never_stops_
     link = tmp_path / "elsewhere" / "link.db"
     link.parent.mkdir()
     link.symlink_to(mind.path)
+    late = ended(mind, "late")
+    second = threading.Thread(target=jobs.run, args=(State(mind.path), reopen, Scripted), daemon=True)
     with State(link).alone():                     # the same mind, reached another way
-        assert jobs.run(State(mind.path), reopen, Scripted) == "another job is already running"
+        second.start()
+        second.join(0.5)
+        assert second.is_alive() and late.drawn_through == 0
+    second.join(30)
+    assert late.drawn_through > 0                 # it waited its turn, so nothing it was started for is missed

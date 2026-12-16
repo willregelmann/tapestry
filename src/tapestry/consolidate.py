@@ -84,11 +84,12 @@ def _known(mind: Mind, ep: Episode, window: list[dict]) -> list[tuple[int, str]]
 
 
 def draw_episode(mind: Mind, ep: Episode, drawer: Drawer) -> dict:
-    """Draw facts from every turn of `ep` not drawn yet. Returns what was done."""
+    """Draw facts from every exchange of `ep` that is over and not drawn yet, each read on its own,
+    since the model is told one date for all it reads. Returns what was done."""
     if ep.reading:
         return draw_reading(mind, ep, drawer)
     stats = {"facts": 0, "confirmed": 0, "replaced": 0, "dropped": 0, "windows": 0}
-    for window in windows(ep.turns(after=ep.drawn_through)):
+    for window in (w for exchange in ep.settled() for w in windows(exchange)):
         known = _known(mind, ep, window)
         known_ids = {i for i, _ in known}
         date = dt.datetime.fromtimestamp(window[0]["ts"], dt.timezone.utc).strftime("%A %Y-%m-%d")
@@ -261,7 +262,7 @@ def _above(name: str) -> list[str]:
 
 
 def consolidate(mind: Mind, drawer: Drawer, *, limit: int = 10) -> dict:
-    """Draw facts from up to `limit` episodes that have ended with turns still to draw."""
+    """Draw facts from up to `limit` episodes holding something said that is over and not drawn yet."""
     total = {"episodes": 0}
     for ep in waiting(mind)[:limit]:
         for k, v in draw_episode(mind, ep, drawer).items():

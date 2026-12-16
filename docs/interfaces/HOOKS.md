@@ -8,9 +8,9 @@ Where a host hands Tapestry control. The host is the runtime Tapestry lives insi
 |---|---|---|---|
 | Session starts | Attaches the session to its [mind](../primitives/MIND.md), opens the session's [topics](../primitives/TOPIC.md), gives standing instructions, and puts the [working memory](../primitives/WORKING_MEMORY.md) of the topics it searches, and [recall](../capabilities/RECALL.md)'s hints for the session's place, into context | Provider start-up | Session-start hook |
 | Before a turn | [Recall](../capabilities/RECALL.md), and puts its highlights and hints into context | Prefetch | Prompt-submit hook |
-| After a turn | Adds the turn, and what was recalled into it, to the session's [episode](../primitives/EPISODE.md) | Turn sync | Stop hook, reading the new part of the transcript |
+| After a turn | Adds the turn, and what was recalled into it, to the session's [episode](../primitives/EPISODE.md), and has [background jobs](JOBS.md) draw its facts once the conversation goes quiet | Turn sync | Stop hook, reading the new part of the transcript |
 | Before context is compacted | Adds anything about to be lost to the episode, so facts can still be drawn from it | Pre-compress | Pre-compact hook |
-| Session ends | Adds what is left, closes the episode, and possibly starts [background jobs](JOBS.md), which draw its facts | Session end | Session-end hook |
+| Session ends | Adds what is left, closes the episode, and starts background jobs, which draw what is left | Session end | Session-end hook |
 | The host's built-in memory is written | Adds what was written to the episode, as something the agent wrote | Memory-write notification | Writes to its memory files |
 
 ```mermaid
@@ -25,6 +25,7 @@ sequenceDiagram
         T-->>H: Highlights and hints, put into context
         H->>T: After a turn
         Note right of T: Adds the turn and what was recalled to the episode
+        T->>J: Starts background jobs, once the conversation goes quiet
     end
     opt Context is about to be compacted
         H->>T: Before context is compacted
@@ -36,7 +37,7 @@ sequenceDiagram
     end
     H->>T: Session ends
     Note right of T: Adds what is left, closes the episode
-    T->>J: Starts background jobs, when enough has built up
+    T->>J: Starts background jobs
 ```
 
 The agent's [tools](TOOLS.md) are served through each host's own tool surface: provider tools in Hermes, an MCP server in Claude Code and the Agent SDK. Any MCP host can also connect to the tools directly, through [sign-in](SIGN_IN.md), without hooks.

@@ -5,12 +5,12 @@ as it read when it was read: its passages are its turns, said by the source.
 
 Rules this module enforces:
 - An episode is never a memory. Its turns live apart from memories, and recall never reads them.
-- A reading's words are the source's, never the user's or the agent's, and it is asked for in a
-  session; it waits to be drawn until that session has ended.
+- A reading's words are the source's, never the user's or the agent's.
 - A turn is added once and never edited. A turn that has gone, expired or forgotten, is
   never added again.
-- An episode goes only after it has ended, every turn has had its facts drawn, and its
-  time is up.
+- A conversation is drawn an exchange at a time, never from the exchange still in progress.
+- A turn goes only after its facts were drawn and its time is up, and an episode with its last
+  turn.
 - The words a forgotten memory came from leave every episode.
 
 Once a mind is open, only this module writes these tables.
@@ -72,8 +72,9 @@ CREATE TRIGGER IF NOT EXISTS turns_no_edit BEFORE UPDATE ON turns
 BEGIN SELECT RAISE(ABORT, 'an episode is never edited'); END;
 """
 
-KEEP = 30 * 86400          # how long an episode is kept once it ends: a tuning decision
-IDLE = 30 * 60             # an episode untouched this long has ended, said so or not
+KEEP = 30 * 86400          # how long what was said is kept: a tuning decision
+QUIET = 30 * 60            # a pause this long ends an exchange, said so or not
+LONGEST = 86400            # an exchange ends after this long without one, so a busy one is drawn too
 SPEAKERS = ("user", "agent")
 SOURCE = "source"          # who says a reading's passages
 _COLUMNS = "id, place, kind, address, title, topic, session"
@@ -141,9 +142,13 @@ class Episode:
         db = self.mind.db
         if db.execute("SELECT 1 FROM spent_turns WHERE key=?", (key,)).fetchone():
             return False
-        return db.execute("INSERT OR IGNORE INTO turns(episode, key, source, text, ts, via) VALUES (?,?,?,?,?,?)",
-                          (self.id, key, source, text, time.time() if ts is None else ts,
-                           self.mind.via)).rowcount == 1
+        with self.mind.transaction():
+            new = db.execute("INSERT OR IGNORE INTO turns(episode, key, source, text, ts, via) VALUES (?,?,?,?,?,?)",
+                             (self.id, key, source, text, time.time() if ts is None else ts,
+                              self.mind.via)).rowcount == 1
+            if new:    # a conversation that ended and was taken up again is open again
+                db.execute("UPDATE episodes SET ended_at=NULL WHERE id=?", (self.id,))
+        return new
 
     def add_recalled(self, memory_ids: Iterable[int], ts: float | None = None) -> None:
         """Record which memories were in mind at this moment, and count each as brought to an agent.
@@ -161,6 +166,16 @@ class Episode:
         cur = self.mind.db.execute("SELECT seq, key, source, text, ts FROM turns WHERE episode=? AND seq>?"
                                    " ORDER BY seq", (self.id, after))
         return [dict(zip(("seq", "key", "source", "text", "ts"), r)) for r in cur]
+
+    def settled(self, *, now: float | None = None) -> list[list[dict]]:
+        """The exchanges that are over and not drawn yet, oldest first. A closed episode's are all
+        over; an open one's last is over once it has been quiet for a while."""
+        now = time.time() if now is None else now
+        over = exchanges(self.turns(after=self.drawn_through))
+        closed = self.mind.db.execute("SELECT ended_at FROM episodes WHERE id=?", (self.id,)).fetchone()[0] is not None
+        if over and not closed and max(t["ts"] for t in over[-1]) > now - QUIET:
+            over.pop()
+        return over
 
     @property
     def drawn_through(self) -> int:
@@ -186,6 +201,19 @@ class Episode:
             (self.id, last if last is not None else float("-inf")))]
 
 
+def exchanges(turns: list[dict]) -> list[list[dict]]:
+    """Turns parted into exchanges: what was said without a long pause, and over no more than a day."""
+    out: list[list[dict]] = []
+    last = 0.0
+    for t in turns:
+        if not out or t["ts"] - last >= QUIET or t["ts"] - out[-1][0]["ts"] >= LONGEST:
+            out.append([])
+            last = t["ts"]
+        out[-1].append(t)
+        last = max(last, t["ts"])
+    return out
+
+
 def passage(text: str) -> str:
     """The digest one passage of a source is known by, so a later reading can tell whether its words
     changed (docs/primitives/EPISODE.md)."""
@@ -200,40 +228,43 @@ def words_of(mind: "Mind", memory_id: int) -> list[dict]:
     return [dict(zip(("episode", "source", "text", "ts"), r)) for r in cur]
 
 
-def waiting(mind: "Mind", *, now: float | None = None, idle: float = IDLE) -> list[Episode]:
-    """Episodes that have ended, said so or not, with turns no facts have been drawn from. A
-    reading waits until the session that asked for it has ended too."""
-    now = time.time() if now is None else now
-    ended = ("(e.ended_at IS NOT NULL OR (SELECT max(ts) FROM turns t WHERE t.episode = e.id) < :idle)")
+def waiting(mind: "Mind", *, now: float | None = None) -> list[Episode]:
+    """Episodes holding something said that is over and that no facts have been drawn from."""
     rows = mind.db.execute(
-        f"SELECT {', '.join('e.' + c.strip() for c in _COLUMNS.split(','))} FROM episodes e"
-        " WHERE EXISTS (SELECT 1 FROM turns t WHERE t.episode = e.id AND t.seq > e.drawn_through)"
-        f" AND {ended} AND (e.kind != 'reading' OR NOT EXISTS (SELECT 1 FROM episodes s WHERE s.id = e.session"
-        "   AND s.ended_at IS NULL AND (SELECT max(ts) FROM turns t WHERE t.episode = s.id) >= :idle))"
-        " ORDER BY e.started_at", {"idle": now - idle}).fetchall()
-    return [Episode(mind, *r) for r in rows]
+        f"SELECT {_COLUMNS} FROM episodes e WHERE EXISTS"
+        " (SELECT 1 FROM turns t WHERE t.episode = e.id AND t.seq > e.drawn_through) ORDER BY started_at").fetchall()
+    return [ep for ep in (Episode(mind, *r) for r in rows) if ep.settled(now=now)]
 
 
-def expire(mind: "Mind", *, now: float | None = None, keep: float = KEEP, idle: float = IDLE) -> int:
-    """Let episodes whose time is up go entirely. Never one with turns still to be drawn.
-    Returns how many went."""
+def next_quiet(mind: "Mind", *, now: float | None = None) -> float | None:
+    """When the first of the exchanges in progress will be over if nothing more is said in it, or
+    None when there are none."""
     now = time.time() if now is None else now
-    gone = [r[0] for r in mind.db.execute(
-        "SELECT e.id FROM episodes e WHERE"
-        " NOT EXISTS (SELECT 1 FROM turns t WHERE t.episode = e.id AND t.seq > e.drawn_through)"
-        " AND coalesce(e.ended_at, (SELECT max(ts) + ? FROM turns t WHERE t.episode = e.id), e.started_at + ?)"
-        " < ?", (idle, idle, now - keep))]
-    if not gone:
-        return 0
+    return mind.db.execute(
+        "SELECT min(last) + :quiet FROM (SELECT max(t.ts) AS last FROM turns t JOIN episodes e ON e.id = t.episode"
+        " WHERE e.ended_at IS NULL AND t.seq > e.drawn_through GROUP BY e.id HAVING last > :now - :quiet)",
+        {"quiet": QUIET, "now": now}).fetchone()[0]
+
+
+def expire(mind: "Mind", *, now: float | None = None, keep: float = KEEP) -> int:
+    """Let turns whose time is up go entirely, never one still to be drawn, and each episode with
+    its last turn. Returns how many turns went."""
+    old = (time.time() if now is None else now) - keep
+    db = mind.db
     with mind.transaction():
-        for eid in gone:
-            mind.db.execute("INSERT OR IGNORE INTO spent_turns SELECT key FROM turns WHERE episode=?", (eid,))
-            mind.db.execute("DELETE FROM drawn_from WHERE turn_key IN (SELECT key FROM turns WHERE episode=?)",
-                            (eid,))
-            mind.db.execute("DELETE FROM turns WHERE episode=?", (eid,))
-            mind.db.execute("DELETE FROM recalled WHERE episode=?", (eid,))
-            mind.db.execute("DELETE FROM episodes WHERE id=?", (eid,))
-    mind.scrub()
+        gone = db.execute("SELECT t.key FROM turns t JOIN episodes e ON e.id = t.episode"
+                          " WHERE t.ts < ? AND t.seq <= e.drawn_through", (old,)).fetchall()
+        db.executemany("INSERT OR IGNORE INTO spent_turns VALUES (?)", gone)
+        db.executemany("DELETE FROM drawn_from WHERE turn_key=?", gone)
+        db.executemany("DELETE FROM turns WHERE key=?", gone)
+        # What was in mind is kept for as long as any turn it could have been in mind for.
+        db.execute("DELETE FROM recalled WHERE ts < ? AND NOT EXISTS"
+                   " (SELECT 1 FROM turns t WHERE t.episode = recalled.episode AND t.ts <= recalled.ts)", (old,))
+        db.execute("DELETE FROM episodes WHERE coalesce(ended_at, started_at) < ?"
+                   " AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.episode = episodes.id)"
+                   " AND NOT EXISTS (SELECT 1 FROM recalled r WHERE r.episode = episodes.id)", (old,))
+    if gone:
+        mind.scrub()
     return len(gone)
 
 
