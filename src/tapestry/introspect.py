@@ -149,17 +149,12 @@ def _topics(mind: "Mind", w: _Whole, topic: str | None) -> dict:
 def _memories(mind: "Mind", w: _Whole, topic: str | None, now: float) -> dict:
     same = sorted(((round(cos, 2), a, b) for a in w.ids for b, cos in w.near[a]
                    if a < b and cos >= SAME and (w.inside(a, topic) or w.inside(b, topic))), reverse=True)
-    pairs = set()
-    for mid in w.ids:
-        if w.inside(mid, topic):
-            pairs.update((min(mid, o), max(mid, o)) for o in mind.conflicts(mid) if o in w.at)
     doubted = []
     for mid in w.ids:
         if w.inside(mid, topic) and (b := mind.belief(mid, now)) is not None and b.p < DOUBTFUL:
             doubted.append((b.p, {**w.shown(mid), "belief": round(b.p, 2), "why": belief.why(b, now)}))
     return {
         "say_the_same": [{"cosine": c, "a": w.shown(a), "b": w.shown(b)} for c, a, b in same],
-        "in_conflict": [{"a": w.shown(a), "b": w.shown(b)} for a, b in sorted(pairs)],
         "doubtful": [d for _, d in sorted(doubted, key=lambda d: d[0])],
         "long": [{**w.shown(m), "characters": len(w.text[m])}
                  for m in sorted(w.ids, key=lambda m: -len(w.text[m]))

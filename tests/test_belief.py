@@ -184,3 +184,9 @@ def test_a_report_dated_before_the_first_observation_is_read_as_of_it():
     assert read(early, now=10 * DAY).p == pytest.approx(read(note, now=10 * DAY).p)
     other = note + [ev("confirm", "tool", 10 * DAY - 5, episode="s2")]
     assert read(other, now=10 * DAY).p > read(note, now=10 * DAY).p
+
+
+def test_belief_words_for_a_conflict_say_so():
+    b = belief.read([{"id": 1, "kind": "observe", "source": "user", "episode": None, "strength": 1.0, "ts": 0},
+                     {"id": 2, "kind": "contradict", "source": "user", "episode": None, "strength": 1.0, "ts": 1}], None, 2)
+    assert "contradicted since" in belief.why(b, 2)

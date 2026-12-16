@@ -19,7 +19,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tapestry import draw as drawing, judge as judges
+from bench import judge as judges
+from tapestry import draw as drawing
 from tapestry.claude import Claude
 
 # What the model reading the conversation is asked: the drawer's own words, up to where the

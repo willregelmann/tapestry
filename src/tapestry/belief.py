@@ -47,16 +47,14 @@ _CLAMP = 6.0   # log-odds: no single record, however long, makes belief certain
 # whether it is current, not whether it is right.
 _MOVES = {"observe", "confirm", "contradict"}
 
-# A conflict a model found between two memories is trusted not at all. Measured on Ash's
-# mind (2026-11-22): of 125 memories judged, 122 were marked contradicted, and the pairs
-# read were mostly corrections or merely related. The entries stay in the record; they
-# just no longer move belief or show as conflicts (docs/primitives/MEMORY.md: changing how
-# much a kind of source is trusted changes future readings, never the evidence).
+# Minds hold conflicts a model found between two memories, recorded as contradictions. They are
+# trusted not at all: of 125 memories judged in one mind, 122 were marked contradicted, and the
+# pairs read were mostly corrections or merely related.
 JUDGED_CONFLICT = "judge:"
 
 
 def judged_conflict(e: dict) -> bool:
-    """Whether an evidence entry is a model's conflict judgment, which no longer counts."""
+    """Whether an evidence entry is a model's conflict judgment, which counts for nothing."""
     return e["kind"] == "contradict" and (e.get("trigger") or "").startswith(JUDGED_CONFLICT)
 
 

@@ -19,7 +19,7 @@ The judgment lies with the agent that receives the results, which weighs what ca
   They're never merged into one number or described in the same words.
 - **A result never implies more certainty than its memory's evidence supports**, in its wording, its ordering or its labels.
 - A memory that is only loosely related is labelled that way. It's never passed off as an answer.
-- When two memories that each claim to be current conflict, recall shows both, so the conflict is seen. One never silently wins.
+- Recall never settles a disagreement. When two current memories that disagree both come to mind, each is shown as its own evidence supports, and neither is hidden or marked down because of the other.
 - Recall never presents a superseded or withdrawn memory as current. When the history matters, one can be shown, marked as superseded or withdrawn.
 - **Recall that fails says it failed.** An agent is never shown "nothing relevant" when the mind wasn't searched.
 - Recall fits the agent's budget. When it has to leave things out, it drops the weakest matches first, never the labels on what it keeps.

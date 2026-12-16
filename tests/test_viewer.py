@@ -42,7 +42,6 @@ def written(tmp_path):
                                  supersedes=ids["rent"], associate=[ids["rent"]])
     ids["pink"] = m.remember("Sam's favorite color is pink.", source="user")
     ids["green"] = m.remember("Sam's favorite color is green.", source="agent")
-    m.record_judgments(ids["pink"], prompt="p", model="toy", categories={ids["green"]: "conflict"})
     ids["gone"] = m.remember("Sam's locker code is qwrtzp4417.", source="user")
     m.forget(ids["gone"])
     m.close()
@@ -180,15 +179,6 @@ def test_a_superseded_memory_is_never_shown_as_current(view):
     assert [m["id"] for m in detail["supersedes"]] == [ids["rent"]]
     _, found = view["api"]("/api/recall?q=rent%20a%20month&topics=finance")
     assert ids["rent"] not in [r["id"] for r in found["found"]]
-
-
-def test_a_conflict_a_model_found_is_not_shown_as_one(view):
-    """belief.JUDGED_CONFLICT: a model's conflict judgment counts for nothing, here too."""
-    ids = view["ids"]
-    _, detail = view["api"](f"/api/memory/{ids['green']}")
-    assert detail["conflicts"] == []
-    _, found = view["api"]("/api/recall?q=Sam%20favorite%20color%20pink")
-    assert {ids["pink"], ids["green"]} <= {r["id"] for r in found["found"]}
 
 
 def test_an_association_shows_its_strength_never_as_belief_and_every_memory_its_topics(view):

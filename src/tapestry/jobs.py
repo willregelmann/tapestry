@@ -19,7 +19,6 @@ from typing import Callable
 from opentelemetry import trace
 
 from tapestry import consolidate, draw, episode
-from tapestry.judge import Judge
 from tapestry.mind import Mind
 from tapestry.state import State
 
@@ -31,24 +30,8 @@ def behind_notice(reasons: list[str]) -> str:
     if not reasons:
         return ""
     more = f" (and {len(reasons) - 1} more)" if len(reasons) > 1 else ""
-    return (f"[BACKGROUND WORK IS BEHIND: {reasons[0]}{more}. Facts and judgments that were waiting"
-            " haven't been made, so what follows may not reflect them.]")
-
-
-def judge_pending(mind: Mind, judge: Judge, *, limit: int = 25) -> int:
-    """Have the judge compare each current memory not yet compared with the ones nearest it.
-
-    Running it again over the same material changes nothing: a memory is marked done once
-    every neighbour has an answer, and a failure partway leaves it unmarked. Returns how many
-    memories were done.
-    """
-    done = 0
-    for mid in mind.to_judge(limit):
-        others = mind.neighbours(mid, prompt=judge.prompt)
-        categories = judge.conflicts(mind.content(mid), others) if others else {}
-        mind.record_judgments(mid, prompt=judge.prompt, model=judge.model, categories=categories)
-        done += 1
-    return done
+    return (f"[BACKGROUND WORK IS BEHIND: {reasons[0]}{more}. Facts that were waiting"
+            " haven't been drawn, so what follows may not reflect them.]")
 
 
 CHOOSE_HERE = "The owner chooses one with `tapestry draw-with claude`, or in the plugin's settings."

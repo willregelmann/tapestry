@@ -74,10 +74,9 @@ class Recalled:
     topics: tuple[str, ...]   # empty: the general topic
     score: float           # fused rank score; only its order means anything
     cosine: float          # topical similarity to the query
-    via: str               # "semantic", "keyword", "both", "conflict" or "association"
+    via: str               # "semantic", "keyword", "both" or "association"
     created_at: float
     belief: belief.Belief | None = None   # how much it is believed; a different question from match
-    conflicts: tuple[int, ...] = ()       # current memories a model found in conflict with it
     brought_by: int | None = None         # the memory whose association brought it to mind
     knodule: str | None = None            # the knodule it came from, as "name vN"
 
@@ -149,14 +148,6 @@ def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5) 
     for mid, (_, _, by) in association.brought_to_mind(
             mind, list(shown), by_id, now, limit=max(1, k // 2)).items():
         shown.setdefault(mid, (0.0, "association", by))
-    # A conflict is shown whole: when a result has a conflicting partner this lookup can see,
-    # the partner comes with it, so one never silently wins (docs/capabilities/RECALL.md).
-    partners = {mid: [p for p in mind.conflicts(mid) if p in by_id] for mid in shown}
-    for ps in list(partners.values()):
-        for p in ps:
-            if p not in shown:
-                shown[p] = (0.0, "conflict", None)
-                partners[p] = [q for q in mind.conflicts(p) if q in by_id]
     came_from = knodule.came_from(mind, list(shown))
     out = []
     for mid, (s, via, by) in shown.items():
@@ -164,8 +155,8 @@ def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5) 
         out.append(Recalled(id=mid, content=r[1],
                             topics=tuple(sorted(r[5].split(chr(31)))) if r[5] else (),
                             score=s, cosine=c, via=via, created_at=r[2],
-                            belief=mind.belief(mid, now), conflicts=tuple(partners[mid]),
-                            brought_by=by, knodule=came_from.get(mid)))
+                            belief=mind.belief(mid, now), brought_by=by,
+                            knodule=came_from.get(mid)))
     return out
 
 

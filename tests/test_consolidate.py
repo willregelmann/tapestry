@@ -6,7 +6,8 @@ import json
 
 import pytest
 
-from tapestry import consolidate, draw, episode, jobs, judge
+from bench import judge
+from tapestry import consolidate, draw, episode, jobs
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 from tapestry.state import State

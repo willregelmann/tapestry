@@ -318,7 +318,7 @@ def _split(written: list[dict], p):
     """A split drawer with both models scripted: Claude writes `written`, and Jev answers each
     question with p(message, instructions). Returns the drawer and everything either was sent."""
     from bench import split
-    from tapestry import judge as judges
+    from bench import judge as judges
     sent = {"claude": [], "jev": []}
 
     def run(argv, message):

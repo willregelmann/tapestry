@@ -4,7 +4,6 @@ Rules this module enforces:
 - An entry is never edited. Entries go only with the memory they are about, or when a conversation
   is drawn again and what drawing it added is taken back.
 - Every entry names a known source, and the key the session that wrote it came through.
-- What a model judged of two memories is kept with what it was asked and which model answered.
 - What a source said each time it was read is kept, so it's known what it no longer says.
 
 Once a mind is open, only this module writes these tables, always inside a transaction its caller holds (Mind.transaction).
@@ -14,7 +13,6 @@ What an entry says about another memory is written and read here alone.
 from __future__ import annotations
 
 import hashlib
-import re
 import sqlite3
 from typing import TYPE_CHECKING, Iterable
 
@@ -37,8 +35,8 @@ CREATE TABLE IF NOT EXISTS evidence (
     ts          REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS evidence_memory ON evidence(memory_id);
--- What a model was asked about a pair of memories, who answered, and what it said, in coarse
--- categories (docs/primitives/EVIDENCE.md). `judged` marks a memory whose pairs are all done.
+-- What a model once said about pairs of memories, kept as it was recorded. Nothing writes these
+-- or reads them, and forgetting a memory takes its rows.
 CREATE TABLE IF NOT EXISTS judgments (
     memory_id INTEGER NOT NULL REFERENCES memories(id),
     other_id  INTEGER NOT NULL REFERENCES memories(id),
@@ -125,37 +123,6 @@ def said_by_another(mind: "Mind", memory_ids: list[int], source: str) -> set[int
     return {m for (m,) in mind.db.execute(
         f"SELECT DISTINCT memory_id FROM evidence WHERE memory_id IN ({_marks(memory_ids)})"
         f" AND kind IN {_SAID} AND source != ?", [*memory_ids, source])}
-
-
-# -- what a model judged -----------------------------------------------------------------
-
-def judge(mind: "Mind", memory_id: int, *, prompt: str, model: str, categories: dict[int, str], at: float) -> None:
-    """Keep what a model said about this memory and each neighbour, and mark the memory done. A
-    conflict is evidence against both, from the other one's source."""
-    for other, category in categories.items():
-        mind.db.execute("INSERT OR IGNORE INTO judgments VALUES (?,?,?,?,?,?)",
-                        (memory_id, other, prompt, model, category, at))
-        if category != "conflict":
-            continue
-        for a, b in ((memory_id, other), (other, memory_id)):
-            source = mind.db.execute("SELECT source FROM evidence WHERE memory_id=? AND kind='observe'",
-                                     (b,)).fetchone()[0]
-            add(mind, a, "contradict", source, ts=at, note=_conflicts_with(b), trigger=f"judge:{prompt}", reasoner=model)
-    mind.db.execute("INSERT OR REPLACE INTO judged VALUES (?,?,?)", (memory_id, prompt, at))
-
-
-def compared(mind: "Mind", memory_id: int, prompt: str) -> set[int]:
-    """The memories a model has been asked to compare with this one, under this prompt."""
-    return {m for (m,) in mind.db.execute(
-        "SELECT CASE WHEN memory_id = ?1 THEN other_id ELSE memory_id END FROM judgments"
-        " WHERE prompt = ?2 AND (memory_id = ?1 OR other_id = ?1)", (memory_id, prompt))}
-
-
-def in_conflict(mind: "Mind", memory_id: int) -> list[int]:
-    """The memories a model found in conflict with this one, current or not."""
-    ids = [int(re.fullmatch(r"conflicts with #(\d+)", note).group(1)) for (note,) in mind.db.execute(
-        "SELECT note FROM evidence WHERE memory_id=? AND kind='contradict' AND trigger LIKE 'judge:%'", (memory_id,))]
-    return list(dict.fromkeys(ids))
 
 
 # -- what sources say --------------------------------------------------------------------
@@ -255,8 +222,7 @@ def forget(mind: "Mind", gone: list[int]) -> None:
     """Every entry about these memories, and every entry another memory has because of them."""
     marks = _marks(gone)
     mind.db.execute(f"DELETE FROM evidence WHERE kind='supersede' AND note IN ({marks})", [_superseded_by(g) for g in gone])
-    # A conflict a model found with a memory that goes, goes with it, and so does what it did to
-    # the other one's belief.
+    # Minds hold conflicts a model found between two memories; one with a memory that goes, goes with it.
     mind.db.execute(f"DELETE FROM evidence WHERE kind='contradict' AND trigger LIKE 'judge:%' AND note IN ({marks})",
                     [_conflicts_with(g) for g in gone])
     mind.db.execute(f"DELETE FROM judgments WHERE memory_id IN ({marks}) OR other_id IN ({marks})", [*gone, *gone])
