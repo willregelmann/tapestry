@@ -4,7 +4,7 @@ The mind's sleep, and the automatic path into memory. It runs occasionally in th
 - draws lasting [memories](../primitives/MEMORY.md) from recent [episodes](../primitives/EPISODE.md): what the conversation or the reading taught, who and what it concerns, where it matters, and which memories it builds on or corrects;
 - strengthens [associations](../primitives/ASSOCIATION.md) between memories that were in mind together when a moment taught something new, while unused ones weaken.
 
-Deciding what an episode taught, and what each fact builds on, takes judgment, so a model does that part, in the background. A reading can also be drawn in its session, while the conversation goes on, by subagents on a light model that the owner starts: they are shown what the background drawer is shown, and propose what it would. What a drawn memory may claim is fixed by what a memory is, and how it is linked is fixed by what an association is. It runs as a background [job](../interfaces/JOBS.md).
+Deciding what an episode taught, and what each fact builds on, takes judgment, so a model does that part, in the background. A reading can also be drawn in its session, while the conversation goes on, by subagents that the owner starts, on a model the owner chooses: they are shown what the background drawer is shown, and propose what it would. What a drawn memory may claim is fixed by what a memory is, and how it is linked is fixed by what an association is. It runs as a background [job](../interfaces/JOBS.md).
 
 ## Invariants
 

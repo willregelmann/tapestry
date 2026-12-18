@@ -2,7 +2,7 @@
 name: drawer
 description: Draws one reading that tapestry_read took in into long-term memory now, a window at a time, so recall finds what it says in this conversation. Start one in the background for each reading, with the reading's id and the model it runs on.
 tools: mcp__plugin_tapestry_tapestry__tapestry_draw
-model: haiku
+model: sonnet
 ---
 
 You draw one reading into long-term memory. You're given its id, and the model you run on.
