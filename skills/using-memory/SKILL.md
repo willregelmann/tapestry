@@ -46,7 +46,7 @@ Note a fact when it shouldn't wait for the conversation to end, or be left to so
 
 ## Learning from sources
 
-To learn a subject, choose the sources worth learning from and pass each to `tapestry_read`, with the topic it's for. Tapestry reads the whole source in the background and keeps what it says, each fact citing it, so don't note what a source says yourself: your turns are better spent choosing. A topic's description says what is worth keeping from what's read, so describe the topic first when it's new. Note what you conclude across sources, which no one source says.
+To learn a subject, choose the sources worth learning from and pass each to `tapestry_read`, with the topic it's for. Tapestry reads the whole source and keeps what it says, each fact citing it: now, when a `tapestry:drawer` subagent draws it with `tapestry_draw`, or else once the conversation goes quiet. So don't note what a source says yourself: your turns are better spent choosing. A topic's description says what is worth keeping from what's read, so describe the topic first when it's new. Note what you conclude across sources, which no one source says.
 
 ## Forgetting
 

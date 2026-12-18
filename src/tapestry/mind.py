@@ -36,7 +36,7 @@ from tapestry.topic import GENERAL, above, topic_name, within
 
 Encode = Callable[[list[str]], np.ndarray]
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _SCHEMA = "".join(("""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

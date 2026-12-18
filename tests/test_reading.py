@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from tapestry import consolidate, episode, sources, tools
+from tapestry import consolidate, draw, episode, sources, tools
 from tapestry.memory import NotCurrent
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -273,7 +273,7 @@ def test_the_read_tool_reads_now_and_says_nothing_is_in_memory_yet(session, mind
     monkeypatch.setattr(sources, "read", lambda url: PAGE)
     got = call(session, url=ADDRESS)
     assert got["read"] == "Keeping bees" and got["passages"] == 2 and got["topic"] == "bees"
-    assert "recall won't find it" in got["note"]
+    assert "Recall won't find it" in got["note"] and not got["held"]
     assert memories(mind) == []
     assert episode.Episode._load(mind, got["reading"]).reading
 
@@ -351,3 +351,111 @@ def test_a_command_for_a_mind_on_a_server_says_it_cant_finish_and_changes_nothin
             cli.main(argv)
         assert stopped.value.code != 0 and "memory.example.org" in capsys.readouterr().err
     assert cc.mind_path().read_bytes() == before
+
+
+# -- drawn in its session, by a subagent (docs/capabilities/CONSOLIDATE.md) --------------------------
+
+HIVE = {"content": "A Langstroth hive has movable frames.", "passages": [1]}
+
+
+def tool(session, name, **args):
+    return json.loads(session.call(name, args))
+
+
+def read_now(session, monkeypatch, page=PAGE, **args):
+    monkeypatch.setattr(sources, "read", lambda url: page)
+    return tool(session, "tapestry_read", url=page["url"], **args)["reading"]
+
+
+def answer(session, shown, facts, **args):
+    return tool(session, "tapestry_draw", reading=shown["reading"], claim=shown["claim"], window=shown["window"],
+                facts=facts, **args)
+
+
+def test_a_subagent_draws_a_reading_in_its_session_and_recall_finds_it_at_once(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    shown = tool(session, "tapestry_draw", reading=rid, drawer="haiku")
+    assert shown["instructions"] == draw.READ_SYSTEM            # the background drawer's own instructions
+    assert "Langstroth" in shown["text"] and "How to keep bees" in shown["text"]
+    done = answer(session, shown, [HIVE])
+    assert done["drawn"] and done["recorded"]["facts"] == 1
+    hit = mind.recall("Langstroth hive frames", topics=["bees"], k=1)[0]
+    assert mind.content(hit.id) == HIVE["content"]
+    first = mind.evidence(hit.id)[0]
+    assert first["source"] == "web" and ADDRESS in first["note"]  # the source's claim, whoever drew it
+    assert episode.waiting(mind) == []                           # nothing is left for the job
+
+
+def test_what_a_subagent_proposes_goes_through_the_same_checks(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    shown = tool(session, "tapestry_draw", reading=rid)
+    done = answer(session, shown, [{"content": "Bees dance.", "passages": [9]},     # cites nothing it was shown
+                                   {"content": "", "passages": [1]}, "not a fact",
+                                   {**HIVE, "replaces": 12345, "same_as": 999}])    # ids it was never shown
+    assert done["recorded"] == {"facts": 1, "confirmed": 0, "replaced": 0, "dropped": 3, "windows": 1}
+    assert memories(mind) == [HIVE["content"]]
+
+
+def test_a_long_reading_is_drawn_a_window_at_a_time_and_a_stale_answer_is_refused(session, mind, monkeypatch):
+    long = {**PAGE, "sections": [(f"Part {i}", "Bees. " * 1200) for i in range(3)]}   # one window each
+    shown = tool(session, "tapestry_draw", reading=read_now(session, monkeypatch, long))
+    second = answer(session, shown, [])
+    assert not second.get("drawn") and second["window"] > shown["window"]
+    stale = answer(session, shown, [HIVE])
+    assert "nothing was recorded" in stale["error"] and stale["window"] == second["window"]
+    third = answer(session, second, [])
+    assert answer(session, third, [])["drawn"]
+    assert memories(mind) == []
+
+
+def test_a_reading_being_drawn_is_left_to_whoever_claimed_it(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    tool(session, "tapestry_draw", reading=rid)
+    assert "being drawn" in tool(session, "tapestry_draw", reading=rid)["error"]
+    assert episode.waiting(mind) == []                           # nor does the job take it
+    reader = Reader([HIVE])
+    consolidate.consolidate(mind, reader)
+    assert reader.shown == [] and memories(mind) == []
+
+
+def test_a_claim_that_runs_out_leaves_the_reading_to_the_job(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    shown = tool(session, "tapestry_draw", reading=rid)
+    later = __import__("time").time() + episode.CLAIM + 1
+    assert [e.id for e in episode.waiting(mind, now=later)] == [rid]
+    ep = episode.Episode._load(mind, rid)
+    assert ep.claim("job:scripted", now=later)
+    assert "run out" in answer(session, shown, [HIVE])["error"]  # the subagent's late answer is refused
+    assert memories(mind) == []
+
+
+def test_the_job_claims_a_reading_so_a_subagent_cant_draw_it_twice(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    consolidate.consolidate(mind, Reader([HIVE]))
+    assert memories(mind) == [HIVE["content"]]
+    again = tool(session, "tapestry_draw", reading=rid)
+    assert again["drawn"] and memories(mind) == [HIVE["content"]]   # nothing left: drawn once
+
+
+def test_a_reading_held_for_review_is_drawn_by_nothing_until_it_is_kept(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch, review=True)
+    assert episode.Episode._load(mind, rid).held
+    assert episode.waiting(mind) == []
+    assert "held for review" in tool(session, "tapestry_draw", reading=rid)["error"]
+    assert tool(session, "tapestry_commit", keep=[rid])["kept"] == [rid]
+    assert [e.id for e in episode.waiting(mind)] == [rid]
+
+
+def test_a_discarded_reading_goes_unread_and_the_source_can_be_read_again(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch, review=True)
+    assert tool(session, "tapestry_commit", discard=[rid])["discarded"] == [rid]
+    assert mind.db.execute("SELECT count(*) FROM turns").fetchone()[0] == 0
+    assert "no reading" in tool(session, "tapestry_draw", reading=rid)["error"]
+    assert read_now(session, monkeypatch) == rid and episode.waiting(mind)[0].id == rid
+
+
+def test_a_committed_reading_cant_be_discarded(session, mind, monkeypatch):
+    rid = read_now(session, monkeypatch)
+    got = tool(session, "tapestry_commit", discard=[rid])
+    assert "can't be discarded" in got["error"]
+    assert mind.db.execute("SELECT count(*) FROM turns").fetchone()[0] == 2
