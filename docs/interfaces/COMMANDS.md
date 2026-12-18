@@ -19,6 +19,8 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Redraw | Takes back what was drawn from chosen [conversations](../primitives/EPISODE.md), or every one still kept, so the background draws them again. Shows what would go and asks first |
 | Destroy | Deletes a mind completely, on the owner's explicit confirmation |
 | Publish | [Shares](../capabilities/SHARE.md) a topic of a mind as a knodule, or a new version of one, after showing every memory that would go |
+| Build | Makes a knodule, or a newer version of it, from sources the owner chooses: has them read into a mind kept for that knodule alone, draws what they say, and publishes it after showing every memory that would go |
+| Quiz | [Quizzes](../capabilities/QUIZ.md) a knodule on the sources it was built from, and says what it answered, what it got wrong and why it missed |
 | Mount | Mounts a knodule, or a newer version of it, into a topic of a mind, showing its name, description, publisher and size, and what a newer version would withdraw |
 | Remove | Removes a knodule from a mind, showing what would be forgotten and asking first |
 
@@ -27,6 +29,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 - **No session is ever attached to a mind its owner didn't choose.** Attaching is explicit, and a session can always tell which mind it is attached to.
 - An agent with no choice made gets one default mind of its own, so ordinary use never needs a command.
 - Commands never write or rewrite a memory or its evidence. The only ones that take anything away, destroying a mind, redrawing its conversations and removing a knodule, say what will go and ask the owner first.
+- A mind a knodule is built in holds only what the knodule's sources say. No session attaches to it, and nothing else is read into it.
 - Redrawing never runs alongside background work on the same mind, so no conversation is taken back halfway through being drawn.
 - Disconnecting always leaves the machine without its key. When the key couldn't be revoked, it says that the key still stands, and how to revoke it.
 - Revoking a key never takes anything from a mind. Only destroying does.

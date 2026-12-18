@@ -21,6 +21,10 @@
                                        take back what was drawn from conversations, to draw them again
     tapestry knodule list | publish TOPIC FILE --publisher NAME [--follows FILE] | mount FILE [--topic T]
                      | remove NAME   [--mind DB] [--yes]   share a topic as a knodule, or mount one
+    tapestry knodule build NAME SOURCE... --out FILE --publisher NAME [--description TEXT] [--base URL] [--quiz]
+                                       build a knodule from Markdown files, in a mind kept for it
+    tapestry knodule quiz FILE --sources SOURCE... [--base URL] [--questions N]
+                                       quiz a knodule on its sources, beside the same agent with no memory
 """
 
 from __future__ import annotations
@@ -116,9 +120,21 @@ def main(argv: list[str] | None = None) -> int:
     sm.add_argument("-n", type=int, default=10, help="how many highlights to rate")
     sm.add_argument("--days", type=float, default=7.0, help="how far back to look, and to report")
     sm.add_argument("--report", action="store_true", help="only report precision so far")
-    kn = sub.add_parser("knodule", help="publish a topic as a knodule, or mount, update or remove one")
-    kn.add_argument("verb", choices=["list", "publish", "mount", "remove"])
-    kn.add_argument("what", nargs="*", help="publish: TOPIC FILE; mount: FILE; remove: NAME")
+    kn = sub.add_parser("knodule", help="build or publish a knodule, quiz one, or mount, update or remove one")
+    kn.add_argument("verb", choices=["list", "publish", "mount", "remove", "build", "quiz"])
+    kn.add_argument("what", nargs="*", help="publish: TOPIC FILE; mount: FILE; remove: NAME; "
+                                            "build: NAME SOURCE...; quiz: FILE")
+    kn.add_argument("--out", default="", help="build: where to write the knodule; the version there is the one it follows")
+    kn.add_argument("--description", default=None, help="build: what the knodule holds, which says what is "
+                                                         "worth keeping from its sources; needed the first time")
+    kn.add_argument("--base", default="", help="build and quiz: each source's address is BASE/its path as given")
+    kn.add_argument("--sources", nargs="*", default=[], help="quiz: the Markdown files the knodule was built from")
+    kn.add_argument("--quiz", action="store_true", help="build: quiz the knodule once it is published")
+    kn.add_argument("--questions", type=int, default=30, help="quiz: about how many questions to ask, and at least one per source")
+    kn.add_argument("--no-closed-book", action="store_true", help="quiz: don't ask the agent without memory too")
+    kn.add_argument("--answerer", default="sonnet", help="quiz: the model that answers")
+    kn.add_argument("--judge", default="sonnet", help="quiz: the model that writes the questions and grades")
+    kn.add_argument("--workers", type=int, default=4, help="build and quiz: how many at once")
     kn.add_argument("--publisher", default="", help="publish: who it says published it")
     kn.add_argument("--name", default="", help="publish: its name, if not the topic's")
     kn.add_argument("--follows", default="", help="publish: the file of the version this one follows")
@@ -314,7 +330,7 @@ def main(argv: list[str] | None = None) -> int:
         print(sample.report(log, days=args.days))
         return 0
     if args.cmd == "knodule":
-        return _knodule(args)
+        return {"build": _knodule_build, "quiz": _knodule_quiz}.get(args.verb, _knodule)(args)
     if args.cmd == "import-mnemonic":
         from tapestry.importers import mnemonic
         return mnemonic.main(args.args)
@@ -505,6 +521,136 @@ def _knodule(args) -> int:
         return 1
     finally:
         mind.close()
+
+
+def _sources(files: list[str], base: str) -> list:
+    """These Markdown files as sources, each known by BASE/its path, or where it is on this machine.
+    Raises SystemExit, having said why, when one can't be read."""
+    from pathlib import Path
+    from tapestry import sources
+    from tapestry.build import Source
+    found = []
+    for f in files:
+        address = f"{base.rstrip('/')}/{Path(f).as_posix().removeprefix('./')}" if base else Path(f).resolve().as_uri()
+        try:
+            found.append(Source.markdown(Path(f), address))
+        except (OSError, UnicodeDecodeError, sources.Unreadable) as e:
+            print(f"tapestry knodule: {f} can't be read ({e}); nothing was changed", file=sys.stderr)
+            raise SystemExit(1)
+    return found
+
+
+def _build_home():
+    from tapestry.hosts import claude_code as cc
+    return cc.home() / "build"
+
+
+def _knodule_build(args) -> int:
+    """Build a knodule from sources in a mind kept for it alone (docs/interfaces/COMMANDS.md), and
+    quiz it after, when asked."""
+    from pathlib import Path
+    from tapestry import build, embed
+    from tapestry.mind import Mind
+    if len(args.what) < 2 or not args.out or not args.publisher:
+        print("tapestry knodule build: give NAME SOURCE..., --out and --publisher", file=sys.stderr)
+        return 2
+    name, files = args.what[0], args.what[1:]
+    found = _sources(files, args.base)
+    path = Path(args.mind) if args.mind else _build_home() / f"{name}.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    open_mind = lambda: Mind(path, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
+    try:
+        from tapestry.hosts import claude_code as cc
+        drawer = cc.drawer()
+    except draw.Unavailable as e:
+        print(f"tapestry knodule build: {e}; nothing was read", file=sys.stderr)
+        return 1
+    if drawer is None:
+        print("tapestry knodule build: no model is chosen to draw with; choose one with `tapestry draw-with claude`."
+              " Nothing was read.", file=sys.stderr)
+        return 1
+    mind = open_mind()
+    try:
+        done = build.read(mind, name, found, args.description)
+    except ValueError as e:
+        print(f"tapestry knodule build: {e}; nothing was read", file=sys.stderr)
+        return 1
+    finally:
+        mind.close()
+    print(f"{len(done.read)} sources to draw, {done.unchanged} unchanged"
+          + "".join(f"; {a} is gone, so {n} memories only it said are withdrawn" for a, n in done.gone.items()) + ".")
+    try:
+        totals = build.draw(open_mind, drawer, workers=args.workers, said=print)
+    except RuntimeError as e:
+        print(f"tapestry knodule build: {e}. Nothing was published.", file=sys.stderr)
+        return 1
+    if totals.get("sources"):
+        print("Drawn: " + ", ".join(f"{k} {round(v, 4)}" for k, v in totals.items()))
+    out = Path(args.out)
+    mind = open_mind()
+    try:
+        k, _ = build.publishing(mind, name, publisher=args.publisher, out=out)
+    finally:
+        mind.close()
+    print(f"{k.name} v{k.version}, published by {k.publisher}: {k.description}")
+    print(f"Every memory that would go ({len(k.memories)}):")
+    for m in k.memories:
+        print(f"  - {m['content']}")
+    if not (args.yes or input(f"Publish these to {out}? [y/N] ").strip().lower() in ("y", "yes")):
+        print("Nothing was published.")
+        return 0
+    out.parent.mkdir(parents=True, exist_ok=True)
+    k.dump(out)
+    print(f"Published {k.name} v{k.version} to {out}.")
+    return _quiz(k, found, args) if args.quiz else 0
+
+
+def _knodule_quiz(args) -> int:
+    """Quiz a knodule on the sources it was built from (docs/capabilities/QUIZ.md)."""
+    from tapestry.knodule import Invalid, Knodule
+    if len(args.what) != 1 or not args.sources:
+        print("tapestry knodule quiz: give FILE and --sources", file=sys.stderr)
+        return 2
+    try:
+        k = Knodule.load(args.what[0])
+    except Invalid as e:
+        print(f"tapestry knodule quiz: {e}", file=sys.stderr)
+        return 1
+    return _quiz(k, _sources(args.sources, args.base), args)
+
+
+def _quiz(k, found, args) -> int:
+    import json
+    import time
+    from tapestry import quiz
+    from tapestry.claude import ClaudeCode
+    judge = ClaudeCode(args.judge, effort="medium")
+    qs = quiz.questions(found, k.description, args.questions, judge, _build_home() / f"{k.name}.questions.json")
+    closed = not args.no_closed_book
+    print(f"Quizzing {k.name} v{k.version} on {len(qs)} questions from {len(found)} sources"
+          + (", and closed-book" if closed else "") + ".")
+    result = quiz.run(k, qs, answerer=args.answerer, judge=judge, closed=closed, workers=args.workers, said=print)
+    c = result.count("knodule")
+    print(f"\nWith the knodule: {c['correct']} correct, {c['wrong']} wrong, {c['none']} no answer"
+          + (f", {c['errors']} errors" if c["errors"] else "") + f", of {len(qs)}.")
+    if closed:
+        b = result.count("closed")
+        print(f"Closed-book: {b['correct']} correct, {b['wrong']} wrong, {b['none']} no answer"
+              + (f", {b['errors']} errors" if b["errors"] else "") + f". The knodule added {result.added()}.")
+    misses = [r for r in result.rows if r["knodule"] != "correct"]
+    for r in misses:
+        why = ("an error" if r["knodule"].startswith("error") else
+               "not in the knodule" if r.get("held") is False else
+               "in the knodule, not recalled" if r.get("held") is True else f"not known whether held ({r.get('held')})")
+        print(f"\n[{r['knodule'].split(':')[0]}, {why}] {r['question']}\n  expected: {r['answer']}\n  from: {r['source']}"
+              + (f"\n  replied: {r['reply'][:300]}" if r.get("reply") else "")
+              + (f"\n  {r['knodule']}" if r["knodule"].startswith("error") else ""))
+    log = _build_home() / f"{k.name}.quizzes.jsonl"
+    with open(log, "a") as fh:
+        fh.write(json.dumps({"at": time.time(), "knodule": k.name, "version": k.version, "answerer": args.answerer,
+                             "judge": args.judge, "rows": result.rows}, ensure_ascii=False) + "\n")
+    print(f"\nA sample of {len(qs)} questions, not proof. Every reply is in {log}.")
+    return 0
 
 
 def _read(args) -> int:
