@@ -475,12 +475,13 @@ def _knodule(args) -> int:
                 return 0
             print(f"{k.name} v{k.version} in {plan.topic}, published by {k.publisher} (as it says; not verified):"
                   f" {k.description}")
-            print(f"{len(plan.new)} memories would be added, {len(plan.repeated) + len(plan.adopted)} confirmed and "
+            print(f"{len(plan.new)} memories would be added, "
+                  f"{len(plan.repeated) + len(plan.adopted) + len(plan.said_again)} confirmed and "
                   f"{len(plan.replaced)} replaced" + (f"; {plan.skipped} you forgot stay forgotten" if plan.skipped else "")
-                  + (f"; {len(plan.kept)} it withdraws stay as your own" if plan.kept else "") + ".")
-            if plan.forgotten:
-                print("It withdraws these, which nothing else supports, so they would be forgotten:")
-                for m in plan.forgotten:
+                  + (f"; {len(plan.kept)} it no longer holds stay as your own" if plan.kept else "") + ".")
+            if plan.withdrawn:
+                print("It no longer holds these, which nothing else supports, so they would be withdrawn:")
+                for m in plan.withdrawn:
                     print(f"  - {mind.content(m)}")
             if not ask("Mount it?"):
                 print("Nothing was mounted.")

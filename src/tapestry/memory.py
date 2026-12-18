@@ -168,9 +168,17 @@ def supersede(mind: "Mind", old: int, new: int, *, source: str, at: float, episo
     evidence.superseded(mind, old, new, source, ts=at, episode=episode)
 
 
-def withdraw(mind: "Mind", memory_id: int, *, at: float, note: str, episode: str | None) -> None:
+def withdraw(mind: "Mind", memory_id: int, *, source: str, at: float, note: str, episode: str | None = None,
+             trigger: str | None = None) -> None:
+    """No source that said this memory says it any more, on the word of `source`."""
     mind.db.execute("UPDATE memories SET withdrawn_at=? WHERE id=?", (at, memory_id))
-    evidence.add(mind, memory_id, "withdraw", "web", episode=episode, ts=at, note=note)
+    evidence.add(mind, memory_id, "withdraw", source, episode=episode, ts=at, note=note, trigger=trigger)
+
+
+def said_again(mind: "Mind", memory_id: int, *, source: str, at: float, note: str, trigger: str) -> None:
+    """A source that withdrew this memory says it again, so it is no longer withdrawn."""
+    mind.db.execute("UPDATE memories SET withdrawn_at=NULL WHERE id=?", (memory_id,))
+    evidence.add(mind, memory_id, "confirm", source, ts=at, note=note, trigger=trigger)
 
 
 def unwithdraw(mind: "Mind", memory_ids: Iterable[int]) -> None:

@@ -7,7 +7,8 @@ Hooks run as short-lived processes, so this module holds no state between calls.
 and what happens when it can't be reached, is `tapestry.reach`'s.
 
 Moments:
-    SessionStart      standing guidance, and recall for the session's place
+    SessionStart      mounts the knodules the project carries, then standing
+                      guidance and recall for the session's place
     UserPromptSubmit  recall for the prompt, as additional context
     Stop / PreCompact / SessionEnd
                       add the transcript's new user and assistant text to the
@@ -34,6 +35,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -42,6 +44,8 @@ from tapestry.mind import Mind
 from tapestry.reach import Here, There
 from tapestry.served import Attached, Where, unavailable
 from tapestry.state import State
+
+KNODULES = Path(".tapestry") / "knodules"   # where a project keeps the knodules it carries (docs/interfaces/HOOKS.md)
 
 TRIVIAL = re.compile(
     r"^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|"
@@ -203,6 +207,20 @@ def reached(*, in_background: bool = False) -> reach.Reach:
     return Here(open_mind, _attach, state())
 
 
+def carried(cwd: str | None) -> list[dict]:
+    """The knodule files the project containing `cwd` carries, read here, as share.from_place takes them."""
+    if not project_topic(cwd):
+        return []
+    root = _project_root(cwd)
+    files = []
+    for f in sorted((root / KNODULES).glob("*.json")):
+        try:
+            files.append({"path": str(f.relative_to(root)), "knodule": json.loads(f.read_text())})
+        except (OSError, ValueError) as e:
+            files.append({"path": str(f.relative_to(root)), "error": f"it can't be read ({e})"})
+    return files
+
+
 def where(cwd: str | None, session: str | None) -> Where:
     return Where(session=session, place=project_topic(cwd), place_description=place_description(cwd))
 
@@ -231,7 +249,7 @@ def on_session_start(inp: dict) -> dict:
     if srv and "home" not in srv:
         connect_in_background(srv["url"])
     with closing(reached()) as mind:
-        return _context("SessionStart", mind.session_start(_where(inp)))
+        return _context("SessionStart", mind.session_start(replace(_where(inp), carries=tuple(carried(inp.get("cwd"))))))
 
 
 def on_prompt(inp: dict) -> dict | None:

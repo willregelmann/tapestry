@@ -1520,3 +1520,18 @@ def test_a_served_mind_with_conversations_waiting_says_who_chooses_a_model_for_t
     assert "1 conversation is waiting" in said and "ANTHROPIC_API_KEY" in said and "draw-with" not in said
     srv["app"].drawer = Drawer()
     assert "waiting" not in " ".join(view(srv, "/api/status?mind=will", session)[1]["notices"])
+
+
+def test_a_place_carries_its_knodules_to_a_served_mind_from_the_sessions_machine(tmp_path, monkeypatch, srv, repo):
+    """docs/capabilities/SHARE.md: a knodule's file is read on the side of the session whose place carries it."""
+    from tapestry import share
+    from tapestry.knodule import FORMAT
+    machine(tmp_path, monkeypatch, srv, "laptop")()
+    (repo / ".tapestry" / "knodules").mkdir(parents=True)
+    (repo / ".tapestry" / "knodules" / "style.json").write_text(json.dumps({
+        "format": FORMAT, "name": "style", "description": "How atlas code is written.", "publisher": "the atlas team",
+        "version": 1, "follows": None, "published_at": 1_000.0, "topics": [{"name": "", "description": "Style."}],
+        "memories": [{"id": "a1", "content": "Atlas code uses tabs for indentation.", "volatility": None,
+                      "topics": [""], "replaces": []}], "associations": []}))
+    assert "Mounted style v1 from this place in atlas/style" in hook("SessionStart", session_id="s1", cwd=str(repo))
+    assert [(k["name"], k["topic"]) for k in share.mounted(served(srv, "will").mind)] == [("style", "atlas/style")]

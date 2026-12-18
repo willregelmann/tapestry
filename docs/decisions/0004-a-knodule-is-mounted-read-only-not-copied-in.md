@@ -1,3 +1,7 @@
+---
+status: who mounts a knodule is superseded by [0010](0010-a-place-carries-knodules-that-its-sessions-mount.md), and so is forgetting what a newer version withdraws; the rest stands
+---
+
 # A knodule is mounted read-only into a mind, not copied in
 
 ## Context and Problem Statement

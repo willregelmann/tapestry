@@ -8,14 +8,17 @@ version and removal treat them.
 
 Rules this module enforces:
 - Every act here has a plan that says what would change, and nothing is done until it is asked
-  for: publishing shows every memory that would go, and mounting a newer version or removing one
-  shows what would be forgotten. Saying yes is the caller's job: the user's, through the agent
-  or a command.
+  for: publishing shows every memory that would go, mounting shows what it would add, replace and
+  withdraw, and removing shows what would be forgotten. Saying yes is the caller's job: the user's,
+  through the agent or a command, or the place's, whose knodules its sessions mount.
 - A knodule's say-so is evidence from its publisher (source "knodule"), dated by the version that
   last stated it. It never carries the publisher's belief.
 - Forgetting a knodule's memory in a mind keeps it out through every later version.
-- Removing a knodule, or a version withdrawing a memory, forgets what nothing but the knodule
-  supports. A memory the mind has its own evidence for stays, as the mind's own.
+- A newer version withdraws what it no longer holds and nothing else supports, as a source read
+  again does, and says again what it holds that an earlier one withdrew. Removing a knodule forgets
+  what nothing but the knodule supports. Either way, a memory the mind has its own evidence for
+  stays, as the mind's own.
+- A place's knodules are mounted under the place's topic, and a place never removes one.
 - Nothing a mind does reaches the knodule: publishing reads a mind, and mounting reads a file.
 """
 
@@ -27,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from tapestry import association, change, evidence, knodule, memory, topic as topic_
-from tapestry.knodule import Knodule
+from tapestry.knodule import Invalid, Knodule
 from tapestry.memory import CURRENT
 from tapestry.topic import topic_name, within
 
@@ -124,8 +127,9 @@ class Mounting:
     new: list[dict] = field(default_factory=list)          # memories it would add
     repeated: list[int] = field(default_factory=list)      # memories it says again, which it confirms
     replaced: dict[int, str] = field(default_factory=dict)  # memory -> the identity that replaces it
-    forgotten: list[int] = field(default_factory=list)     # withdrawn, and supported by nothing else
-    kept: list[int] = field(default_factory=list)          # withdrawn, but the mind has its own evidence
+    withdrawn: list[int] = field(default_factory=list)     # no longer held, and supported by nothing else
+    kept: list[int] = field(default_factory=list)          # no longer held, but the mind has its own evidence
+    said_again: list[int] = field(default_factory=list)    # an earlier version withdrew these, and this holds them
     adopted: dict[str, int] = field(default_factory=dict)  # kept as the mind's own when it was last removed
     skipped: int = 0                  # memories this mind forgot, which stay forgotten
 
@@ -167,6 +171,8 @@ def mounting(mind: "Mind", k: Knodule, *, topic: str | None = None) -> Mounting:
         if m["id"] in held:
             if m["id"] in current:
                 plan.repeated.append(held[m["id"]])
+            elif mind.superseded_by(held[m["id"]]) is None:
+                plan.said_again.append(held[m["id"]])
         elif mine := memory.held(mind, _key(k.name, m["id"])):
             plan.adopted[m["id"]] = mine
         elif mind.recorded(_key(k.name, m["id"])):
@@ -176,8 +182,8 @@ def mounting(mind: "Mind", k: Knodule, *, topic: str | None = None) -> Mounting:
         for old in m["replaces"]:
             if old in held and old not in incoming and m["id"] not in held:
                 plan.replaced[held[old]] = m["id"]
-    gone = [m for i, m in held.items() if i not in incoming and m not in plan.replaced]
-    plan.forgotten, plan.kept = _only_the_knodule(mind, gone)
+    gone = [m for i, m in held.items() if i not in incoming and i in current and m not in plan.replaced]
+    plan.withdrawn, plan.kept = _only_the_knodule(mind, gone)
     return plan
 
 
@@ -218,6 +224,8 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
             ids[identity] = mid
             if mind.current(mid):
                 plan.repeated.append(mid)
+        for mid in plan.said_again:
+            memory.said_again(mind, mid, source="knodule", at=k.published_at, trigger=said, note=note)
         for mid in plan.repeated:
             evidence.add(mind, mid, "confirm", "knodule", ts=k.published_at, trigger=said, note=note)
         for old, identity in plan.replaced.items():
@@ -225,16 +233,46 @@ def mount(mind: "Mind", k: Knodule, plan: Mounting, *, by: str = "agent", sessio
                 memory.supersede(mind, old, ids[identity], source="knodule", at=k.published_at)
             association.link(mind, [(ids[identity], old)], at=now)
         association.link(mind, [(ids[a], ids[b]) for a, b in k.associations if a in ids and b in ids], at=now)
-        _let_go(mind, plan.forgotten, plan.kept)
-    mind.scrub()
+        for mid in plan.withdrawn:
+            memory.withdraw(mind, mid, source="knodule", at=k.published_at, trigger=said,
+                            note=f"no longer held by {k.name} v{k.version}")
+        knodule.forget(mind, plan.kept)
     return plan
 
 
-def _let_go(mind: "Mind", forgotten: list[int], kept: list[int]) -> None:
-    """Forget what nothing but the knodule supports, and keep the rest as the mind's own, inside
-    the caller's transaction. Nothing is remembered as forgotten, so mounting it again brings it back."""
-    mind.let_go(forgotten, words=False)
-    knodule.forget(mind, kept)
+# -- a place's knodules -------------------------------------------------------------------
+
+def from_place(mind: "Mind", place: str, carried: list[dict], *, session: str | None = None,
+               now: float | None = None) -> list[str]:
+    """Mount each knodule a place carries that the mind doesn't hold yet, under the place's topic,
+    and each newer version of one it holds, where it is. Each of `carried` is a file the place
+    carries, as the session's side read it: {"path", "knodule"}, or {"path", "error"} when it
+    couldn't. Returns what the session is told: what was mounted, what couldn't be, and what is
+    mounted under the place's topic that the place no longer carries."""
+    told, carries = [], set()
+    for c in carried:
+        try:
+            if c.get("error"):
+                raise Invalid(c["error"])
+            k = Knodule.parse(c.get("knodule"))
+            carries.add(k.name)
+            mounted_now = {m["name"]: m["version"] for m in mounted(mind)}
+            if k.name in mounted_now and k.version <= mounted_now[k.name]:
+                continue
+            plan = mounting(mind, k, topic=None if k.name in mounted_now else f"{place}/{k.name}")
+            mount(mind, k, plan, by="place", session=session, now=now)
+        except (Invalid, ValueError) as e:
+            told.append(f"The knodule {c.get('path')} in this place couldn't be mounted ({e}); nothing was mounted from it.")
+            continue
+        told.append(f"Mounted {k.name} v{k.version} from this place in {plan.topic}, published by {k.publisher}"
+                    f" (as it says; not verified): {len(plan.new)} memories added, "
+                    f"{len(plan.repeated) + len(plan.adopted) + len(plan.said_again)} confirmed, "
+                    f"{len(plan.replaced)} replaced and {len(plan.withdrawn)} withdrawn.")
+    for m in mounted(mind):
+        if m["topic"] == f"{place}/{m['name']}" and m["name"] not in carries:
+            told.append(f"{m['name']} v{m['version']} is mounted in {m['topic']}, but this place no longer carries"
+                        " it. It stays until the user asks to remove it.")
+    return told
 
 
 # -- removing -----------------------------------------------------------------------------
@@ -260,7 +298,9 @@ def removing(mind: "Mind", name: str) -> Removing:
 
 def remove(mind: "Mind", plan: Removing) -> Removing:
     with mind.transaction():
-        _let_go(mind, plan.forgotten, plan.kept)
+        # Nothing is remembered as forgotten, so mounting the knodule again brings these back.
+        mind.let_go(plan.forgotten, words=False)
+        knodule.forget(mind, plan.kept)
         knodule.remove(mind, plan.name)
     mind.scrub()
     return plan
