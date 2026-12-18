@@ -48,17 +48,18 @@ class Where:
     place_description: str | None = None
     records: bool = True
     conversation: str | None = None
+    carries: tuple[dict, ...] = ()     # the knodule files the place carries, as share.from_place takes them
 
     def body(self) -> dict:
         """As a request to a server names it."""
         return {"session": self.session, "place": self.place, "place_description": self.place_description,
-                "record": self.records}
+                "record": self.records, **({"carries": list(self.carries)} if self.carries else {})}
 
     @classmethod
     def named(cls, body: dict) -> "Where":
         return cls(session=body.get("session"), place=body.get("place"),
                    place_description=body.get("place_description"), records=body.get("record") is not False,
-                   conversation=body.get("conversation"))
+                   conversation=body.get("conversation"), carries=tuple(body.get("carries") or ()))
 
 
 class Shown(NamedTuple):
@@ -104,7 +105,7 @@ class Attached:
     def session_start(self, where: Where) -> str:
         """What a session starts with: notices, the guide, the topic directory, the working memory
         in view and recall's hints for the session's place. What can't be read is said in the text."""
-        notices = self._failures(where)
+        notices = self._failures(where) + self._mount_from_place(where)
         try:
             notices.append(jobs.waiting_notice(self.mind, self._draws(), self._choose))
             text = self._start(where)
@@ -115,6 +116,17 @@ class Attached:
             notices.append(READ_ONLY)
         gap = "\n".join(n for n in notices if n)
         return (gap + "\n\n" if gap else "") + text
+
+    def _mount_from_place(self, where: Where) -> list[str]:
+        """What mounting the knodules the session's place carries did (docs/capabilities/SHARE.md)."""
+        if not where.place or self.mind.reads_only:
+            return []
+        try:
+            ensure_place(self.mind, where.place, where.place_description)
+            return share.from_place(self.mind, where.place, list(where.carries), session=where.session)
+        except Exception as e:
+            logger.exception("a place's knodules couldn't be mounted")
+            return [f"The knodules this place carries couldn't be mounted ({type(e).__name__}: {e})."]
 
     def _start(self, where: Where) -> str:
         mind, place, opened = self.mind, where.place, self._opened(where)

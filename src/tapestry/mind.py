@@ -470,7 +470,7 @@ class Mind:
             gone = [m for m in evidence.unsaid(self, address) if not evidence.withdrawn(self, m)]
             were_current = [m for m in gone if self.current(m)]
             for m in gone:
-                memory.withdraw(self, m, at=at, episode=episode,
+                memory.withdraw(self, m, source="web", at=at, episode=episode,
                                 note=f"no longer said by {address}" if now else f"{address} is gone")
         return were_current
 

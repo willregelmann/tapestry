@@ -224,7 +224,8 @@ SCHEMAS = [
                     "skill is installed, and mounted read-only here as a topic of its own. Use it only "
                     "when the user asks to publish, mount, update or remove one, never on your own. "
                     "Every action but list first says what it would do (for publish, every memory "
-                    "that would go; for a newer version or remove, what would be forgotten): tell "
+                    "that would go; for mount, what it would add, replace and withdraw; for remove, "
+                    "what would be forgotten): tell "
                     "the user, and call again with confirmed=true only after they agree. A "
                     "knodule's memories are believed only as far as another agent's word, and "
                     "always say which knodule they came from.",
@@ -421,9 +422,9 @@ class Session:
                 shown = {"name": k.name, "version": k.version, "was": plan.was, "topic": plan.topic,
                          "publisher": f"{k.publisher} (as the knodule says; not verified)",
                          "description": k.description, "memories": len(k.memories),
-                         "adds": len(plan.new), "confirms": len(plan.repeated) + len(plan.adopted),
+                         "adds": len(plan.new), "confirms": len(plan.repeated) + len(plan.adopted) + len(plan.said_again),
                          "replaces": len(plan.replaced),
-                         **({"would_forget": says(plan.forgotten)} if plan.forgotten else {}),
+                         **({"withdraws": says(plan.withdrawn)} if plan.withdrawn else {}),
                          **({"keeps_as_your_own": len(plan.kept)} if plan.kept else {}),
                          **({"stays_forgotten": plan.skipped} if plan.skipped else {})}
                 if not confirmed:

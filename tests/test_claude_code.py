@@ -602,3 +602,23 @@ def test_a_session_starts_with_the_working_memory_of_the_topics_it_searches(repo
     ctx = hook("SessionStart", cwd=str(repo), session_id="s1")["hookSpecificOutput"]["additionalContext"]
     assert "Today: renew the passport." in ctx and "The migration is half applied." in ctx
     assert "Elsewhere's release" not in ctx
+
+
+def test_a_session_mounts_the_knodules_its_repository_carries_and_says_so(repo):
+    # docs/capabilities/SHARE.md, docs/interfaces/HOOKS.md: a place's knodules, mounted under its topic.
+    from tapestry import share
+    publisher = Mind(repo.parent / "publisher.db", encode=toy_encode, model_tag="toy")
+    publisher.topic("style", "How code is written in atlas.")
+    publisher.remember("Atlas code uses tabs for indentation.", source="user", topics=["style"])
+    k, _ = share.publishing(publisher, "style", publisher="the atlas team")
+    publisher.close()
+    (repo / ".tapestry" / "knodules").mkdir(parents=True)
+    k.dump(repo / ".tapestry" / "knodules" / "style.json")
+    ctx = hook("SessionStart", cwd=str(repo / "src"), session_id="s1")["hookSpecificOutput"]["additionalContext"]
+    assert "Mounted style v1 from this place in atlas/style" in ctx
+    m = cc.open_mind(str(repo))
+    assert [(x["name"], x["topic"]) for x in share.mounted(m)] == [("style", "atlas/style")]
+    assert [x["content"] for x in m.memories(["atlas"])] == ["Atlas code uses tabs for indentation."]
+    m.close()
+    again = hook("SessionStart", cwd=str(repo), session_id="s2")["hookSpecificOutput"]["additionalContext"]
+    assert "Mounted style" not in again

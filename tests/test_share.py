@@ -175,7 +175,7 @@ def test_a_newer_version_confirms_what_it_repeats_and_supersedes_what_it_replace
     peas = next(m["id"] for m in mind.memories(["garden"]) if "Peas" in m["content"])
     checked = mind.belief(peas).last_checked
     plan = share.mounting(mind, v2)
-    assert plan.repeated == [peas] and len(plan.replaced) == 1 and plan.forgotten == []
+    assert plan.repeated == [peas] and len(plan.replaced) == 1 and plan.withdrawn == []
     share.mount(mind, v2, plan)
     assert mind.belief(peas).last_checked > checked
     assert sorted(m["content"] for m in mind.memories(["garden"])) == [
@@ -225,7 +225,8 @@ def test_removing_a_knodule_forgets_only_what_nothing_else_supports(publisher, m
     assert share.mounted(mind) == [] and mind.recall("compost bin shed", topics=["garden"])[0].knodule is None
 
 
-def test_a_withdrawn_memory_is_forgotten_unless_the_mind_supports_it(publisher, mind, tmp_path):
+def test_what_a_newer_version_no_longer_holds_is_withdrawn_unless_the_mind_supports_it(publisher, mind, tmp_path):
+    # docs/capabilities/SHARE.md, docs/primitives/MEMORY.md: withdrawn and kept in history, never forgotten.
     tomatoes = publisher.remember("Tomatoes go in the south bed after the last frost.", source="user",
                                   topics=["garden"])
     peas = publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
@@ -236,8 +237,77 @@ def test_a_withdrawn_memory_is_forgotten_unless_the_mind_supports_it(publisher, 
     publisher.forget(tomatoes)
     publisher.forget(peas)
     publisher.remember("Beans go along the east wall.", source="user", topics=["garden"])
-    plan = share.mounting(mind, _published(publisher, tmp_path / "v2.json", follows=v1))
-    assert plan.forgotten == [held["Toma"]] and plan.kept == [held["Peas"]]
+    v2 = _published(publisher, tmp_path / "v2.json", follows=v1)
+    plan = share.mounting(mind, v2)
+    assert plan.withdrawn == [held["Toma"]] and plan.kept == [held["Peas"]]
+    share.mount(mind, v2, plan)
+    assert not mind.current(held["Toma"]) and mind.content(held["Toma"]).startswith("Tomatoes")
+    assert mind.current(held["Peas"]) and mind.recall("Peas fence", topics=["garden"])[0].knodule is None
+
+
+def test_a_memory_an_earlier_version_withdrew_is_current_again_when_a_later_one_holds_it(publisher, mind, tmp_path):
+    publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
+    v1 = _published(publisher, tmp_path / "v1.json")
+    v2 = Knodule.parse({**v1.as_dict(), "version": 2, "follows": 1, "memories": []})
+    v3 = Knodule.parse({**v1.as_dict(), "version": 3, "follows": 2})
+    _mounted(mind, v1)
+    [peas] = [m["id"] for m in mind.memories(["garden"])]
+    _mounted(mind, v2)
+    assert not mind.current(peas)
+    _mounted(mind, v3)
+    assert mind.current(peas) and [m["id"] for m in mind.memories(["garden"])] == [peas]
+
+
+def _carried(k, path="k.json"):
+    return {"path": path, "knodule": k.as_dict()}
+
+
+def test_a_places_knodules_are_mounted_under_the_places_topic(publisher, mind, tmp_path):
+    # docs/capabilities/SHARE.md: mounted under the place's topic, and nowhere else.
+    publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
+    mind.topic("atlas", "The atlas project")
+    told = share.from_place(mind, "atlas", [_carried(_published(publisher, tmp_path / "g.json"))])
+    assert [(m["name"], m["topic"]) for m in share.mounted(mind)] == [("garden", "atlas/garden")]
+    assert mind.memories(["garden"]) == [] and len(mind.memories(["atlas/garden"])) == 1
+    assert len(told) == 1 and "garden v1" in told[0]
+
+
+def test_a_place_mounts_only_a_newer_version_and_never_an_older_one(publisher, mind, tmp_path):
+    publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
+    v1 = _published(publisher, tmp_path / "v1.json")
+    publisher.remember("Beans go along the east wall.", source="user", topics=["garden"])
+    v2 = _published(publisher, tmp_path / "v2.json", follows=v1)
+    mind.topic("atlas", "The atlas project")
+    assert share.from_place(mind, "atlas", [_carried(v2)])
+    assert share.from_place(mind, "atlas", [_carried(v2)]) == []
+    assert share.from_place(mind, "atlas", [_carried(v1)]) == []
+    assert share.mounted(mind)[0]["version"] == 2 and len(mind.memories(["atlas"])) == 2
+
+
+def test_a_newer_version_in_a_place_goes_where_the_knodule_is_mounted_already(publisher, mind, tmp_path):
+    publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
+    v1 = _published(publisher, tmp_path / "v1.json")
+    _mounted(mind, v1)
+    mind.topic("atlas", "The atlas project")
+    share.from_place(mind, "atlas", [_carried(_published(publisher, tmp_path / "v2.json", follows=v1))])
+    assert [(m["topic"], m["version"]) for m in share.mounted(mind)] == [("garden", 2)]
+
+
+def test_a_place_never_removes_a_knodule_and_says_when_it_no_longer_carries_one(publisher, mind, tmp_path):
+    publisher.remember("Peas climb the north fence.", source="user", topics=["garden"])
+    mind.topic("atlas", "The atlas project")
+    share.from_place(mind, "atlas", [_carried(_published(publisher, tmp_path / "g.json"))])
+    told = share.from_place(mind, "atlas", [])
+    assert len(share.mounted(mind)) == 1 and len(mind.memories(["atlas/garden"])) == 1
+    assert len(told) == 1 and "garden" in told[0] and "no longer carries" in told[0]
+
+
+def test_a_knodule_a_place_carries_that_cant_be_read_says_so_and_mounts_nothing(publisher, mind, tmp_path):
+    mind.topic("atlas", "The atlas project")
+    told = share.from_place(mind, "atlas", [{"path": ".tapestry/knodules/bad.json", "error": "it can't be read"},
+                                            {"path": ".tapestry/knodules/odd.json", "knodule": {"format": "nope"}}])
+    assert share.mounted(mind) == [] and len(told) == 2
+    assert ".tapestry/knodules/bad.json" in told[0] and ".tapestry/knodules/odd.json" in told[1]
 
 
 def test_a_topic_with_a_knodule_mounted_in_it_cant_be_removed_from_under_it(publisher, mind, tmp_path):

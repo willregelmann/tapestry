@@ -1006,8 +1006,8 @@ $("#knodule-file").addEventListener("change", async (e) => {
       + `${r.adds.toLocaleString()} new, ${r.confirms.toLocaleString()} already held, ${r.replaces.toLocaleString()} replacing earlier ones.`
       + (r.keeps_as_your_own ? ` ${plural(r.keeps_as_your_own, "memory it no longer holds stays", "memories it no longer holds stay")} as your own.` : "")
       + (r.stays_forgotten ? ` ${plural(r.stays_forgotten, "memory you forgot stays", "memories you forgot stay")} forgotten.` : "")),
-    r.would_forget ? [h("div", { class: "err", style: "margin-top:6px" }, `It would forget ${plural(r.would_forget.length, "memory", "memories")} that nothing else supports:`),
-                      h("ol", { class: "knodule-says" }, r.would_forget.map((m) => h("li", {}, m)))] : null,
+    r.withdraws ? [h("div", { class: "hint", style: "margin-top:6px" }, `It no longer holds ${plural(r.withdraws.length, "memory", "memories")} that nothing else supports, which would be withdrawn:`),
+                   h("ol", { class: "knodule-says" }, r.withdraws.map((m) => h("li", {}, m)))] : null,
     facts.length ? says(facts, `Preview its ${plural(facts.length, "memory", "memories")}`) : null,
     h("div", { class: "buttons" },
       h("button", { class: "btn primary", type: "button", onclick: async () => {
