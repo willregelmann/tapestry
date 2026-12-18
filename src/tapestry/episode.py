@@ -31,7 +31,9 @@ if TYPE_CHECKING:
 
 TABLES = """
 -- Episodes (docs/primitives/EPISODE.md): a session's conversation, word for word, kept for a
--- while. `drawn_through` is the last turn facts have been drawn from.
+-- while. `drawn_through` is the last turn facts have been drawn from. A reading `held` for the owner's
+-- review isn't drawn until it is committed, and one with a `claim` that hasn't run out is being drawn
+-- by whoever holds it: a subagent in its session, or the background job.
 CREATE TABLE IF NOT EXISTS episodes (
     id            TEXT PRIMARY KEY,
     place         TEXT,
@@ -42,7 +44,10 @@ CREATE TABLE IF NOT EXISTS episodes (
     address       TEXT,
     title         TEXT,
     topic         TEXT,
-    session       TEXT
+    session       TEXT,
+    held          INTEGER NOT NULL DEFAULT 0,
+    claim         TEXT,
+    claimed_until REAL
 );
 CREATE TABLE IF NOT EXISTS turns (
     seq     INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -78,6 +83,7 @@ QUIET = 30 * 60            # a pause this long ends an exchange, said so or not
 LONGEST = belief.EXCHANGE   # an exchange ends after this long without one, so a busy one is drawn too
 SPEAKERS = ("user", "agent", said.SOMEONE)
 SOURCE = "source"          # who says a reading's passages
+CLAIM = 10 * 60            # how long a claim on a reading lasts without being renewed: a tuning decision
 _COLUMNS = "id, place, kind, address, title, topic, session"
 
 
@@ -99,11 +105,13 @@ class Episode:
 
     @classmethod
     def read(cls, mind: "Mind", session_id: str | None, *, address: str, title: str, topic: str | None,
-             passages: list[tuple[str, str]], place: str | None = None, at: float | None = None) -> "Episode":
+             passages: list[tuple[str, str]], place: str | None = None, at: float | None = None,
+             held: bool = False) -> "Episode":
         """A source read now, asked for by the agent in a session or by the owner with none: its
         passages, said by the source, and closed at once. Asking for the same source twice in one
         session gives the one reading. Each time the owner asks is a reading of its own, and words
-        that haven't changed since the source was last read are never drawn again."""
+        that haven't changed since the source was last read are never drawn again. A reading `held`
+        for the owner's review is drawn by nothing until it is committed."""
         if not passages:
             raise ValueError(f"nothing was read from {address}")
         at = time.time() if at is None else at
@@ -113,8 +121,9 @@ class Episode:
         db = mind.db
         with mind.transaction():
             fresh = db.execute(
-                "INSERT OR IGNORE INTO episodes(id, place, started_at, ended_at, kind, address, title, topic, session)"
-                " VALUES (?,?,?,?,'reading',?,?,?,?)", (rid, place, at, at, address, title, topic, session_id)).rowcount
+                "INSERT OR IGNORE INTO episodes(id, place, started_at, ended_at, kind, address, title, topic, session, held)"
+                " VALUES (?,?,?,?,'reading',?,?,?,?,?)",
+                (rid, place, at, at, address, title, topic, session_id, int(held))).rowcount
             if fresh:
                 db.executemany("INSERT OR IGNORE INTO turns(episode, key, source, text, ts, via) VALUES (?,?,?,?,?,?)",
                                [(rid, f"{rid}:{n}", SOURCE, text, at, mind.via) for n, text in enumerate(texts, 1)])
@@ -187,6 +196,47 @@ class Episode:
         self.mind.db.execute("UPDATE episodes SET drawn_through=max(drawn_through, ?) WHERE id=?",
                              (through, self.id))
 
+    # -- a reading held, committed and claimed (docs/primitives/EPISODE.md) ---------------------
+
+    @property
+    def held(self) -> bool:
+        """Whether this reading waits for the owner's review before anything draws it."""
+        return bool(self.mind.db.execute("SELECT held FROM episodes WHERE id=?", (self.id,)).fetchone()[0])
+
+    def commit(self) -> None:
+        """The owner kept this reading: it can be drawn."""
+        self.mind.db.execute("UPDATE episodes SET held=0 WHERE id=?", (self.id,))
+
+    def discard(self) -> None:
+        """The owner turned this reading down before anything was drawn from it: it goes, words and
+        all, and the source can be read again later as if it never had been."""
+        if not self.held:
+            raise ValueError(f"{self.address} was committed, so it can't be discarded")
+        with self.mind.transaction():
+            self.mind.db.execute("DELETE FROM turns WHERE episode=?", (self.id,))
+            self.mind.db.execute("DELETE FROM episodes WHERE id=?", (self.id,))
+
+    def claim(self, holder: str, *, now: float | None = None, lasts: float = CLAIM) -> bool:
+        """Claim this reading for `holder` to draw, or renew the claim it holds. False when it is held for
+        review, or someone else's claim hasn't run out."""
+        now = time.time() if now is None else now
+        return self.mind.db.execute(
+            "UPDATE episodes SET claim=?, claimed_until=? WHERE id=? AND held=0"
+            " AND (claim IS NULL OR claim=? OR claimed_until <= ?)",
+            (holder, now + lasts, self.id, holder, now)).rowcount == 1
+
+    def release(self, holder: str) -> None:
+        """Let go of a claim `holder` has on this reading."""
+        self.mind.db.execute("UPDATE episodes SET claim=NULL, claimed_until=NULL WHERE id=? AND claim=?",
+                             (self.id, holder))
+
+    def claimed_by(self, *, now: float | None = None) -> str | None:
+        """Who is drawing this reading now, or None."""
+        now = time.time() if now is None else now
+        row = self.mind.db.execute("SELECT claim FROM episodes WHERE id=? AND claimed_until > ?",
+                                   (self.id, now)).fetchone()
+        return row[0] if row else None
+
     def recalled_between(self, start: float, end: float) -> list[int]:
         """The current memories that were in mind from `start` to `end`."""
         return [r[0] for r in self.mind.db.execute(
@@ -230,10 +280,12 @@ def words_of(mind: "Mind", memory_id: int) -> list[dict]:
 
 
 def waiting(mind: "Mind", *, now: float | None = None) -> list[Episode]:
-    """Episodes holding something said that is over and that no facts have been drawn from."""
+    """Episodes holding something said that is over and that no facts have been drawn from: never a
+    reading held for review, or one someone else is drawing."""
     rows = mind.db.execute(
-        f"SELECT {_COLUMNS} FROM episodes e WHERE EXISTS"
-        " (SELECT 1 FROM turns t WHERE t.episode = e.id AND t.seq > e.drawn_through) ORDER BY started_at").fetchall()
+        f"SELECT {_COLUMNS} FROM episodes e WHERE e.held = 0 AND (e.claim IS NULL OR e.claimed_until <= ?)"
+        " AND EXISTS (SELECT 1 FROM turns t WHERE t.episode = e.id AND t.seq > e.drawn_through) ORDER BY started_at",
+        (time.time() if now is None else now,)).fetchall()
     return [ep for ep in (Episode(mind, *r) for r in rows) if ep.settled(now=now)]
 
 
@@ -326,10 +378,13 @@ def forget(mind: "Mind", gone: list[int], *, words: bool) -> None:
 
 def upgrade(db: sqlite3.Connection) -> None:
     """The key each turn came through (docs/primitives/KEY.md), and what makes an episode a reading:
-    where its source is found, what it is called, the topic it was read for and the session that asked."""
+    where its source is found, what it is called, the topic it was read for and the session that asked,
+    whether it is held for review, and who is drawing it."""
     for table, cols in (("turns", (("via", "TEXT"),)),
                         ("episodes", (("kind", "TEXT NOT NULL DEFAULT 'conversation'"), ("address", "TEXT"),
-                                      ("title", "TEXT"), ("topic", "TEXT"), ("session", "TEXT")))):
+                                      ("title", "TEXT"), ("topic", "TEXT"), ("session", "TEXT"),
+                                      ("held", "INTEGER NOT NULL DEFAULT 0"), ("claim", "TEXT"),
+                                      ("claimed_until", "REAL")))):
         have = {c[1] for c in db.execute(f"PRAGMA table_info({table})")}
         for col, decl in cols:
             if col not in have:

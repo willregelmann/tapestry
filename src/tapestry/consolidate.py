@@ -179,73 +179,137 @@ def cited(ep: Episode, at: float) -> str:
 def draw_reading(mind: Mind, ep: Episode, drawer) -> dict:
     """Draw what a source says that is worth knowing later about what it was read for
     (docs/capabilities/CONSOLIDATE.md), from the passages whose words changed since the source was
-    last read, then record what the source says now. Returns what was done."""
+    last read, then record what the source says now. Returns what was done. A reading someone else
+    is drawing, such as a subagent in its session, is left to them."""
     stats = {"facts": 0, "confirmed": 0, "replaced": 0, "dropped": 0, "windows": 0, "unchanged": 0,
              "withdrawn": 0}
     if not hasattr(drawer, "read"):
         raise RuntimeError(f"the chosen drawer can't read sources, so {ep.address} waits unread")
-    topics = [ep.topic] if ep.topic and ep.topic != GENERAL else []
-    described = {t["name"]: t["description"] for t in mind.topics()}
-    about = described.get(ep.topic) or ep.topic or ep.title or "what the source is about"
+    holder = f"job:{drawer.model}"
+    if not ep.claim(holder):
+        return stats
+    try:
+        stats["unchanged"] = _plan(mind, ep)["unchanged"]
+        while (shown := next_window(mind, ep)) is not None:
+            with tracer.start_as_current_span("read") as span:
+                facts = drawer.read(**shown.asked)
+                span.set_attributes(_spent(drawer))
+            for k, v in record_window(mind, ep, shown, facts, reasoner=drawer.model).items():
+                stats[k] += v
+            ep.claim(holder)    # renewed, so a long source isn't taken from the job halfway
+        stats["withdrawn"] = finish_reading(mind, ep)
+    finally:
+        ep.release(holder)
+    return stats
+
+
+def _plan(mind: Mind, ep: Episode) -> dict:
+    """Where the drawing of a reading stands: what the source says now, what it said before that it no
+    longer says in the same words, and the passages still to be drawn whose words changed."""
     now = {t["key"]: passage(t["text"]) for t in ep.turns()}
     before = mind.said_now(ep.address) or set()
     said_before = [(i, mind.content(i)) for i in mind.said_by(ep.address, before - set(now.values()))][:KNOWN]
-    replaceable = {i for i, _ in said_before}
     waiting_turns = ep.turns(after=ep.drawn_through)
     fresh = [t for t in waiting_turns if now[t["key"]] not in before]
-    stats["unchanged"] = len(waiting_turns) - len(fresh)
-    for window in windows(fresh, READING_CHARS):
-        ids: list[int] = []
-        for t in window:
-            ids += [r.id for r in mind.recall(f"{ep.title}\n{t['text']}"[:1000], topics=topics, k=KNOWN_PER_PASSAGE)]
-        known = [(i, mind.content(i)) for i in list(dict.fromkeys(ids))[:KNOWN] if i not in replaceable]
-        known_ids = {i for i, _ in known} | replaceable
-        at = window[0]["ts"]
-        date = dt.datetime.fromtimestamp(at, dt.timezone.utc).strftime("%Y-%m-%d")
-        with tracer.start_as_current_span("read") as span:
-            facts = drawer.read(about=about, title=ep.title or ep.address, date=date, known=known,
-                                before=said_before, passages=[(i, _shown(t["text"])) for i, t in enumerate(window, 1)])
-            span.set_attributes(_spent(drawer))
-        born: list[tuple[int, set[str]]] = []
-        for fact in facts:
-            content = str(fact.get("content") or "").strip()
-            from_ = [window[i - 1] for i in fact.get("passages") or [] if isinstance(i, int) and 1 <= i <= len(window)]
-            if not content or not from_:
-                stats["dropped"] += 1
-                continue
-            keys = [t["key"] for t in from_]
-            said = says(ep.address, (now[k] for k in keys))
-            pick = lambda f, among: {i for i in (fact.get(f) if isinstance(fact.get(f), list) else [fact.get(f)])
-                                     if isinstance(i, int) and i in among and mind.current(i)}
-            same, builds_on = pick("same_as", known_ids), pick("builds_on", known_ids)
-            old = min(pick("replaces", replaceable), default=None)
-            if not same and old is None:
-                # The model is shown only some of what the mind holds, so it can't be what
-                # decides that a fact is new.
-                near = mind.recall(content, topics=topics, k=1)
-                if near and near[0].cosine >= SAME:
-                    same = {near[0].id}
-            if same:
-                mind.confirm(min(same), source="web", at=at, episode=ep.id, reasoner=drawer.model,
-                             drawn_from=keys, cites=cited(ep, at), says_as=said)
-                stats["confirmed"] += 1
-                continue
-            volatility = fact.get("volatility") if fact.get("volatility") in belief.HALF_LIFE else None
-            key = "read:" + hashlib.sha256(f"{ep.address}\0{ep.id}\0{content}".encode()).hexdigest()
-            mid = mind.remember(content, source="web", topics=topics, at=at, episode=ep.id, key=key,
-                                volatility=volatility, reasoner=drawer.model, drawn_from=keys,
-                                cites=cited(ep, at), says_as=said, supersedes=old,
-                                associate=[*(m for m, ks in born if ks & set(keys)), *sorted(builds_on),
-                                           *([old] if old is not None else [])])
-            replaceable.discard(old)
-            born.append((mid, set(keys)))
-            stats["replaced" if old is not None else "facts"] += 1
-        ep.mark_drawn(window[-1]["seq"])
-        stats["windows"] += 1
-    stats["withdrawn"] = len(mind.source_says(ep.address, now.values(), at=ep.turns()[0]["ts"], episode=ep.id))
-    if waiting_turns:
-        ep.mark_drawn(waiting_turns[-1]["seq"])
+    return {"now": now, "said_before": said_before, "fresh": fresh, "unchanged": len(waiting_turns) - len(fresh)}
+
+
+class Shown:
+    """One window of a reading, and everything its drawer is shown beside it."""
+
+    def __init__(self, ep: Episode, window: list[dict], about: str, known: list[tuple[int, str]],
+                 said_before: list[tuple[int, str]], topics: list[str], now: dict[str, str]) -> None:
+        self.window, self.topics, self.now = window, topics, now
+        self.replaceable = {i for i, _ in said_before}
+        self.known_ids = {i for i, _ in known} | self.replaceable
+        self.at = window[0]["ts"]
+        self.asked = {"about": about, "title": ep.title or ep.address, "known": known, "before": said_before,
+                      "date": dt.datetime.fromtimestamp(self.at, dt.timezone.utc).strftime("%Y-%m-%d"),
+                      "passages": [(i, _shown(t["text"])) for i, t in enumerate(window, 1)]}
+
+    @property
+    def through(self) -> int:
+        """The last turn of the window: what names it."""
+        return self.window[-1]["seq"]
+
+
+def next_window(mind: Mind, ep: Episode) -> Shown | None:
+    """The first window of a reading still to be drawn, with what its drawer is shown, or None once
+    every passage whose words changed has been drawn. Asked again before that window is recorded, it
+    gives the same window."""
+    plan = _plan(mind, ep)
+    ahead = windows(plan["fresh"], READING_CHARS)
+    if not ahead:
+        return None
+    topics = [ep.topic] if ep.topic and ep.topic != GENERAL else []
+    described = {t["name"]: t["description"] for t in mind.topics()}
+    about = described.get(ep.topic) or ep.topic or ep.title or "what the source is about"
+    replaceable = {i for i, _ in plan["said_before"]}
+    ids: list[int] = []
+    for t in ahead[0]:
+        ids += [r.id for r in mind.recall(f"{ep.title}\n{t['text']}"[:1000], topics=topics, k=KNOWN_PER_PASSAGE)]
+    known = [(i, mind.content(i)) for i in list(dict.fromkeys(ids))[:KNOWN] if i not in replaceable]
+    return Shown(ep, ahead[0], about, known, plan["said_before"], topics, plan["now"])
+
+
+def record_window(mind: Mind, ep: Episode, shown: Shown, facts: list[dict], *, reasoner: str) -> dict:
+    """What a drawer proposed for one window of a reading, through the checks: each fact cites passages
+    of the window, is the source's claim, filed in the topic the reading was read for, and builds on,
+    repeats or replaces only memories its drawer was shown, replacing only what the same source said
+    before. Whoever drew it, the same checks. Then the window is drawn. Returns what was done."""
+    stats = {"facts": 0, "confirmed": 0, "replaced": 0, "dropped": 0, "windows": 1}
+    window, topics, at, replaceable = shown.window, shown.topics, shown.at, set(shown.replaceable)
+    born: list[tuple[int, set[str]]] = []
+    for fact in facts if isinstance(facts, list) else []:
+        if not isinstance(fact, dict):
+            stats["dropped"] += 1
+            continue
+        content = str(fact.get("content") or "").strip()
+        from_ = [window[i - 1] for i in fact.get("passages") or [] if isinstance(i, int) and 1 <= i <= len(window)]
+        if not content or not from_:
+            stats["dropped"] += 1
+            continue
+        keys = [t["key"] for t in from_]
+        said = says(ep.address, (shown.now[k] for k in keys))
+        pick = lambda f, among: {i for i in (fact.get(f) if isinstance(fact.get(f), list) else [fact.get(f)])
+                                 if isinstance(i, int) and i in among and mind.current(i)}
+        same, builds_on = pick("same_as", shown.known_ids), pick("builds_on", shown.known_ids)
+        old = min(pick("replaces", replaceable), default=None)
+        if not same and old is None:
+            # The model is shown only some of what the mind holds, so it can't be what
+            # decides that a fact is new.
+            near = mind.recall(content, topics=topics, k=1)
+            if near and near[0].cosine >= SAME:
+                same = {near[0].id}
+        if same:
+            mind.confirm(min(same), source="web", at=at, episode=ep.id, reasoner=reasoner,
+                         drawn_from=keys, cites=cited(ep, at), says_as=said)
+            stats["confirmed"] += 1
+            continue
+        volatility = fact.get("volatility") if fact.get("volatility") in belief.HALF_LIFE else None
+        key = "read:" + hashlib.sha256(f"{ep.address}\0{ep.id}\0{content}".encode()).hexdigest()
+        mid = mind.remember(content, source="web", topics=topics, at=at, episode=ep.id, key=key,
+                            volatility=volatility, reasoner=reasoner, drawn_from=keys,
+                            cites=cited(ep, at), says_as=said, supersedes=old,
+                            associate=[*(m for m, ks in born if ks & set(keys)), *sorted(builds_on),
+                                       *([old] if old is not None else [])])
+        replaceable.discard(old)
+        born.append((mid, set(keys)))
+        stats["replaced" if old is not None else "facts"] += 1
+    ep.mark_drawn(shown.through)
     return stats
+
+
+def finish_reading(mind: Mind, ep: Episode) -> int:
+    """Once every passage whose words changed has been drawn: record what the source says now, withdraw
+    what only it said and no longer says, and mark the whole reading drawn. Returns how many were
+    withdrawn."""
+    turns = ep.turns()
+    if not turns:
+        return 0
+    withdrawn = mind.source_says(ep.address, (passage(t["text"]) for t in turns), at=turns[0]["ts"], episode=ep.id)
+    ep.mark_drawn(turns[-1]["seq"])
+    return len(withdrawn)
 
 
 def _spent(drawer: Drawer) -> dict:

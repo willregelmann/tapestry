@@ -145,6 +145,20 @@ def _read_message(about, title, date, known, before, passages) -> str:
         "The page:\n" + "\n\n".join(f"[{i}] {text}" for i, text in passages)])
 
 
+# What a subagent drawing a reading in its session is given (docs/capabilities/CONSOLIDATE.md): the same
+# instructions and the same window a drawer in the background job is shown, so the two can't drift.
+READ_ANSWER = ("Answer by calling tapestry_draw again with the reading, the claim and the window it gave, "
+               "and facts: a list of {content, passages, volatility?, same_as?, replaces?, builds_on?}, as "
+               "the instructions say. An empty list is a good answer when the passages say nothing worth "
+               "keeping.")
+
+
+def read_window(about, title, date, known, before, passages) -> dict:
+    """One window of a reading, as a subagent drawing it in its session is shown it."""
+    return {"instructions": READ_SYSTEM, "text": _read_message(about, title, date, known, before, passages),
+            "answer": READ_ANSWER}
+
+
 def _called(turns: list[tuple[int, str, str]]) -> dict[str, str]:
     """Whoever a fact from these turns can be attributed to, by what a drawer calls them: {name: source}.
     No two share a name, whatever the case, so nobody is taken for the user by being named "User"."""

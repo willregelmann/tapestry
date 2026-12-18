@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from typing import Any, Callable
 
-from tapestry import belief, change, introspect, render, said, share, sources, working
+from tapestry import belief, change, consolidate, draw, introspect, render, said, share, sources, working
 from tapestry.knodule import Invalid, Knodule
 from tapestry.episode import Episode
 from tapestry.memory import NotCurrent
@@ -99,14 +100,39 @@ SCHEMAS = [
                     "arXiv paper or a PDF, by its address. Use it for a source worth learning from in "
                     "full; you choose what to read, and Tapestry does the reading, so you don't need "
                     "to note what it says yourself. It is read now, and you are told its title and "
-                    "how many passages it has, or why it can't be read. Once this conversation goes quiet, "
-                    "everything it says that is worth knowing about the topic it was read for is "
-                    "drawn into memory, each fact citing the source. Until then recall won't find it.",
+                    "how many passages it has, or why it can't be read. Everything it says that is "
+                    "worth knowing about the topic it was read for is then drawn into memory, each fact "
+                    "citing the source: now, by a subagent that draws it with tapestry_draw, or else once "
+                    "this conversation goes quiet. Until it is drawn recall won't find it.",
      "parameters": {"type": "object", "required": ["url"], "properties": {
          "url": {"type": "string", "description": "The source's address."},
+         "review": {"type": "boolean", "default": False, "description":
+                    "True only when the user asked to review the sources before they are learned: the "
+                    "reading is held, and nothing draws it until tapestry_commit keeps it."},
          "topic": {"type": "string", "description": "The topic it is read for, whose description "
                    "says what is worth keeping, and where what it teaches is filed. Omit for where "
                    "this session happens; \"general\" for the general topic."}}}},
+    {"name": "tapestry_commit",
+     "description": "Keep or discard readings held for the user's review (tapestry_read with review), "
+                    "once the user has said which. A kept reading is drawn like any other; a discarded "
+                    "one goes unread, and nothing is drawn from it.",
+     "parameters": {"type": "object", "properties": {
+         "keep": {"type": "array", "items": {"type": "string"}, "description": "Readings to keep, as tapestry_read named them."},
+         "discard": {"type": "array", "items": {"type": "string"}, "description": "Readings to discard."}}}},
+    {"name": "tapestry_draw",
+     "description": "Draw a reading into memory now, one window of passages at a time, so recall finds "
+                    "what it says in this conversation. For a subagent given a reading to draw. Call it "
+                    "with the reading: it claims it, and gives instructions and the first window. Answer "
+                    "each window by calling it again with the reading, the claim, the window and the "
+                    "facts; Tapestry checks and keeps them and gives the next window, until it says the "
+                    "reading is drawn.",
+     "parameters": {"type": "object", "required": ["reading"], "properties": {
+         "reading": {"type": "string", "description": "The reading, as tapestry_read named it."},
+         "claim": {"type": "string", "description": "The claim the first call gave."},
+         "window": {"type": "integer", "description": "The window being answered, as given."},
+         "facts": {"type": "array", "items": {"type": "object"}, "description":
+                   "The facts drawn from that window, as its instructions say."},
+         "drawer": {"type": "string", "description": "The model drawing, such as haiku, kept with what it draws."}}}},
     {"name": "tapestry_forget",
      "description": "Forget a memory completely, when the user asks you to: its evidence, its "
                     "associations and anything inferred only from it go too, and it can't be "
@@ -358,11 +384,78 @@ class Session:
             page = self._read_source(url)
         except sources.Unreadable as e:
             return {"error": f"{e}; nothing was read"}
+        held = args.get("review") is True
         ep = Episode.read(self.mind, self.episode.id, address=page["url"], title=page["title"],
-                          topic=topic, place=self.place, passages=page["sections"])
+                          topic=topic, place=self.place, passages=page["sections"], held=held)
+        note = ("Held for review: nothing draws it until tapestry_commit keeps it, once the user has said which "
+                "sources to keep." if ep.held else
+                "Read. A subagent can draw it into memory now with tapestry_draw; otherwise it's drawn once this "
+                "conversation goes quiet. Recall won't find it until it's drawn.")
         return {"read": page["title"], "url": page["url"], "passages": len(page["sections"]),
-                "topic": topic, "reading": ep.id,
-                "note": "Read. What it says is drawn into memory once this conversation goes quiet; recall won't find it until then."}
+                "topic": topic, "reading": ep.id, "held": ep.held, "note": note}
+
+    def _reading(self, ref: Any, nothing: str) -> Episode:
+        """The reading a call names."""
+        rid = str(ref or "").strip()
+        row = self.mind.db.execute("SELECT kind FROM episodes WHERE id=?", (rid,)).fetchone()
+        if row is None or row[0] != "reading":
+            raise Refused(f"no reading {rid!r}; {nothing}")
+        return Episode._load(self.mind, rid)
+
+    def _commit(self, args: dict) -> dict:
+        """Keep or discard readings held for review (docs/primitives/EPISODE.md)."""
+        nothing = "nothing was kept or discarded"
+        keep, discard = list(args.get("keep") or []), list(args.get("discard") or [])
+        if not keep and not discard:
+            return {"error": f"name readings to keep or discard; {nothing}"}
+        if set(keep) & set(discard):
+            return {"error": f"a reading can't be both kept and discarded; {nothing}"}
+        readings = [(self._reading(r, nothing), r in keep) for r in [*keep, *discard]]
+        if drawn := [ep.address for ep, kept in readings if not kept and not ep.held]:
+            return {"error": f"already committed, so it can't be discarded: {', '.join(drawn)}; {nothing}"}
+        with self.mind.transaction():
+            for ep, kept in readings:
+                ep.commit() if kept else ep.discard()
+        return {"kept": [ep.id for ep, kept in readings if kept],
+                "discarded": [ep.id for ep, kept in readings if not kept],
+                "note": "Kept readings can be drawn now with tapestry_draw, or wait for the background job."}
+
+    def _draw(self, args: dict) -> dict:
+        """Draw a reading now, a window at a time, for a subagent in this session
+        (docs/capabilities/CONSOLIDATE.md). The subagent proposes; what it proposes goes through the
+        same checks as what the background job draws."""
+        ep = self._reading(args.get("reading"), "nothing was drawn")
+        if ep.held:
+            return {"error": "this reading is held for review; tapestry_commit keeps it first. Nothing was drawn."}
+        claim = str(args.get("claim") or "").strip()
+        drawer = "".join(c for c in str(args.get("drawer") or "") if c.isalnum() or c in "-._")[:40] or "unnamed"
+        recorded = None
+        if not claim:
+            claim = f"agent:{drawer}:{uuid.uuid4().hex[:12]}"
+            if not ep.claim(claim):
+                return {"error": f"{ep.address} is being drawn by {ep.claimed_by() or 'someone else'}; "
+                                 "nothing was drawn. Leave it to them."}
+        else:
+            if not ep.claim(claim):
+                return {"error": "this claim has run out and another holds the reading now; nothing was "
+                                 "recorded. Stop drawing it."}
+            shown = consolidate.next_window(self.mind, ep)
+            if shown is None or args.get("window") != shown.through:
+                return {"error": "that window isn't the one waiting to be drawn, so nothing was recorded.",
+                        **self._window(ep, claim, shown)}
+            reasoner = f"subagent:{claim.split(':')[1]}"
+            recorded = consolidate.record_window(self.mind, ep, shown, args.get("facts") or [], reasoner=reasoner)
+        out = self._window(ep, claim, consolidate.next_window(self.mind, ep))
+        return {**({"recorded": recorded} if recorded else {}), **out}
+
+    def _window(self, ep: Episode, claim: str, shown) -> dict:
+        """The window to draw next, or the reading finished when none is left."""
+        if shown is None:
+            withdrawn = consolidate.finish_reading(self.mind, ep)
+            ep.release(claim)
+            return {"drawn": True, "reading": ep.id, "withdrawn": withdrawn,
+                    "note": "The reading is drawn: recall finds what it says now. Stop here."}
+        return {"reading": ep.id, "claim": claim, "window": shown.through, **draw.read_window(**shown.asked)}
 
     def _confirm(self, args: dict) -> dict:
         """Record the user's answer that a memory is still true, with nothing else asked of the
@@ -499,6 +592,10 @@ class Session:
                     "evidence": [{**e, "when": render.learned(e["ts"])} for e in self.mind.evidence(mid)]}
         if name == "tapestry_read":
             return self._read(args)
+        if name == "tapestry_commit":
+            return self._commit(args)
+        if name == "tapestry_draw":
+            return self._draw(args)
         if name == "tapestry_forget":
             [mid] = self._seen([args.get("memory")], "memory", self._topics(args.get("topics")))
             plan = self.mind.forgetting(mid)

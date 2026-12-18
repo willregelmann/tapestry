@@ -471,7 +471,7 @@ def test_mcp_server_speaks_the_protocol(repo, monkeypatch):
              ["result"]["tools"]]
     assert set(names) == {"tapestry_recall", "tapestry_why", "tapestry_note",
                           "tapestry_forget", "tapestry_topics", "tapestry_working", "tapestry_file",
-                          "tapestry_introspect", "tapestry_associate", "tapestry_changes", "tapestry_read",
+                          "tapestry_introspect", "tapestry_associate", "tapestry_changes", "tapestry_read", "tapestry_commit", "tapestry_draw",
                           "tapestry_knodule"}
     saved = s.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                       "params": {"name": "tapestry_note", "arguments": {"source": "user", "content": "Atlas deploys to Fly."}}})
