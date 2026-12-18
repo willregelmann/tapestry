@@ -347,6 +347,17 @@ None of this was caught beforehand: the extraction fixtures are two-turn convers
   | subagent, Sonnet | 0.87 / 0.10 | 0.93 / 0.03 | 50 + 54 | 0.59 | ~18 s |
 
   The Haiku subagent, shown the same window with the same instructions as the job, keeps about half as many facts, each a little longer, and answers 9–13 points worse. The Sonnet subagent keeps about as few but answers best, at roughly 15 times the cost. Draw times are all a minute or two, so drawing in the session gives recall within minutes; the job would start only once the conversation goes quiet. In a live session (one Wikipedia page, 3 windows, 58 facts), the parent saw only the drawer's one-line reply, and recall found the facts as soon as it returned.
+
+  Then, to make the Haiku subagent keep more (2026-12-18, same day): half the window, since one call yields about as many facts whatever it reads, and a second run of Haiku and Sonnet at 8,000 to see the spread. Correct (mean ± sd over runs):
+
+  | | hurricanes | paper | memories |
+  |---|---|---|---|
+  | subagent, Haiku, 8,000 (2 runs) | 0.65 ± 0.04 | 0.77 ± 0.00 | 54 / 56 |
+  | subagent, Haiku, 4,000 (1 run) | 0.71 | 0.67 | 77 / 50 |
+  | job (1 run) | 0.77 | 0.90 | 109 / 94 |
+  | subagent, Sonnet, 8,000 (2 runs) | 0.84 ± 0.05 | 0.90 ± 0.05 | 54 / 56 |
+
+  Half the window didn't fix it: more facts and 6 points on the hurricanes, but no more facts and 10 points worse on the paper. The Haiku subagent stays below the job on both subjects, and the Sonnet subagent matches or beats it at about $0.20–0.35 a source. `AGENT_READING_CHARS` stays at 8,000.
 - *What it would change in the map,* for the owner, through `map-project`: an [Episode](docs/primitives/EPISODE.md) that is a reading and not a conversation; evidence that names the page; a limit for study that isn't the gist budget of [Consolidate](docs/capabilities/CONSOLIDATE.md); and whether a link between pages may associate memories that already exist, which [Association](docs/primitives/ASSOCIATION.md) forbade then and now allows only as a recorded change.
 
 **H. Topics under topics** ([Topic](docs/primitives/TOPIC.md)). A topic's name is the way down to it (`atlas/billing`), so what sits under what is read from names and nothing new is stored; `mind.within` is the one place that decides it. Searching, opening, the viewer's picks and hints all go through it. The session's topic list shows the top and what is open, and `tapestry_topics` lists the topics under one. Not built: moving a topic under another, and anything that proposes splitting a crowded topic; the drawer's prompt is unchanged, so it files under a topic only when one already exists by that name. Not measured: whether narrowing to a topic under a crowded one restores recall's bar (C), which is the reason for it. On the crowded LongMemEval mind, where no topic sits under another, following hints with this and session-opened topics built (`bench.follow`, Sonnet, one run of 30 questions, 2026-11-19) answered 76% (single-session 80, knowledge-update 100, multi-session 50) against 72% on 2026-11-14, a difference within one run's noise. Both ran on the mind drawn on 2026-10-29, before the drawing budget: the saved mind's key left the budget out, so it measures recall's changes, not drawing's; the agent's lookups held the answer's facts every time, and the misses left are still counting across sessions.

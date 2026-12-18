@@ -288,7 +288,7 @@ def _drawer_prompt() -> str:
     return (ROOT / "agents" / "drawer.md").read_text().split("---", 2)[2].strip()
 
 
-def cmd_draw(subject: str, arm: str, run: int) -> dict:
+def cmd_draw(subject: str, arm: str, run: int, chars: int | None = None) -> dict:
     """The subject's reference sources, read into a fresh mind and drawn by `arm`: the background job's
     drawer, or a drawer subagent on haiku or sonnet driving tapestry_draw as it does in a session. The
     sources are fixed, so only the drawer differs; there is no learning session."""
@@ -296,7 +296,9 @@ def cmd_draw(subject: str, arm: str, run: int) -> dict:
     import time as time_
     from tapestry import draw as draw_, episode as episode_
     s = SUBJECTS[subject]
-    root = _home(subject, f"draw-{arm}", run)
+    chars = chars or (consolidate.READING_CHARS if arm == "job" else consolidate.AGENT_READING_CHARS)
+    name = f"draw-{arm}" + ("" if chars == consolidate.READING_CHARS else f"-w{chars}")
+    root = _home(subject, name, run)
     if root.exists():
         shutil.rmtree(root)
     home, cwd = root / "home", root / s["topic"]
@@ -313,7 +315,7 @@ def cmd_draw(subject: str, arm: str, run: int) -> dict:
             page = sources.read(url)
             readings.append(episode_.Episode.read(mind, "bench", address=page["url"], title=page["title"],
                                                   topic=s["topic"], passages=page["sections"]).id)
-        windows = sum(len(consolidate.windows(episode_.Episode._load(mind, r).turns(), consolidate.READING_CHARS))
+        windows = sum(len(consolidate.windows(episode_.Episode._load(mind, r).turns(), chars))
                       for r in readings)
     finally:
         mind.close()
@@ -344,6 +346,7 @@ def cmd_draw(subject: str, arm: str, run: int) -> dict:
             drawn["calls"] += 1
             return facts
         drawer.read = counted
+        consolidate.READING_CHARS = chars
         mind = opened()
         try:
             for r in readings:
@@ -353,8 +356,8 @@ def cmd_draw(subject: str, arm: str, run: int) -> dict:
     else:
         config = root / "mcp.json"
         config.write_text(json.dumps({"mcpServers": {"tapestry": {
-            "command": str(ROOT / "bin" / "tapestry"), "args": ["mcp"],
-            "env": {**env, "TAPESTRY_PYTHON": sys.executable}}}}))
+            "command": sys.executable, "args": ["-m", "bench.draw_mcp"], "cwd": str(ROOT),
+            "env": {**env, "STUDY_AGENT_CHARS": str(chars), "PYTHONPATH": f"{ROOT}:{ROOT / 'src'}"}}}}))
         for r in readings:      # one drawer for each reading, as the learn skill starts them
             got = _run(_drawer_prompt(), f"Draw reading {r}. You run on {arm}.", arm, cwd=str(cwd), tools="",
                        extra=["--mcp-config", str(config), "--allowedTools", "mcp__tapestry__tapestry_draw"])
@@ -370,7 +373,7 @@ def cmd_draw(subject: str, arm: str, run: int) -> dict:
         undrawn = len(episode_.waiting(mind))
     finally:
         mind.close()
-    row = {"subject": subject, "arm": f"draw-{arm}", "run": run, "window": consolidate.READING_CHARS,
+    row = {"subject": subject, "arm": name, "run": run, "window": chars,
            "at": dt.datetime.now(dt.timezone.utc).isoformat(), "windows": windows, "session_usd": 0.0,
            "drawn": {"cost_usd": round(drawn["cost_usd"], 4), "seconds": round(seconds, 1),
                      "first_memory_s": round(first[0], 1) if first else None, "tool_calls": drawn["calls"],
@@ -539,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
     dr = sub.add_parser("draw", help="draw the reference sources with one drawer, no learning session")
     dr.add_argument("subject", choices=SUBJECTS); dr.add_argument("arm", choices=DRAWERS)
     dr.add_argument("--run", type=int, default=1)
+    dr.add_argument("--window", type=int, help="characters the drawer is shown at once")
     a = sub.add_parser("ask"); a.add_argument("subject", choices=SUBJECTS)
     a.add_argument("minds", nargs="*", help="ARM:RUN, e.g. read:1 note:1")
     a.add_argument("--no-closed", action="store_true"); a.add_argument("--model", default="sonnet")
@@ -551,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd_learn(x.subject, x.arm, x.run, x.model, x.budget, x.drawer_effort, x.window)
         return 0
     if x.cmd == "draw":
-        cmd_draw(x.subject, x.arm, x.run)
+        cmd_draw(x.subject, x.arm, x.run, x.window)
         return 0
     if x.cmd == "ask":
         rows = cmd_ask(x.subject, x.minds, x.model, x.judge_model, x.workers, not x.no_closed)

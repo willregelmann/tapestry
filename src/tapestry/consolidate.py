@@ -36,6 +36,7 @@ WINDOW_CHARS = 48_000   # what one call reads at most
 TURN_CHARS = 8_000      # what one turn shows at most, so one long paste can't fill a window
 KNOWN = 40              # the most memories a model is shown beside a window
 READING_CHARS = 8_000   # what one call reads of a source: measured against 48k in bench.study
+AGENT_READING_CHARS = 8_000   # what a drawer subagent is shown at once (tapestry_draw): measured in bench.study draw
 KNOWN_PER_PASSAGE = 4   # the memories nearest each passage of a reading that it is shown
 SAME = 0.9              # a fact read this close in meaning to one held is that fact, whatever the model said
 
@@ -233,12 +234,12 @@ class Shown:
         return self.window[-1]["seq"]
 
 
-def next_window(mind: Mind, ep: Episode) -> Shown | None:
+def next_window(mind: Mind, ep: Episode, chars: int = READING_CHARS) -> Shown | None:
     """The first window of a reading still to be drawn, with what its drawer is shown, or None once
     every passage whose words changed has been drawn. Asked again before that window is recorded, it
     gives the same window."""
     plan = _plan(mind, ep)
-    ahead = windows(plan["fresh"], READING_CHARS)
+    ahead = windows(plan["fresh"], chars)
     if not ahead:
         return None
     topics = [ep.topic] if ep.topic and ep.topic != GENERAL else []

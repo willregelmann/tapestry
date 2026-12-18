@@ -439,13 +439,13 @@ class Session:
             if not ep.claim(claim):
                 return {"error": "this claim has run out and another holds the reading now; nothing was "
                                  "recorded. Stop drawing it."}
-            shown = consolidate.next_window(self.mind, ep)
+            shown = consolidate.next_window(self.mind, ep, consolidate.AGENT_READING_CHARS)
             if shown is None or args.get("window") != shown.through:
                 return {"error": "that window isn't the one waiting to be drawn, so nothing was recorded.",
                         **self._window(ep, claim, shown)}
             reasoner = f"subagent:{claim.split(':')[1]}"
             recorded = consolidate.record_window(self.mind, ep, shown, args.get("facts") or [], reasoner=reasoner)
-        out = self._window(ep, claim, consolidate.next_window(self.mind, ep))
+        out = self._window(ep, claim, consolidate.next_window(self.mind, ep, consolidate.AGENT_READING_CHARS))
         return {**({"recorded": recorded} if recorded else {}), **out}
 
     def _window(self, ep: Episode, claim: str, shown) -> dict:
