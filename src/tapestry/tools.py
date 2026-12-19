@@ -130,7 +130,7 @@ SCHEMAS = [
          "reading": {"type": "string", "description": "The reading, as tapestry_read named it."},
          "claim": {"type": "string", "description": "The claim the first call gave."},
          "window": {"type": "integer", "description": "The window being answered, as given."},
-         "facts": {"type": "array", "items": {"type": "object"}, "description":
+         "facts": {"type": "array", "items": draw.READ_FACT, "description":
                    "The facts drawn from that window, as its instructions say."},
          "drawer": {"type": "string", "description": "The model drawing, such as haiku, kept with what it draws."}}}},
     {"name": "tapestry_forget",
@@ -445,6 +445,14 @@ class Session:
                         **self._window(ep, claim, shown)}
             reasoner = f"subagent:{claim.split(':')[1]}"
             recorded = consolidate.record_window(self.mind, ep, shown, args.get("facts") or [], reasoner=reasoner)
+            if recorded["refused"] and len(recorded["refused"]) == recorded["proposed"]:
+                # Nothing was drawn from these passages, so they still wait: for this drawer to answer
+                # again, or for the job once the claim runs out.
+                return {"error": "every fact was refused, so nothing was recorded and this window still waits. "
+                                 "Answer it again with the facts put right, or with an empty list if it says "
+                                 "nothing worth keeping.",
+                        "refused": recorded["refused"], **self._window(ep, claim, shown)}
+            ep.mark_drawn(shown.through)
         out = self._window(ep, claim, consolidate.next_window(self.mind, ep))
         return {**({"recorded": recorded} if recorded else {}), **out}
 
