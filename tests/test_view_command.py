@@ -8,6 +8,8 @@ import time
 import urllib.error
 import urllib.request
 
+import pytest
+
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
 
@@ -50,3 +52,51 @@ def test_a_viewer_that_cant_start_in_the_background_says_why(tmp_path):
     started = _view("--mind", str(tmp_path / "missing.db"))
     assert started.returncode == 1 and "there is no mind at" in started.stdout
     assert not (tmp_path / "missing.db").exists()
+
+
+# -- a mind on a server -----------------------------------------------------------------------------
+
+SERVER = "https://memory.example"
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A machine that still holds a mind of its own, whatever server it is connected to."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("TAPESTRY_HOME", str(home))
+    monkeypatch.setenv("TAPESTRY_OWNER", "tester")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.delenv("CLAUDE_PLUGIN_OPTION_SERVER", raising=False)
+    (home / "minds").mkdir(parents=True)
+    Mind(home / "minds" / "tester.db", encode=toy_encode, model_tag="toy").close()
+    return home
+
+
+def _connected(home):
+    (home / "remote.json").write_text(json.dumps({
+        "url": SERVER, "mind": "sam & co", "mind_id": "m_1", "access": "write", "client_id": "c",
+        "token_endpoint": f"{SERVER}/token", "resource": f"{SERVER}/mcp", "access_token": "a", "refresh_token": "r",
+        "expires_at": 4102444800}))
+
+
+def test_the_viewer_of_a_mind_on_a_server_is_the_servers_and_never_shows_one_left_here(machine):
+    _connected(machine)
+    shown = _view()
+    assert shown.returncode == 0 and f"{SERVER}/?mind=sam+%26+co" in shown.stdout
+    assert "127.0.0.1" not in shown.stdout
+
+
+def test_a_mind_on_this_machine_can_still_be_viewed_by_name_when_connected_to_a_server(machine):
+    _connected(machine)
+    shown = _view("--mind", str(machine / "minds" / "tester.db"), "--idle", "1")
+    assert "http://127.0.0.1" in shown.stdout and SERVER not in shown.stdout
+
+
+def test_a_server_that_hasnt_approved_this_machine_is_said_and_no_other_mind_is_shown(machine, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PLUGIN_OPTION_SERVER", SERVER)
+    shown = _view()
+    assert shown.returncode == 1 and "isn't approved" in shown.stdout and "127.0.0.1" not in shown.stdout
+
+
+def test_a_mind_on_this_machine_is_viewed_here_when_there_is_no_server(machine):
+    assert "http://127.0.0.1" in _view("--idle", "1").stdout

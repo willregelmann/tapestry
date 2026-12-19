@@ -6,7 +6,8 @@
     tapestry ingest TRANSCRIPT         add a Claude Code transcript to its session's episode
     tapestry send                      send what this machine holds for its memory server
     tapestry recall QUERY [--cwd DIR]  recall from the command line
-    tapestry view [--mind DB] [--detach]  look at a mind in the browser, without changing it
+    tapestry view [--mind DB] [--detach]  look at your mind in the browser, on its server when it is on one,
+                                       or at a mind on this machine, without changing it
     tapestry import-mnemonic SRC DST   one-way import from mnemonic's store
     tapestry jobs [--mind DB]          run the background jobs once
                   [--when-quiet]       or each time a conversation in progress goes quiet, until none is
@@ -230,6 +231,10 @@ def main(argv: list[str] | None = None) -> int:
         return _redraw(args)
     if args.cmd == "read":
         return _read(args)
+    if args.cmd == "view" and not args.mind:
+        from tapestry.hosts import claude_code as cc
+        if srv := cc.server():
+            return _view_on_server(srv, browse=not args.no_browser)
     if args.cmd == "view" and args.detach:
         return _detach(args)
     if args.cmd == "view":
@@ -418,6 +423,23 @@ def _server(args) -> int:
         pass
     finally:
         served.close()
+    return 0
+
+
+def _view_on_server(srv: dict, *, browse: bool) -> int:
+    """Open the viewer of the server this machine's mind is on, at that mind. A mind left on this
+    machine is never shown in its place (docs/interfaces/VIEWER.md)."""
+    import webbrowser
+    from urllib.parse import urlencode
+    if "why" in srv:
+        print(f"Your mind is on {srv['url']}, but {srv['why']}.")
+        return 1
+    mind = srv.get("mind")
+    url = f"{srv['url']}/{'?' + urlencode({'mind': mind}) if mind else ''}"
+    print(f"Your mind{f' {mind!r}' if mind else ''} is on a Tapestry server. View it at\n  {url}\n"
+          "It asks you to sign in with the GitHub account that owns the mind.")
+    if browse:
+        webbrowser.open(url)
     return 0
 
 

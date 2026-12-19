@@ -46,11 +46,11 @@ In Claude Code, run `/tapestry:learn <subject>`, or ask the agent to learn about
 In Claude Code, run `/tapestry:view`, or ask the agent to show you your memory. Outside it:
 
 ```
-tapestry view                 # opens your mind in the browser
+tapestry view                 # opens your mind in the browser, on its server when it's on one
 tapestry view --mind PATH     # another mind, such as a Hermes profile's
 ```
 
-The viewer shows your topics, the memories filed in each and the associations between them, how much each memory is believed and why, what it superseded, and the words it was drawn from while its conversation is still kept. Try recall shows what the agent would be given before a turn, word for word. The viewer only looks: nothing in it changes what is remembered, and to correct or forget something you ask the agent. It serves on `127.0.0.1` only, at an address that carries a one-time key, and the page loads nothing from elsewhere. Started from Claude Code, it runs in the background and stops by itself once it has gone unused for half an hour. A mind written by an older version is refused until a session has brought it up to date.
+The viewer shows your topics, the memories filed in each and the associations between them, how much each memory is believed and why, what it superseded, and the words it was drawn from while its conversation is still kept. Try recall shows what the agent would be given before a turn, word for word. For a mind on a Tapestry server, it is the server's own page, where you sign in and can also change what is remembered. For a mind on this machine, the viewer only looks: nothing in it changes what is remembered, and to correct or forget something you ask the agent. That one serves on `127.0.0.1` only, at an address that carries a one-time key, and the page loads nothing from elsewhere. Started from Claude Code, it runs in the background and stops by itself once it has gone unused for half an hour. A mind written by an older version is refused until a session has brought it up to date.
 
 A mind written by an earlier version, which kept every turn as a memory, is brought forward the first time it's opened: its turns move into episodes, to be drawn from like any other, and a copy of the old file is kept beside it.
 
