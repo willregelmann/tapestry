@@ -1,4 +1,9 @@
-# Tapestry
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/svg/tapestry-horizontal-color-on-dark.svg">
+    <img src="brand/svg/tapestry-horizontal-color.svg" alt="Tapestry" width="320">
+  </picture>
+</h1>
 
 Long-term memory for AI agents: facts that come to mind when they matter, and stay out of sight when they don't.
 
