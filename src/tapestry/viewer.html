@@ -231,7 +231,7 @@ pre.given { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; lin
 <div id="signin" hidden>
   <h2>Sign in</h2>
   <p class="hint">The minds on this server open to the GitHub account that owns them.</p>
-  <div class="buttons"><a class="btn primary" href="/signin">Sign in with GitHub</a></div>
+  <div class="buttons"><a class="btn primary" id="signin-go" href="/signin">Sign in with GitHub</a></div>
 </div>
 <main>
   <aside id="left" aria-label="Topics">
@@ -1172,6 +1172,7 @@ async function start() {
   }
   catch (e) {
     if (e instanceof SignIn) {
+      $("#signin-go").href = "/signin?" + new URLSearchParams({ next: location.pathname + location.search });   // back to the mind asked for
       $("main").hidden = true; $("#signin").hidden = false; $("#mind").textContent = "";
       return;
     }

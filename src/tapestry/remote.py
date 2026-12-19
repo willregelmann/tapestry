@@ -25,7 +25,7 @@ class Unreachable(Exception):
     """The server couldn't be reached, or refused this machine's key. Nothing was done."""
 
 
-KNOWN = ("url", "mind_id", "access")   # what is needed of this machine's key when the server can't be asked
+KNOWN = ("url", "mind_id", "mind", "access")   # what is needed of this machine's key when the server can't be asked
 
 
 def config_file(home: Path) -> Path:
