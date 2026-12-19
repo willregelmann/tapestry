@@ -125,14 +125,15 @@ state of something under way) or transient (true right now).
 - replaces: the id of something the page said before that this fact makes out of date.
 - builds_on: the ids of known memories this adds to or depends on.
 Only ids from the known memories, or from what the page said before, can be used."""
-_READ_SCHEMA = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": {
-    "type": "object", "required": ["content", "passages"], "properties": {
-        "content": {"type": "string"},
-        "passages": {"type": "array", "items": {"type": "integer"}},
-        "volatility": {"type": "string", "enum": ["immutable", "stable", "project", "transient"]},
-        "same_as": {"type": "integer"},
-        "replaces": {"type": "integer"},
-        "builds_on": {"type": "array", "items": {"type": "integer"}}}}}}}
+# One fact drawn from a reading, whoever draws it: the tapestry_draw tool asks a subagent for the same.
+READ_FACT = {"type": "object", "required": ["content", "passages"], "properties": {
+    "content": {"type": "string"},
+    "passages": {"type": "array", "items": {"type": "integer"}},
+    "volatility": {"type": "string", "enum": ["immutable", "stable", "project", "transient"]},
+    "same_as": {"type": "integer"},
+    "replaces": {"type": "integer"},
+    "builds_on": {"type": "array", "items": {"type": "integer"}}}}
+_READ_SCHEMA = {"type": "object", "required": ["facts"], "properties": {"facts": {"type": "array", "items": READ_FACT}}}
 
 
 def _read_message(about, title, date, known, before, passages) -> str:

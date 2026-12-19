@@ -392,8 +392,39 @@ def test_what_a_subagent_proposes_goes_through_the_same_checks(session, mind, mo
     done = answer(session, shown, [{"content": "Bees dance.", "passages": [9]},     # cites nothing it was shown
                                    {"content": "", "passages": [1]}, "not a fact",
                                    {**HIVE, "replaces": 12345, "same_as": 999}])    # ids it was never shown
-    assert done["recorded"] == {"facts": 1, "confirmed": 0, "replaced": 0, "dropped": 3, "windows": 1}
+    recorded = done["recorded"]
+    assert (recorded["facts"], recorded["dropped"]) == (1, 3)
+    assert [r["fact"] for r in recorded["refused"]] == [1, 2, 3]                    # and says why of each
+    assert "numbered 1 to 2" in recorded["refused"][0]["why"] and "no content" in recorded["refused"][1]["why"]
     assert memories(mind) == [HIVE["content"]]
+
+
+@pytest.mark.parametrize("passages", [["1"], "1", 1, ["#1"], [" 1 "]])
+def test_a_passage_numbered_in_text_is_the_passage_it_names(session, mind, monkeypatch, passages):
+    shown = tool(session, "tapestry_draw", reading=read_now(session, monkeypatch))
+    assert answer(session, shown, [{**HIVE, "passages": passages}])["recorded"]["facts"] == 1
+    assert memories(mind) == [HIVE["content"]]
+
+
+def test_a_subagent_is_asked_for_facts_in_the_shape_the_background_drawer_is():
+    asked = next(t for t in tools.SCHEMAS if t["name"] == "tapestry_draw")["parameters"]["properties"]["facts"]
+    assert asked["items"] == draw._READ_SCHEMA["properties"]["facts"]["items"]
+    assert asked["items"]["properties"]["passages"]["items"] == {"type": "integer"}
+
+
+def test_passages_whose_facts_were_all_refused_still_wait_to_be_drawn(session, mind, monkeypatch):
+    shown = tool(session, "tapestry_draw", reading=read_now(session, monkeypatch))
+    refused = answer(session, shown, [{**HIVE, "passages": ["one"]}])
+    assert "nothing was recorded" in refused["error"] and refused["refused"][0]["fact"] == 1
+    assert refused["window"] == shown["window"] and not refused.get("drawn")
+    assert answer(session, refused, [HIVE])["drawn"] and memories(mind) == [HIVE["content"]]
+
+
+def test_the_job_never_asks_for_the_same_window_twice(mind):
+    read(mind)
+    reader = Reader([{**HIVE, "passages": [9]}])
+    consolidate.consolidate(mind, reader)
+    assert len(reader.shown) == 1 and memories(mind) == [] and episode.waiting(mind) == []
 
 
 def test_a_long_reading_is_drawn_a_window_at_a_time_and_a_stale_answer_is_refused(session, mind, monkeypatch):

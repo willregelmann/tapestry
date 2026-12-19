@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import re
 from typing import Protocol
 
 from opentelemetry import trace
@@ -194,8 +195,10 @@ def draw_reading(mind: Mind, ep: Episode, drawer) -> dict:
             with tracer.start_as_current_span("read") as span:
                 facts = drawer.read(**shown.asked)
                 span.set_attributes(_spent(drawer))
-            for k, v in record_window(mind, ep, shown, facts, reasoner=drawer.model).items():
-                stats[k] += v
+            done = record_window(mind, ep, shown, facts, reasoner=drawer.model)
+            ep.mark_drawn(shown.through)    # whatever was refused: the job has nobody to ask again
+            for k in ("facts", "confirmed", "replaced", "dropped", "windows"):
+                stats[k] += done[k]
             ep.claim(holder)    # renewed, so a long source isn't taken from the job halfway
         stats["withdrawn"] = finish_reading(mind, ep)
     finally:
@@ -252,27 +255,41 @@ def next_window(mind: Mind, ep: Episode) -> Shown | None:
     return Shown(ep, ahead[0], about, known, plan["said_before"], topics, plan["now"])
 
 
+def _numbers(given) -> list[int]:
+    """The passages or memories a drawer named, as one number or a list. A subagent's host may not hold
+    it to the schema, so a number written as text ("6", "#12") is the number it says."""
+    out = []
+    for i in given if isinstance(given, list) else [given]:
+        if isinstance(i, str) and re.fullmatch(r"#?[0-9]{1,18}", i.strip()):
+            i = int(i.strip().lstrip("#"))
+        if isinstance(i, int) and not isinstance(i, bool):
+            out.append(i)
+    return out
+
+
 def record_window(mind: Mind, ep: Episode, shown: Shown, facts: list[dict], *, reasoner: str) -> dict:
     """What a drawer proposed for one window of a reading, through the checks: each fact cites passages
     of the window, is the source's claim, filed in the topic the reading was read for, and builds on,
     repeats or replaces only memories its drawer was shown, replacing only what the same source said
-    before. Whoever drew it, the same checks. Then the window is drawn. Returns what was done."""
-    stats = {"facts": 0, "confirmed": 0, "replaced": 0, "dropped": 0, "windows": 1}
+    before. Whoever drew it, the same checks. Returns what was done, with why each fact refused was,
+    by its place in the list. The caller marks the window drawn."""
+    facts = facts if isinstance(facts, list) else [facts]
+    stats = {"facts": 0, "confirmed": 0, "replaced": 0, "dropped": 0, "windows": 1, "proposed": len(facts),
+             "refused": []}
     window, topics, at, replaceable = shown.window, shown.topics, shown.at, set(shown.replaceable)
     born: list[tuple[int, set[str]]] = []
-    for fact in facts if isinstance(facts, list) else []:
-        if not isinstance(fact, dict):
-            stats["dropped"] += 1
-            continue
+    for n, fact in enumerate(facts, 1):
+        fact = fact if isinstance(fact, dict) else {}
         content = str(fact.get("content") or "").strip()
-        from_ = [window[i - 1] for i in fact.get("passages") or [] if isinstance(i, int) and 1 <= i <= len(window)]
+        from_ = [window[i - 1] for i in _numbers(fact.get("passages")) if 1 <= i <= len(window)]
         if not content or not from_:
             stats["dropped"] += 1
+            stats["refused"].append({"fact": n, "why": "it has no content" if not content else
+                                     f"its passages name none of the passages shown, which are numbered 1 to {len(window)}"})
             continue
         keys = [t["key"] for t in from_]
         said = says(ep.address, (shown.now[k] for k in keys))
-        pick = lambda f, among: {i for i in (fact.get(f) if isinstance(fact.get(f), list) else [fact.get(f)])
-                                 if isinstance(i, int) and i in among and mind.current(i)}
+        pick = lambda f, among: {i for i in _numbers(fact.get(f)) if i in among and mind.current(i)}
         same, builds_on = pick("same_as", shown.known_ids), pick("builds_on", shown.known_ids)
         old = min(pick("replaces", replaceable), default=None)
         if not same and old is None:
@@ -296,7 +313,6 @@ def record_window(mind: Mind, ep: Episode, shown: Shown, facts: list[dict], *, r
         replaceable.discard(old)
         born.append((mid, set(keys)))
         stats["replaced" if old is not None else "facts"] += 1
-    ep.mark_drawn(shown.through)
     return stats
 
 
