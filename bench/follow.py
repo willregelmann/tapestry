@@ -121,11 +121,9 @@ def _ask(item: dict, arm: str, s: dict, model: str) -> dict:
 
 
 def cmd(n: int, types: list[str], arms: list[str], model: str, drawer_model: str, effort: str | None,
-        judge_model: str, runs: int, workers: int, log: bool, build: str = "extract", sample: int = 0,
-        turns_per_fact: int | None = None) -> int:
+        judge_model: str, runs: int, workers: int, log: bool, build: str = "extract", sample: int = 0) -> int:
     picked = _pick(types, n)
-    drawer = _drawer(build, drawer_model, effort, turns_per_fact) if turns_per_fact is not None else _drawer(
-        build, drawer_model, effort)
+    drawer = _drawer(build, drawer_model, effort)
     mind_db, manifest = _crowd_mind(picked, drawer, redraw=False, build=build, sample=sample)
     from tapestry import embed
     mind = Mind(mind_db, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
@@ -203,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--types", nargs="+", default=["single-session-user", "knowledge-update", "multi-session"])
     ap.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
     ap.add_argument("--model", default="sonnet", help="the agent's model")
-    ap.add_argument("--drawer-model", default="haiku", help="the drawer the crowded mind was drawn with")
+    ap.add_argument("--drawer-model", default="sonnet", help="the drawer the crowded mind was drawn with")
     ap.add_argument("--effort", default=None, help="the drawer's effort; the drawer's default when omitted")
     ap.add_argument("--judge-model", default="sonnet")
     ap.add_argument("--runs", type=int, default=1, help="runs per question and arm")
@@ -211,12 +209,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--build", choices=["extract", *recur_builds()], default="extract",
                     help="the crowded mind drawn from every episode, or only from what recurs (bench.recur)")
     ap.add_argument("--sample", type=int, default=0, help="which drawing of the mind; another number draws it again beside")
-    ap.add_argument("--turns-per-fact", type=int, default=None,
-                    help="the drawer's budget, as in the host when omitted; 0 draws without one")
     ap.add_argument("--log", action="store_true", help="append the result to bench/results.jsonl")
     a = ap.parse_args(argv)
     return cmd(a.per_type, a.types, a.arms, a.model, a.drawer_model, a.effort, a.judge_model, a.runs,
-               a.workers, a.log, a.build, a.sample, a.turns_per_fact)
+               a.workers, a.log, a.build, a.sample)
 
 
 if __name__ == "__main__":

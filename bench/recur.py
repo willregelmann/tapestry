@@ -86,15 +86,6 @@ class HybridDrawer(drawing.Drawer):
     system = drawing.DRAW_SYSTEM + "\n\n" + HYBRID_ADDENDUM
 
 
-class HybridOwnDrawer(HybridDrawer):
-    """The budget counts this conversation's turns only: the earlier ones shown beside it were
-    drawn when their own conversation ended."""
-
-    def counted(self, turns):
-        # A conversation drawn alone carries no marks, and every turn of it counts.
-        return sum(1 for _, _, text in turns if OWN in text[:60]) or len(turns)
-
-
 @dataclass
 class Units:
     """Every exchange kept so far, across episodes: what's scored against, and whether it's been drawn."""
@@ -281,8 +272,8 @@ def habits_in(mind: Mind) -> list[dict]:
 
 
 BUILDS = {"recur": draw_recurrent, "hybrid": draw_hybrid,
-          "hybrid-kept": functools.partial(draw_hybrid, keep=episode.KEEP), "hybrid-own": draw_hybrid}
-DRAWERS = {"recur": RecurDrawer, "hybrid": HybridDrawer, "hybrid-kept": HybridDrawer, "hybrid-own": HybridOwnDrawer}
+          "hybrid-kept": functools.partial(draw_hybrid, keep=episode.KEEP)}
+DRAWERS = {"recur": RecurDrawer, "hybrid": HybridDrawer, "hybrid-kept": HybridDrawer}
 
 
 # -- pattern fixtures -----------------------------------------------------------

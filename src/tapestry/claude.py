@@ -32,7 +32,7 @@ class ClaudeCode:
     the session that answers can't trigger Tapestry's own hooks or read anything but what it's given.
     Nothing is sent that Claude Code wouldn't send anyway."""
 
-    def __init__(self, model: str = "haiku", *, effort: str | None = "medium", timeout: float = 300.0,
+    def __init__(self, model: str = "sonnet", *, effort: str | None = "medium", timeout: float = 300.0,
                  run: Callable[[list[str], str], str] | None = None) -> None:
         self.alias, self.effort, self._timeout = model, effort, timeout
         self.model = f"claude:{model}"
@@ -66,14 +66,14 @@ class ClaudeCode:
         return _answered(out.get("structured_output"))
 
 
-# Claude Haiku 5.5, per million tokens, for prompts up to 100K tokens (a window is at most 48K characters).
-HAIKU_API_MODEL, HAIKU_USD_IN, HAIKU_USD_OUT = "claude-haiku-5-5", 0.10, 0.50
+# Claude Sonnet 5.5, per million tokens.
+API_MODEL, USD_IN, USD_OUT = "claude-sonnet-5-5", 2.00, 10.00
 
 
 class ClaudeApi:
     """For a machine with no Claude Code login (PLAN.md stage 6)."""
 
-    def __init__(self, model: str = HAIKU_API_MODEL, *, effort: str | None = "medium", client=None) -> None:
+    def __init__(self, model: str = API_MODEL, *, effort: str | None = "medium", client=None) -> None:
         self.alias, self.effort = model, effort
         self.model = f"claude-api:{model}"
         self._client = client
@@ -95,7 +95,7 @@ class ClaudeApi:
             raise RuntimeError(f"Claude stopped before it had answered ({response.stop_reason})")
         usage = response.usage
         self.model = f"claude-api:{response.model}"
-        self.last = {"cost_usd": round((usage.input_tokens * HAIKU_USD_IN + usage.output_tokens * HAIKU_USD_OUT) / 1e6, 6),
+        self.last = {"cost_usd": round((usage.input_tokens * USD_IN + usage.output_tokens * USD_OUT) / 1e6, 6),
                      "wall_s": time.monotonic() - t0, "model": self.model, "input_tokens": usage.input_tokens,
                      "output_tokens": usage.output_tokens}
         return _answered(json.loads(next((b.text for b in response.content if b.type == "text"), "")))

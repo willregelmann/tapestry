@@ -32,10 +32,11 @@ pronoun, or a name or email you know from elsewhere. Turn a day said relative to
 conversation ("next week", "yesterday") into its date, because the reader won't know when it \
 was said.
 
-Worth keeping: a decision, a preference, something true about a person, place, project or \
-system, a conclusion reached, a plan, and work left unfinished when the conversation stops. Not \
-worth keeping: questions, requests, greetings, replies, actions the agent has just carried out, \
-and status that will be stale within the day, such as a passing test run.
+Keep what will still be true, and still matter, in a few months: what was decided and why, \
+what turned out to be true, how something works when that took finding out, what someone wants \
+or is like, and what they still mean to do. How far the work had got that day is none of these. \
+Where a task, a change, a version or a check stood will have moved on, and whoever needs it will \
+look. When several turns lead to one thing, write that one thing once, as it stood at the end.
 
 For each fact give:
 - turns: the numbers of the turns it was drawn from.
@@ -49,8 +50,8 @@ exposed. Use the place's topic when it matters only there, a person's or a subje
 it concerns them, and "general" only when it matters in every context; when unsure, file it \
 narrowly. Prefer a topic that exists. A new one is named in lowercase after its person, subject \
 or project ("priya", "finance") and needs a one-line description in new_topics.
-- volatility: immutable (a name), stable (where someone lives), preference, project (a plan, \
-a decision, the state of the work) or transient (what is in progress right now).
+- volatility: immutable (a name), stable (where someone lives), preference, project (a plan or \
+a decision) or transient (how far some work had got, or the state of something that day).
 - same_as: the id of a known memory that already says this. Give nothing else for it then.
 - replaces: the id of a known memory this fact makes out of date: a correction, or a newer \
 value for the same thing, such as an amount, a count, a best time, a day or where someone lives. \
@@ -91,13 +92,8 @@ _REWORD_SCHEMA = {"type": "object", "required": ["facts"], "properties": {"facts
     "properties": {"number": {"type": "integer"}, "content": {"type": "string"}}}}}}
 
 
-# Chosen once, not tuned: on real sessions Haiku without a budget kept 0.94 facts a turn, with it
-# 0.27, and on the long fixtures it found every expected fact with precision 0.91 (PLAN.md, B).
-TURNS_PER_FACT = 4
-
-
-# Reading a source (docs/capabilities/CONSOLIDATE.md): drawn in full, never for its gist, so there is
-# no budget; and the source said it, so who said it and where it is filed aren't asked. A source
+# Reading a source (docs/capabilities/CONSOLIDATE.md): drawn in full, never for its gist;
+# and the source said it, so who said it and where it is filed aren't asked. A source
 # read again is shown what it said before where its words changed, and only that can be replaced.
 # learn_v1, measured in bench.study, had no replaces.
 READ_PROMPT = "learn_v2"
@@ -172,7 +168,7 @@ def _called(turns: list[tuple[int, str, str]]) -> dict[str, str]:
     return called
 
 
-def _draw_message(place, date, topics, known, turns, budget, others=()) -> str:
+def _draw_message(place, date, topics, known, turns, others=()) -> str:
     """What a drawer is shown of one window of a conversation. `others` are the speakers in it
     besides the user and the agent."""
     return "\n\n".join([
@@ -183,23 +179,17 @@ def _draw_message(place, date, topics, known, turns, budget, others=()) -> str:
         "Known memories:\n" + ("\n".join(f"#{i}: {text}" for i, text in known) or "(none)"),
         *([f"Others speak in it besides the user and the agent: {', '.join(others)}. What one of them says is "
            "their claim, so said_by is their name, exactly as it is here."] if others else []),
-        "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns),
-        *([f"Write at most {budget} facts: the ones most worth knowing later. Fewer is fine."] if budget else [])])
+        "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns)])
 
 
 class Drawer:
     """Claude, reached either way, drawing facts."""
-    prompt = "draw_claude_v2"
+    prompt = "draw_claude_v5"   # v3 and v4 were other experiments (PLAN.md)
     system = DRAW_SYSTEM
 
-    def __init__(self, claude: Claude, *, turns_per_fact: int | None = TURNS_PER_FACT) -> None:
+    def __init__(self, claude: Claude) -> None:
         self.claude = claude
         self._took: list[dict] = []
-        # A budget, as people keep the gist of a conversation and not a record of it: at most one
-        # fact for every `turns_per_fact` turns read, and always room for one. None draws without one.
-        self.turns_per_fact = turns_per_fact
-        if turns_per_fact:
-            self.prompt = f"{self.prompt}+budget/{turns_per_fact}"
 
     @property
     def model(self) -> str:
@@ -216,24 +206,17 @@ class Drawer:
         self._took.append(self.claude.last)
         return answer
 
-    def counted(self, turns: list[tuple[int, str, str]]) -> int:
-        """How many of the turns read the budget counts."""
-        return len(turns)
-
-    def budget(self, turns: list[tuple[int, str, str]]) -> int | None:
-        return 1 + self.counted(turns) // self.turns_per_fact if self.turns_per_fact else None
-
     def draw(self, *, place: str | None, date: str, topics: list[dict], known: list[tuple[int, str]],
              turns: list[tuple[int, str, str]]) -> dict:
-        budget, called = self.budget(turns), _called(turns)
+        called = _called(turns)
         names = {source: name for name, source in called.items()}
         self._took = []
         answer = self._ask(
             self.system,
-            _draw_message(place, date, topics, known, [(i, names[who], text) for i, who, text in turns], budget,
+            _draw_message(place, date, topics, known, [(i, names[who], text) for i, who, text in turns],
                           [name for name in called if name not in _SAID_BY]),
-            _at_most(_spoken_by(_DRAW_SCHEMA, list(called)), budget))
-        facts = [{**f, "said_by": called.get(f.get("said_by"))} for f in _facts(answer)[:budget]]
+            _spoken_by(_DRAW_SCHEMA, list(called)))
+        facts = [{**f, "said_by": called.get(f.get("said_by"))} for f in _facts(answer)]
         return {**answer, "facts": self._without_guessed_pronouns(facts, {i: text for i, _, text in turns})}
 
     def _without_guessed_pronouns(self, facts: list[dict], turns: dict[int, str]) -> list[dict]:
@@ -268,13 +251,6 @@ def _spoken_by(schema: dict, names: list[str]) -> dict:
     return {**schema, "properties": {**schema["properties"], "facts": facts}}
 
 
-def _at_most(schema: dict, budget: int | None) -> dict:
-    if budget is None:
-        return schema
-    facts = {**schema["properties"]["facts"], "maxItems": budget}
-    return {**schema, "properties": {**schema["properties"], "facts": facts}}
-
-
 def _facts(answer: dict) -> list[dict]:
     if not isinstance(answer.get("facts"), list):
         raise RuntimeError("Claude gave no list of facts")
@@ -286,10 +262,10 @@ def _facts(answer: dict) -> list[dict]:
 CHOICES = ("claude", "claude-api", "none")
 
 DISCLOSURE = {
-    "claude": ("Each conversation, once it goes quiet or ends, is sent to Claude (Haiku) through the Claude Code login "
+    "claude": ("Each conversation, once it goes quiet or ends, is sent to Claude (Sonnet) through the Claude Code login "
                "you already use, with the memories nearest it, to draw the lasting facts it taught. It is the same "
                "service your conversations go to. Nothing else is sent."),
-    "claude-api": ("Each conversation, once it goes quiet or ends, is sent to Claude (Haiku) through the Claude API with "
+    "claude-api": ("Each conversation, once it goes quiet or ends, is sent to Claude (Sonnet) through the Claude API with "
                    "this machine's own key (ANTHROPIC_API_KEY), with the memories nearest it, to draw the "
                    "lasting facts it taught. It's billed to that key. Nothing else is sent."),
     "none": ("Nothing is ever sent anywhere. Conversations wait, unread, and no facts are drawn from "

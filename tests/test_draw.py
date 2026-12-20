@@ -170,7 +170,7 @@ class FakeAnthropic:
         import types
         self.requests.append(kw)
         return types.SimpleNamespace(
-            stop_reason=self.stop, model="claude-haiku-5-5",
+            stop_reason=self.stop, model="claude-sonnet-5-5",
             usage=types.SimpleNamespace(input_tokens=10_000, output_tokens=2_000),
             content=[types.SimpleNamespace(type="text", text=self.text)])
 
@@ -183,16 +183,16 @@ def _closed(schema):
     return True
 
 
-def test_the_api_drawer_asks_for_closed_json_and_keeps_to_its_budget():
+def test_the_api_drawer_asks_for_closed_json_and_says_what_it_cost():
     facts = [{"content": f"Fact {i}.", "said_by": "user", "turns": [1], "topics": []} for i in range(5)]
     client = FakeAnthropic(json.dumps({"facts": facts}))
     d = draw.Drawer(ClaudeApi(client=client))
     turns = [(1, "user", "a"), (2, "agent", "b"), (3, "user", "c"), (4, "agent", "d")]
     out = d.draw(place="atlas", date="2026-11-23", topics=[], known=[], turns=turns)
     req = client.requests[0]
-    assert req["model"] == "claude-haiku-5-5" and _closed(req["output_config"]["format"]["schema"])
-    assert len(out["facts"]) == d.budget(turns) == 2
-    assert d.last["cost_usd"] == pytest.approx(0.002) and d.model == "claude-api:claude-haiku-5-5"
+    assert req["model"] == "claude-sonnet-5-5" and _closed(req["output_config"]["format"]["schema"])
+    assert len(out["facts"]) == 5
+    assert d.last["cost_usd"] == pytest.approx(0.04) and d.model == "claude-api:claude-sonnet-5-5"
 
 
 def test_a_refusal_from_the_api_drawer_is_a_failure_not_an_empty_answer():

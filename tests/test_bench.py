@@ -335,7 +335,7 @@ def _split(written: list[dict], p):
                             for k, q in body["questions"].items()},
                 "provider_metadata": {"gateway": {"routing": {"finalProvider": judges.PROVIDER,
                                                               "modelAttempts": [{}]}}}}
-    return split.SplitDrawer(ClaudeCode(run=run), jev=judges.JevJudge(key="k", send=send), turns_per_fact=None), sent
+    return split.SplitDrawer(ClaudeCode(run=run), jev=judges.JevJudge(key="k", send=send)), sent
 
 
 def test_split_drawing_files_and_replaces_by_what_jev_decides():

@@ -310,7 +310,7 @@ def failures(t: dict) -> list[str]:
 
 
 def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs: int,
-                 effort: str | None, turns_per_fact: int | None = None, build: str = "whole",
+                 effort: str | None, build: str = "whole",
                  pause_every: int | None = None) -> int:
     """Each fixture `runs` times: the drawer varies from run to run, so the totals are rates."""
     chosen = load_all(names)
@@ -320,7 +320,7 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
         return 2
     from bench import split
     make = split.SplitDrawer if build == "split" else drawing.Drawer
-    drawer = make(ClaudeCode(model, **({"effort": effort} if effort else {})), turns_per_fact=turns_per_fact)
+    drawer = make(ClaudeCode(model, **({"effort": effort} if effort else {})))
     scores = []
     for fx in [f for f in chosen for _ in range(runs)]:
         got = draw(fx, drawer, pause_every)
@@ -530,7 +530,7 @@ def _pick(types: list[str], n: int) -> list[dict]:
 def _crowd_mind(picked: list[dict], drawer, redraw: bool, build: str = "extract", sample: int = 0) -> tuple[Path, dict]:
     """One mind drawn from every picked question's sessions, in date order, saved under bench/data
     so that changing a router or a cut never pays for drawing again. A changed question set,
-    drawer, effort, drawing prompt, budget or way of consolidating (`build`, bench.recur) is a different
+    drawer, effort, drawing prompt or way of consolidating (`build`, bench.recur) is a different
     mind. Drawing is one sample of what the model might draw; `sample` draws another beside it."""
     import hashlib
     from bench import longmemeval as lme, recur
@@ -538,11 +538,8 @@ def _crowd_mind(picked: list[dict], drawer, redraw: bool, build: str = "extract"
     params = {"extract": [], "recur": ["recur", recur.SIM, recur.TAU, recur.THETA, recur.CONTEXT],
               "hybrid": ["hybrid", recur.SIM, recur.TAU, recur.THETA, recur.CONTEXT, recur.HABIT],
               "hybrid-kept": ["hybrid-kept", recur.SIM, recur.TAU, recur.THETA, recur.CONTEXT, recur.HABIT,
-                              episode.KEEP],
-              "hybrid-own": ["hybrid-own", recur.SIM, recur.TAU, recur.THETA, recur.CONTEXT, recur.HABIT]}[build]
-    # The budget lives in the prompt's name, not the system prompt. Left out when there is none, so a
-    # mind drawn without one keeps the name it had before budgets existed.
-    extra = ([drawer.prompt] if getattr(drawer, "turns_per_fact", None) else []) + ([f"sample{sample}"] if sample else [])
+                              episode.KEEP]}[build]
+    extra = [f"sample{sample}"] if sample else []
     key = hashlib.sha256(json.dumps([sorted(i["question_id"] for i in picked), drawer.model, drawer.claude.effort,
                                      drawer.system, *params, *extra]).encode()).hexdigest()[:12]
     path, manifest_path = CROWD / f"{key}.db", CROWD / f"{key}.json"
@@ -589,10 +586,9 @@ def recur_builds() -> list[str]:
     return list(recur.BUILDS)
 
 
-def _drawer(build: str, model: str, effort: str | None, turns_per_fact: int | None = drawing.TURNS_PER_FACT):
+def _drawer(build: str, model: str, effort: str | None):
     from bench import recur
-    return recur.DRAWERS.get(build, drawing.Drawer)(ClaudeCode(model, **({"effort": effort} if effort else {})),
-                                                      turns_per_fact=turns_per_fact or None)
+    return recur.DRAWERS.get(build, drawing.Drawer)(ClaudeCode(model, **({"effort": effort} if effort else {})))
 
 
 def _visible(mind: Mind, mids: set[int], opened: list[str]) -> bool:
@@ -716,7 +712,7 @@ def cmd_crowd(n: int, types: list[str], model: str, judge_model: str, effort: st
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="bench.extract", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default="haiku", help="the drawer's model")
+    ap.add_argument("--model", default="sonnet", help="the drawer's model")
     ap.add_argument("--effort", default=None, help="the drawer's effort; the drawer's default when omitted")
     ap.add_argument("--judge-model", default="sonnet")
     ap.add_argument("--window", type=int, default=None, help="characters one drawing call reads; consolidate.WINDOW_CHARS when omitted")
@@ -725,7 +721,6 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("names", nargs="*")
     f.add_argument("--log", action="store_true", help="append the result to bench/results.jsonl")
     f.add_argument("-n", "--runs", type=int, default=1, help="runs per fixture")
-    f.add_argument("--turns-per-fact", type=int, default=None, help="give the drawer a budget of a fact per this many turns")
     f.add_argument("--pause-every", type=int, default=None, help="let the conversation go quiet after every this many turns, so it's drawn in parts")
     f.add_argument("--drawer", choices=["whole", "split"], default="whole",
                    help="one model decides everything about a fact, or Claude writes it and Jev decides the rest (bench.split)")
@@ -749,7 +744,7 @@ def main(argv: list[str] | None = None) -> int:
                          args.redraw, args.workers, args.build)
     if args.cmd == "fixtures":
         return cmd_fixtures(args.names, args.model, args.judge_model, args.log, args.runs, args.effort,
-                            args.turns_per_fact, args.drawer, args.pause_every)
+                            args.drawer, args.pause_every)
     return cmd_lme(args.per_type, args.types, args.model, args.judge_model, args.effort, args.log)
 
 
