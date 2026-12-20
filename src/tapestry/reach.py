@@ -7,6 +7,7 @@ was said is kept, on disk for a server that will be back, or reported as lost.
 
     session_start(where)            what a session starts with
     before_turn(where, prompt)      recall for a prompt
+    heard(where, words)             recall for what a tool brought
     turns(where, turns)             add what was said to the session's episode; False when it wasn't kept
     end(where)                      end the episode, and let background work start
     tool(where, name, args)         one tool call
@@ -79,6 +80,13 @@ class Here:
         try:
             with self.attached() as a:
                 return a.before_turn(where, prompt)
+        except Exception as e:
+            return Shown(unavailable(_shut(e)))
+
+    def heard(self, where: Where, words: list[str]) -> Shown:
+        try:
+            with self.attached() as a:
+                return a.heard(where, words)
         except Exception as e:
             return Shown(unavailable(_shut(e)))
 
@@ -168,6 +176,13 @@ class There:
         except remote.Unreachable as e:
             text, highlights = unavailable(str(e)), 0
         return Shown("\n".join(t for t in (gap, text) if t), highlights)
+
+    def heard(self, where: Where, words: list[str]) -> Shown:
+        try:
+            out = self._ask("heard", {**where.body(), "words": words})
+            return Shown(out.get("text") or "", int(out.get("highlights") or 0))
+        except remote.Unreachable as e:
+            return Shown(unavailable(str(e)))
 
     def tool(self, where: Where, name: str, args: dict | None) -> str:
         try:

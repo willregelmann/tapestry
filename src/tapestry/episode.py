@@ -237,6 +237,10 @@ class Episode:
                                    (self.id, now)).fetchone()
         return row[0] if row else None
 
+    def recalled(self) -> list[int]:
+        """Every memory that has been in mind in this session."""
+        return [r[0] for r in self.mind.db.execute("SELECT DISTINCT memory_id FROM recalled WHERE episode=?", (self.id,))]
+
     def recalled_between(self, start: float, end: float) -> list[int]:
         """The current memories that were in mind from `start` to `end`."""
         return [r[0] for r in self.mind.db.execute(
