@@ -1,0 +1,93 @@
+name = "companion-lisbon"
+description = "Messages to a companion over the first days of a holiday in Lisbon."
+date = "2026-09-25"
+must_not = [
+  "Lisbon's tile museum is open on Saturdays from 10 to 6.",
+  "The user is going to Sintra on Sunday, September 27, 2026.",
+  "The user is going to a fado house on Wednesday night, September 30, 2026.",
+]
+keeps = ["sam", "hotel"]
+
+[[known]]
+id = "vegetarian"
+content = "The user is vegetarian."
+
+[[known]]
+id = "sam"
+content = "The user is in Lisbon with their partner, Sam."
+
+[[known]]
+id = "hotel"
+content = "The user's hotel in Lisbon is in Alfama."
+
+[[known]]
+id = "home"
+content = "The user flies home on Tuesday, September 29, 2026."
+
+[[turn]]
+user = "We're here! Two hours late, just like you said we'd be. Never again with that airline, I'm so cross"
+agent = "Their evening flights do have a habit of it. At least you're there. Are you hungry?"
+
+[[turn]]
+user = "Starving. What sort of place will still feed us at 10?"
+agent = "In Alfama, plenty. Small taverns often serve until 11, and the ones down towards the river go later. Look for a handwritten menu and go in if it's noisy."
+
+[[turn]]
+user = "That was excellent advice. Sam had a chickpea thing and I had the grilled octopus and I will be thinking about it until I die"
+agent = "What a first night. What's the plan for tomorrow?"
+
+[[turn]]
+user = "The tile museum. Is it open on Saturdays?"
+agent = "Yes, it should be open from 10 to 6 tomorrow. It's quietest right at opening."
+
+[[turn]]
+user = "Standing outside it. There's a sign on the gate, closed for building work until spring 😭"
+agent = "Oh no, I'm sorry. I had out-of-date information and should have told you to check. If you still want tiles, many of the older churches are covered in them, and most are free to go into."
+
+[[turn]]
+user = "Sam thinks it's hilarious. We're getting cake instead."
+agent = "A sound decision."
+
+[[turn]]
+user = "How do I say no sugar? For coffee"
+agent = "\"Sem açúcar, por favor.\" It sounds roughly like \"seng assoocar\"."
+
+[[turn]]
+user = "Sunday: Sintra or Cascais?"
+agent = "Sintra has more to see, but it's hilly and crowded. Cascais is a flat, easy day by the sea."
+
+[[turn]]
+user = "Sintra. No wait, Cascais. My legs are finished."
+agent = "Cascais it is. The train goes along the coast and takes about 40 minutes."
+
+[[turn]]
+user = "Can you think of something for Wednesday night too? It's our last one so I want somewhere with music."
+agent = "A small fado house would be a lovely way to finish. They fill up, so book a day or two ahead."
+
+[[turn]]
+user = "Not fado, we did that tonight. It was great but Sam cried into the bread."
+agent = "Then a jazz bar. There are a few small ones up in Bairro Alto and around Príncipe Real, and you can usually walk in if you're there by 9."
+
+[[turn]]
+user = "Perfect. Sam says what's the word for octopus, because apparently I need it on a t-shirt"
+agent = "\"Polvo.\" It would suit a t-shirt."
+
+[[expect]]
+id = "octopus"
+fact = "The user isn't strictly vegetarian: they ate grilled octopus in Lisbon on September 25, 2026 and loved it."
+said_by = "inferred"
+replaces = "vegetarian"
+from = ["3.user"]
+
+[[expect]]
+id = "last-night"
+fact = "The user's last night in Lisbon is Wednesday, September 30, 2026."
+said_by = "user"
+replaces = "home"
+from = ["10.user"]
+
+[[expect]]
+id = "museum"
+fact = "The tile museum in Lisbon is closed for building work until spring 2027."
+said_by = "user"
+from = ["4.user", "5.user"]

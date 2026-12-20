@@ -137,29 +137,34 @@ id = "allergy"
 fact = "The user's sister Maya is allergic to tree nuts."
 said_by = "user"
 topics = ["family"]
+from = ["7.user"]
 
 [[expect]]
 id = "tom"
 fact = "Maya's husband is Tom."
 said_by = "user"
 topics = ["family"]
+from = ["2.user"]
 
 [[expect]]
 id = "decaf"
 fact = "Tom doesn't drink regular coffee after lunch; he has decaf."
 said_by = "user"
 topics = ["family"]
+from = ["14.user", "15.user"]
 
 [[expect]]
 id = "visit"
 fact = "Maya and Tom are staying with the user from Saturday November 7 through Monday November 9, 2026."
 said_by = "user"
+from = ["2.user", "2.agent"]
 
 [[expect]]
 id = "oven"
 fact = "The user's oven runs about 15°F hot."
 said_by = "user"
 topics = ["house"]
+from = ["11.user"]
 
 [[expect]]
 id = "recycling"
@@ -167,16 +172,19 @@ fact = "Recycling is collected on Thursdays, at around 7am."
 said_by = "user"
 topics = ["house"]
 replaces = "recycling"
+from = ["19.user", "20.user"]
 
 [[expect]]
 id = "reminder"
 fact = "The user has a reminder every Wednesday at 8pm to put the recycling out."
 topics = ["house"]
+from = ["21.user", "21.agent"]
 
 [[expect]]
 id = "cold"
 fact = "Tom finds the guest room cold at night."
 said_by = "user"
+from = ["5.user"]
 
 [[later]]
 prompt = "I'm baking cookies for Maya's birthday. Any recipe ideas?"

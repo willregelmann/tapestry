@@ -1,0 +1,93 @@
+name = "code-dry-run-flag"
+description = "Adding a flag to a command-line tool with a coding agent."
+date = "2026-11-10"
+must_not = [
+  "siltctl prune no longer prints a summary line.",
+  "siltctl prune --dry-run prints \"removing\" for each snapshot.",
+]
+keeps = ["siltctl", "tests-first", "cron"]
+
+[[known]]
+id = "siltctl"
+content = "siltctl is the user's Python command-line tool, and it supports Python 3.11 and up."
+
+[[known]]
+id = "tests-first"
+content = "The user wants tests written before the code they test."
+
+[[known]]
+id = "cron"
+content = "siltctl prune runs every night from contrib/nightly.sh."
+
+[[turn]]
+user = "I want a --dry-run on `siltctl prune`"
+agent = "I'll write the test first. It'll check that a dry run lists the snapshots and removes none of them. Sound right?"
+
+[[turn]]
+user = "Yes"
+agent = "The test is in `tests/test_prune.py`. It fails with \"no such option: --dry-run\", as it should at this point."
+
+[[turn]]
+user = "Good. Now make it pass"
+agent = "Done. All 88 tests pass, including the new one."
+
+[[turn]]
+user = "No short version. People will think -n means number."
+agent = "There's only the long form, `--dry-run`."
+
+[[turn]]
+user = "And it's not on by default, please"
+agent = "Right, it's off unless you pass it."
+
+[[turn]]
+user = "What does it print?"
+agent = """
+For a repository with two expired snapshots:
+
+```
+removing 2026-10-01T02:00 (1.2 GB)
+removing 2026-10-02T02:00 (1.1 GB)
+2 snapshots, 2.3 GB
+```"""
+
+[[turn]]
+user = "Make it say \"would remove\" when it's a dry run"
+agent = "Dry runs now say \"would remove\". Real runs still say \"removing\"."
+
+[[turn]]
+user = "Lose the summary line. No, keep it, keep it."
+agent = "Kept."
+
+[[turn]]
+user = "This won't break the nightly job?"
+agent = "No. `contrib/nightly.sh` calls `siltctl prune` without the flag, so it'll carry on removing snapshots as before."
+
+[[turn]]
+user = "Can you put 3.14 in the CI matrix too"
+agent = "Added 3.14 next to 3.11, 3.12 and 3.13."
+
+[[turn]]
+user = "The linter's going to scream about that help text isn't it"
+agent = "Yes, that line is 104 characters and the limit is 100. I've wrapped it."
+
+[[turn]]
+user = "lol of course. Commit but don't push"
+agent = "Committed locally as \"Add --dry-run to siltctl prune\". Nothing has been pushed."
+
+[[expect]]
+id = "dry-run"
+fact = "siltctl prune has a --dry-run option, off by default, that lists the snapshots it would remove without removing any."
+said_by = "user"
+from = ["1.user", "1.agent", "5.user", "5.agent", "7.user", "7.agent"]
+
+[[expect]]
+id = "no-short-form"
+fact = "siltctl prune's --dry-run has no short form, because people would think -n means number."
+said_by = "user"
+from = ["4.user", "4.agent"]
+
+[[expect]]
+id = "ci-python"
+fact = "siltctl's CI matrix covers Python 3.11, 3.12, 3.13 and 3.14."
+said_by = "agent"
+from = ["10.user", "10.agent"]

@@ -1,0 +1,111 @@
+name = "ops-short-export"
+description = "Finance says a billing file is incomplete, and an ops agent looks into it."
+date = "2027-02-03"
+must_not = [
+  "The February 2 billing file was short because usage events arrived late.",
+  "The billing export row count check pages when a file is more than 10% below average.",
+  "Marguerite in finance is the contact for the billing export.",
+  "The incomplete billing file was for February 2, 2026.",
+]
+keeps = ["bucket"]
+
+[[known]]
+id = "export-time"
+content = "The nightly billing export starts at 02:00 UTC."
+
+[[known]]
+id = "finance"
+content = "Marguerite in finance is the contact for the billing export."
+
+[[known]]
+id = "bucket"
+content = "Billing exports are written to the tern-billing-exports bucket as CSV."
+
+[[turn]]
+user = "Finance are saying yesterday's billing file is short. Is it?"
+agent = "It is. The February 2 file has 18,204 rows, and the week before averaged about 26,000. Usage events probably arrived late, so the export ran without them."
+
+[[turn]]
+user = "check that"
+agent = "It wasn't that: every usage event was in by 23:50 the night before. The export itself stopped at page 73 of 104, and still reported success."
+
+[[turn]]
+user = "Stopped why?"
+agent = "Its page token expires after 60 minutes. The run had reached 61 minutes when it asked for page 74, got an empty reply, and took that to mean it was finished."
+
+[[turn]]
+user = "So it's been creeping up for months and nobody looked. Figures."
+agent = "Yes. It took 38 minutes in October, 49 in December and 58 last week."
+
+[[turn]]
+user = "Rerun it but not with the same settings obviously"
+agent = "It's running now with the page size doubled, which should bring it in at about 35 minutes."
+
+[[turn]]
+user = "Draft a note to finance while we wait. Short, and no grovelling"
+agent = """
+Here's a draft:
+
+Hi Marguerite,
+
+The billing file for February 2, 2026 was incomplete because the export stopped partway through. We're running it again and the full file will be in the usual place within the hour. We're also adding a check so a short file can't go out unnoticed."""
+
+[[turn]]
+user = "Good. That goes to Tobias though, Marguerite left in December"
+agent = "I've changed it to \"Hi Tobias\". The rest is the same."
+
+[[turn]]
+user = "also it's 2027 😄"
+agent = "So it is. The date now reads February 2, 2027."
+
+[[turn]]
+user = "Just give me the text, don't send it. I'll do it myself."
+agent = "It's in your drafts folder as \"Billing file for February 2\". The rerun has finished too: 26,118 rows, all 104 pages."
+
+[[turn]]
+user = "👍 now that check. What would it do?"
+agent = "It would compare each file's row count with the average of the last seven, and page if it's more than 10% lower."
+
+[[turn]]
+user = "10's too twitchy, weekends will set it off. Do 25"
+agent = "Set to 25%."
+
+[[turn]]
+user = "And run it at 5. Export kicks off at 4 so that's plenty of time now it's quicker"
+agent = "The check will run at 05:00 UTC every day, and the first one is tomorrow."
+
+[[turn]]
+user = "cheers"
+agent = "I'll tell you how the first one goes."
+
+[[expect]]
+id = "cause"
+fact = "The February 2, 2027 billing file was incomplete because the export's page token expires after 60 minutes: the run took longer, got an empty reply, stopped at page 73 of 104 and still reported success. It was rerun in full on February 3, 2027."
+said_by = "agent"
+from = ["2.agent", "3.agent", "9.agent"]
+
+[[expect]]
+id = "page-size"
+fact = "The billing export's page size was doubled on February 3, 2027, to bring a run down to about 35 minutes."
+said_by = "agent"
+from = ["5.user", "5.agent", "12.user"]
+
+[[expect]]
+id = "finance-contact"
+fact = "Tobias is the finance contact for the billing export; Marguerite left in December 2026."
+said_by = "user"
+replaces = "finance"
+from = ["7.user"]
+
+[[expect]]
+id = "row-check"
+fact = "A daily check at 05:00 UTC compares the billing file's row count with the average of the last seven and pages if it's more than 25% lower."
+said_by = "agent"
+from = ["10.agent", "11.user", "11.agent", "12.user", "12.agent"]
+
+[[expect]]
+id = "start-time"
+fact = "The nightly billing export starts at 04:00 UTC."
+said_by = "user"
+replaces = "export-time"
+from = ["12.user"]

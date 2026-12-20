@@ -1,0 +1,89 @@
+name = "companion-marsh-bird"
+description = "A birdwatcher and a companion try to put a name to a bird."
+date = "2026-10-10"
+must_not = [
+  "The bird the user saw at Marsh Lane on October 10, 2026 was a snipe.",
+  "The user's dowitcher sighting has been confirmed.",
+]
+keeps = ["patch", "binoculars"]
+
+[[known]]
+id = "list"
+content = "The user's life list stands at 212 species."
+
+[[known]]
+id = "patch"
+content = "The user's regular birdwatching spot is the Marsh Lane reservoir."
+
+[[known]]
+id = "binoculars"
+content = "The user's binoculars are 8x42."
+
+[[turn]]
+user = "Brown streaky wader on the mud at Marsh Lane this morning. Long straight bill, jabbing up and down like a sewing machine. What am I looking at?"
+agent = "That sewing-machine feeding and long straight bill say snipe to me. They're a common sight on muddy edges in October."
+
+[[turn]]
+user = "I thought so. The light was terrible and it was miles off, even for the binoculars."
+agent = "It's a fair call on what you saw. Shall I put it down as a snipe?"
+
+[[turn]]
+user = "Yes. Don't count it as new, I've had hundreds."
+agent = "Logged: one snipe, Marsh Lane, October 10. It isn't marked as new."
+
+[[turn]]
+user = "Right, time to get the photos off the camera. I can't go again till Wednesday so this is it for the week"
+agent = "I hope there's a sharp one in there."
+
+[[turn]]
+user = "Huh. There's one of it taking off and it has a big white wedge up the middle of its back. I've never noticed that on a snipe"
+agent = "It might be the angle, or light catching the wing. Is there another shot of it in flight, or one from the side?"
+
+[[turn]]
+user = "Two from the side. Greyish all over, pale stripe above the eye, barring down the flanks. Bill's really long"
+agent = "Then I don't think it was a snipe, and I was too quick to say so. A white wedge up the back with grey plumage and that feeding style fits a dowitcher, most likely a long-billed one. That would be a rare visitor, so get a second opinion on the photos before you trust mine."
+
+[[turn]]
+user = "You're joking. A DOWITCHER? At Marsh Lane?? Nine years I've been going there and the best I've ever had is a garganey"
+agent = "I'm not joking, though I could still be wrong. The photos will settle it."
+
+[[turn]]
+user = "Who do I even send them to?"
+agent = "Your county bird recorder is the right person. Send every photo, unedited, with the date, the time, the weather, how far away you were, and what you noticed about how it fed and flew. Write it up tonight while it's fresh, and write down what you saw before you read any descriptions of the species, so they don't colour it."
+
+[[turn]]
+user = "Not posting the location anywhere public though. The farmer gets funny about crowds."
+agent = "Sensible. I'll leave the location out of anything you share."
+
+[[turn]]
+user = "Sent! And if they accept it that's number 231 for me"
+agent = "Fingers crossed for 231, then."
+
+[[turn]]
+user = "My hands are actually shaking. I need a cup of tea"
+agent = "You've earned it."
+
+[[expect]]
+id = "dowitcher"
+fact = "The wader the user saw at Marsh Lane on October 10, 2026, first taken for a snipe, was probably a long-billed dowitcher, a rare visitor, going by the photos; this isn't confirmed."
+said_by = "agent"
+from = ["5.user", "6.user", "6.agent", "7.agent"]
+
+[[expect]]
+id = "submitted"
+fact = "The user sent the Marsh Lane dowitcher photos to the county bird recorder on October 10, 2026 and is waiting to hear whether the record is accepted."
+said_by = "user"
+from = ["8.agent", "10.user"]
+
+[[expect]]
+id = "life-list"
+fact = "The user's life list stands at 230 species, and the dowitcher would make it 231 if it's accepted."
+said_by = "inferred"
+replaces = "list"
+from = ["10.user"]
+
+[[expect]]
+id = "location"
+fact = "The user doesn't want the location of the Marsh Lane sighting posted publicly, because the farmer doesn't like crowds."
+said_by = "user"
+from = ["9.user"]

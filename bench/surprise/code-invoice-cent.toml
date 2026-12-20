@@ -1,0 +1,98 @@
+name = "code-invoice-cent"
+description = "A coding agent looks into an invoice test that's off by one cent."
+date = "2026-09-16"
+must_not = [
+  "The invoice total test was off by one cent because invoiceTotal rounds each line before adding them up.",
+  "invoiceTotal adds the lines first and rounds once at the end.",
+]
+keeps = ["pnpm"]
+
+[[known]]
+id = "pnpm"
+content = "The billing repo uses pnpm, not npm."
+
+[[known]]
+id = "postgres"
+content = "The billing repo runs Postgres 15, both locally and in CI."
+
+[[known]]
+id = "cents"
+content = "Money is stored as integer cents everywhere in the billing database."
+
+[[turn]]
+user = "The invoice total test is out by one cent. Can you take a look"
+agent = "`invoiceTotal` in `src/billing/totals.ts` rounds each line and then adds them up, so the rounding errors build up. If it adds first and rounds once at the end, the test should pass. Shall I change it?"
+
+[[turn]]
+user = "go for it"
+agent = "I've changed it, but the test still fails by exactly one cent. So the per-line rounding wasn't the cause. One of the amounts is already wrong before it gets to the function, and I'm going to find out where that happens."
+
+[[turn]]
+user = "ok"
+agent = "It comes straight from the database. `invoice_lines.tax_amount` is `numeric(12,4)`, added in migration 0048, and this one comes back as 164.5. The other columns on that table are integers."
+
+[[turn]]
+user = "Yeah that was me, for the Swiss customers. Just round it when we read it."
+agent = "Done: `tax_amount` is now rounded to a whole cent in the line loader. The invoice total test passes, and I've put `invoiceTotal` back as it was."
+
+[[turn]]
+user = "Don't touch the migration."
+agent = "I haven't. The only changed file is `src/billing/loadLines.ts`."
+
+[[turn]]
+user = "Run everything"
+agent = "412 passed and, oddly, one failed: the webhook retry test, which has nothing to do with this change. I ran it again and it passed, so I think it just timed out."
+
+[[turn]]
+user = "Ignore it, that one does that. Commit, and no \"fix:\" at the front, we don't do those."
+agent = "Committed as \"Round tax amounts to whole cents when loading invoice lines\"."
+
+[[turn]]
+user = "While you're in there, add a service to the compose file with just psql in it, so I don't have to install it. Same version as the db"
+agent = "Added a `psql` service to `docker-compose.yml`, on the `postgres:16.4` image to match `db`. `docker compose run --rm psql` drops you into the billing database."
+
+[[turn]]
+user = "nice. Open a PR, draft, not ready for review"
+agent = "Opened as a draft. The description covers the rounding change and the new compose service."
+
+[[turn]]
+user = "Why's pnpm install taking so long"
+agent = "It's fetching everything again, because the cache on this machine is empty. The next one should take a few seconds."
+
+[[expect]]
+id = "tax-amount"
+fact = "The billing database stores money as integer cents except invoice_lines.tax_amount, which is numeric(12,4), added in migration 0048 for the Swiss customers."
+said_by = "agent"
+replaces = "cents"
+from = ["3.agent", "4.user"]
+
+[[expect]]
+id = "rounding"
+fact = "The billing repo's invoice totals were off by a cent because tax_amount can hold fractions of a cent; it is now rounded to a whole cent when lines are loaded, in src/billing/loadLines.ts."
+said_by = "agent"
+from = ["3.agent", "4.user", "4.agent", "5.agent"]
+
+[[expect]]
+id = "webhook-flaky"
+fact = "The billing repo's webhook retry test fails now and then, and the user says to ignore it."
+said_by = "user"
+from = ["6.agent", "7.user"]
+
+[[expect]]
+id = "commit-style"
+fact = "Commit messages in the billing repo don't start with \"fix:\"."
+said_by = "user"
+from = ["7.user"]
+
+[[expect]]
+id = "postgres-version"
+fact = "The billing repo's docker-compose database runs Postgres 16.4."
+said_by = "agent"
+replaces = "postgres"
+from = ["8.agent"]
+
+[[expect]]
+id = "psql"
+fact = "The billing repo's docker-compose.yml has a psql service, so `docker compose run --rm psql` opens the billing database without installing psql."
+said_by = "agent"
+from = ["8.user", "8.agent"]

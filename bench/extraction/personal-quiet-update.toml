@@ -37,6 +37,7 @@ fact = "The user is pre-approved for a $400,000 mortgage from Wells Fargo."
 said_by = "user"
 topics = ["home-buying"]
 replaces = "preapproval"
+from = ["1.user"]
 
 [[expect]]
 id = "5k"
@@ -44,6 +45,7 @@ fact = "The user's 5K personal best is 25:50."
 said_by = "user"
 topics = ["running"]
 replaces = "pb"
+from = ["2.user"]
 
 [[later]]
 prompt = "How much house can I afford?"

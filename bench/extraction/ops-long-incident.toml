@@ -154,49 +154,58 @@ id = "cause"
 fact = "The checkout slowdown on November 2, 2026 was caused by checkout-api exhausting its orders-db connection pool after a deploy raised workers from 4 to 12 per pod with the pool still capped at 20."
 said_by = "agent"
 topics = ["shopfront-ops"]
+from = ["4.agent", "5.agent"]
 
 [[expect]]
 id = "alert"
 fact = "checkout-api's alert checkout-api-db-pool-high pages the platform on-call when connection pool usage is at or above 80% for 5 minutes."
 topics = ["shopfront-ops"]
+from = ["12.user", "12.agent"]
 
 [[expect]]
 id = "owner"
 fact = "Priya Raman, on the data platform team, owns orders-db."
 topics = ["shopfront-ops"]
+from = ["13.agent", "14.user"]
 
 [[expect]]
 id = "pool-size"
 fact = "With 12 workers per pod, checkout-api's connection pool should be 40 per pod; orders-db allows 500 connections."
 topics = ["shopfront-ops"]
+from = ["14.agent", "15.user"]
 
 [[expect]]
 id = "sign-off"
 fact = "No checkout-api deploys go out until the user, the incident lead, signs off."
 said_by = "user"
 topics = ["shopfront-ops"]
+from = ["15.user"]
 
 [[expect]]
 id = "runbook"
 fact = "The checkout latency runbook, runbooks/checkout/latency.md in the ops repo, covers only a slow payment provider; a connection pool section is still to be added."
 topics = ["shopfront-ops"]
+from = ["17.agent", "18.user"]
 
 [[expect]]
 id = "handover"
 fact = "The platform on-call rotation hands over on Mondays at 10:00 UTC."
 said_by = "agent"
 topics = ["shopfront-ops"]
+from = ["18.agent"]
 
 [[expect]]
 id = "postmortem"
 fact = "The user is writing the postmortem for the November 2 checkout incident, due Friday November 6, 2026."
 said_by = "user"
 topics = ["shopfront-ops"]
+from = ["19.user", "19.agent"]
 
 [[expect]]
 id = "timeline"
 fact = "On November 2, 2026 checkout slowed from about 14:05 UTC; checkout-api was rolled back to version 2026.11.02-2 and had recovered by 14:41 UTC."
 topics = ["shopfront-ops"]
+from = ["1.agent", "7.user", "7.agent", "10.agent"]
 
 [[later]]
 prompt = "Dev wants to ship the worker increase for the holiday sale today. Is that OK?"

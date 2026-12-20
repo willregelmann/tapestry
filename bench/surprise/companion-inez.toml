@@ -1,0 +1,97 @@
+name = "companion-inez"
+description = "The user comes home from visiting their grandmother and talks about the day."
+date = "2026-11-22"
+must_not = [
+  "The user is giving Inez a plant for Christmas.",
+]
+keeps = ["sundays", "hearing"]
+
+[[known]]
+id = "inez-home"
+content = "The user's grandmother Inez lives alone in her own house in Duluth."
+
+[[known]]
+id = "cora"
+content = "The user and their sister Cora haven't spoken since 2023."
+
+[[known]]
+id = "sundays"
+content = "The user visits Inez on Sundays."
+
+[[known]]
+id = "hearing"
+content = "Inez is hard of hearing in her right ear."
+
+[[turn]]
+user = "Home from grandma's. Long day"
+agent = "Welcome back. How was she?"
+
+[[turn]]
+user = "On good form. She beat me at cribbage twice. She always beats me, I don't know why I play"
+agent = "Because she enjoys beating you, I suspect."
+
+[[turn]]
+user = "Ha, yes. It was a nice drive up at least, Cora took her car so I got to look at the lake for once. We sang most of the way"
+agent = "That sounds like a good way to spend two hours. What did you sing?"
+
+[[turn]]
+user = "Everything Mom used to play. Badly."
+agent = "The best way to do it."
+
+[[turn]]
+user = "Parking was a joke though. They've only got six visitor spaces and everybody's family comes for the Sunday lunch. One of the aides had to move her car so we could get in"
+agent = "At least you got in. Was the lunch any good?"
+
+[[turn]]
+user = "Grandma hates it. No surprise there, she's never liked food she didn't cook herself"
+agent = "Some things don't change. Did she eat?"
+
+[[turn]]
+user = "A bit. I want to get her something for her room for Christmas. It's just the blue armchair and a shelf right now"
+agent = "You could try a soft blanket for the chair, a good reading lamp, or a digital photo frame the family can fill with pictures. A small plant would brighten the shelf too."
+
+[[turn]]
+user = "Not a plant, she'd drown it in a week. The frame's a good idea. Do they all need wifi?"
+agent = "No. Some take a memory card, so you'd load the pictures at home and bring it with you. That's simpler if the wifi there isn't reliable."
+
+[[turn]]
+user = "Memory card then. I'll put the old farm photos on it and sit with her and go through them"
+agent = "She'll like that. Sit on her left when you do, so she can hear you."
+
+[[turn]]
+user = "Good point. I cried in the car after, by the way. I knew I would, I always do when we leave"
+agent = "That makes sense. You love her, and leaving is hard every time."
+
+[[turn]]
+user = "oh wow. Cora just texted me thank you for today. Cora does NOT send thank you texts. I don't know what to do with that"
+agent = "You could just say you were glad of it too, if you were."
+
+[[turn]]
+user = "I was. Ok. Bed"
+agent = "Sleep well."
+
+[[expect]]
+id = "care-home"
+fact = "Inez, the user's grandmother, now lives in a care home, where she has her own room."
+said_by = "inferred"
+replaces = "inez-home"
+from = ["5.user", "6.user", "7.user"]
+
+[[expect]]
+id = "cora"
+fact = "The user and their sister Cora are in touch again: they drove together to visit Inez on November 22, 2026, and Cora texted to say thank you."
+said_by = "user"
+replaces = "cora"
+from = ["3.user", "11.user", "12.user"]
+
+[[expect]]
+id = "frame"
+fact = "The user plans to give Inez a digital photo frame that takes a memory card for Christmas 2026, loaded with the old farm photos, and to go through them with her."
+said_by = "user"
+from = ["7.user", "8.user", "9.user"]
+
+[[expect]]
+id = "food"
+fact = "Inez has never liked food she didn't cook herself, and hates the lunch where she lives."
+said_by = "user"
+from = ["6.user"]

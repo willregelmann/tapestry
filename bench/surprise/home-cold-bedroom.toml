@@ -1,0 +1,101 @@
+name = "home-cold-bedroom"
+description = "One room in the house is cold in the morning, and the user and the assistant work out why."
+date = "2026-12-03"
+must_not = [
+  "The bedroom was cold because a window was open.",
+  "The user's office is the back bedroom.",
+]
+keeps = ["overnight", "boiler"]
+
+[[known]]
+id = "overnight"
+content = "The heating drops to 62°F overnight and comes back up to 68°F at 6:30."
+
+[[known]]
+id = "boiler"
+content = "The boiler was serviced in September 2026."
+
+[[known]]
+id = "office"
+content = "The user works from home in the small back bedroom on weekdays."
+
+[[turn]]
+user = "What's the temperature in our bedroom?"
+agent = "Your bedroom is at 59°F. The rest of the upstairs is at 67."
+
+[[turn]]
+user = "59?? The heating's been on since half six, how is it 59"
+agent = "My guess is that a window's open. The window sensor in there hasn't reported since Tuesday, so I can't check it from here."
+
+[[turn]]
+user = "I'm standing right next to it and it's shut. Both of them are."
+agent = "Then it may be the radiator. Is it warm when you touch it?"
+
+[[turn]]
+user = "Warm at the bottom, stone cold at the top"
+agent = """
+That usually means there's air trapped in it, and it needs bleeding.
+
+1. Turn the heating off and let the radiator cool for a few minutes.
+2. Hold a cloth under the small valve at the top corner.
+3. Turn the valve with a radiator key, about a quarter turn anticlockwise, until you hear hissing.
+4. When water comes out instead of air, close it again.
+
+Shall I turn the heating off now?"""
+
+[[turn]]
+user = "Yes. Do you know where the key is?"
+agent = "The heating's off. I don't have a note of where the key is, sorry."
+
+[[turn]]
+user = "Found one in the junk drawer. Give me ten minutes on the timer."
+agent = "Ten minutes, starting now."
+
+[[turn]]
+user = "ok done, it hissed for ages. You can put the heating back on."
+agent = "The heating's back on. The radiator should warm up evenly within about 20 minutes."
+
+[[turn]]
+user = "And how warm's the office? I've got a call at 11 and I'm not doing it in a coat."
+agent = "The back bedroom is at 66°F."
+
+[[turn]]
+user = "No, the front room. My desk's been in there since we turned the back one into the nursery."
+agent = "The front room is at 67°F, so you shouldn't need the coat."
+
+[[turn]]
+user = "Don't bother with the little heater then."
+agent = "I'll leave it off."
+
+[[turn]]
+user = "Boiler says 0.9 on the dial. Is that bad?"
+agent = "It's a little low. Bleeding a radiator lets some pressure out, so a drop is normal. Most systems like 1 to 1.5 when cold, and you can top it up with the filling loop under the boiler."
+
+[[turn]]
+user = "Topped it up, 1.3. Bedroom?"
+agent = "64°F and climbing."
+
+[[expect]]
+id = "cause"
+fact = "The user's bedroom was cold on December 3, 2026 because air was trapped in its radiator, and bleeding the radiator fixed it."
+said_by = "agent"
+from = ["4.user", "4.agent", "7.user", "12.agent"]
+
+[[expect]]
+id = "office"
+fact = "The user's desk is in the front room, since the back bedroom was turned into the nursery."
+said_by = "user"
+replaces = "office"
+from = ["9.user"]
+
+[[expect]]
+id = "radiator-key"
+fact = "There is a radiator key in the junk drawer."
+said_by = "user"
+from = ["5.user", "6.user"]
+
+[[expect]]
+id = "window-sensor"
+fact = "The window sensor in the user's bedroom hasn't reported since Tuesday, December 1, 2026."
+said_by = "agent"
+from = ["2.agent"]
