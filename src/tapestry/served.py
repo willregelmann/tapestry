@@ -105,7 +105,7 @@ class Attached:
     def session_start(self, where: Where) -> str:
         """What a session starts with: notices, the guide, the topic directory, the working memory
         in view and recall's hints for the session's place. What can't be read is said in the text."""
-        notices = self._failures(where) + self._mount_from_place(where)
+        notices = self._failures(where) + self._mount_from_place(where) + self._open_from_place(where)
         try:
             notices.append(jobs.waiting_notice(self.mind, self._draws(), self._choose))
             text = self._start(where)
@@ -127,6 +127,15 @@ class Attached:
         except Exception as e:
             logger.exception("a place's knodules couldn't be mounted")
             return [f"The knodules this place carries couldn't be mounted ({type(e).__name__}: {e})."]
+
+    def _open_from_place(self, where: Where) -> list[str]:
+        """Open the knodules the session's place carries, which a session that only reads does too."""
+        try:
+            self.state.open_topics.start(where.session, where.place, share.opened_by_place(self.mind, list(where.carries)))
+            return []
+        except Exception as e:
+            logger.exception("a place's knodules couldn't be opened")
+            return [f"The knodules this place carries couldn't be opened ({type(e).__name__}: {e})."]
 
     def _start(self, where: Where) -> str:
         mind, place, opened = self.mind, where.place, self._opened(where)
@@ -157,6 +166,26 @@ class Attached:
             logger.exception("recall before a turn failed")
             why = str(e) if isinstance(e, RecallFailed) else f"{type(e).__name__}: {e}"
             return Shown(gap + unavailable(f"recall failed ({why})"))
+        ids = self._in_mind(where, auto)
+        shown = render.automatic(auto)
+        return Shown(gap + "From long-term memory:\n" + shown if shown else gap.strip(), len(ids))
+
+    def heard(self, where: Where, words: list[str]) -> Shown:
+        """The highlights that what someone said partway through a turn brings to mind, leaving out
+        those the session has had. Nothing when none clearly bears on it."""
+        try:
+            known = self.mind.episode(where.session, where.place).recalled() if where.session and self._records(where) else []
+            auto = recall.heard(self.mind, words, self._opened(where), known=known)
+        except Exception as e:
+            logger.exception("recall on what a tool brought failed")
+            why = str(e) if isinstance(e, RecallFailed) else f"{type(e).__name__}: {e}"
+            return Shown(unavailable(f"recall on what was just said failed ({why})"))
+        ids = self._in_mind(where, auto)
+        return Shown("What was just said brings to mind, from long-term memory:\n" + render.automatic(auto) if ids else "",
+                     len(ids))
+
+    def _in_mind(self, where: Where, auto: recall.Automatic) -> list[int]:
+        """The highlights about to be shown, recorded in the session's episode."""
         ids = [h.id for h in auto.highlights]
         if ids and where.session and self._records(where):
             try:
@@ -164,8 +193,7 @@ class Attached:
             except Exception as e:
                 logger.exception("what was recalled couldn't be recorded")
                 self.state.unrecorded.add(f"what was recalled couldn't be recorded ({type(e).__name__}: {e})")
-        shown = render.automatic(auto)
-        return Shown(gap + "From long-term memory:\n" + shown if shown else gap.strip(), len(ids))
+        return ids
 
     def turns(self, where: Where, turns: list[dict]) -> dict:
         """Add what the user and the agent said to the session's episode, and have it drawn once it

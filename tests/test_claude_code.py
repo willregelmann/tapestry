@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tapestry import cli, episode, jobs, mcp_server, render
+from tapestry import cli, episode, jobs, mcp_server, recall, render
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -86,6 +86,30 @@ def test_each_configuration_directory_is_an_agent_with_a_mind_and_a_key_of_its_o
 
 def test_project_topic_is_the_git_root(repo):
     assert cc.project_topic(str(repo / "src")) == "atlas"
+
+
+def test_every_worktree_of_a_repository_is_one_place(tmp_path):
+    # docs/interfaces/HOOKS.md: the place is named after the repository.
+    import subprocess
+    git = lambda at, *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=at,
+                                        check=True, capture_output=True)
+    main = tmp_path / "Atlas"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "start")
+    git(main, "worktree", "add", "-q", str(tmp_path / "medusa"))
+    git(tmp_path, "clone", "-q", "--bare", str(main), "birch.git")
+    git(tmp_path / "birch.git", "worktree", "add", "-q", str(tmp_path / "rockfish"), "-b", "other")
+    git(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(tmp_path / "birch.git"), "lib")
+    (tmp_path / "medusa" / "src").mkdir()
+    place = lambda p: cc.project_topic(str(tmp_path / p))
+    assert place("Atlas") == place("medusa") == place("medusa/src") == "atlas"
+    assert cc.place_description(str(tmp_path / "medusa")) == f"The atlas project ({main})"
+    assert place("rockfish") == "birch" and place("Atlas/lib") == "lib"
+    # What it carries is still what is checked out there.
+    (tmp_path / "medusa" / ".tapestry" / "knodules").mkdir(parents=True)
+    (tmp_path / "medusa" / ".tapestry" / "knodules" / "x.json").write_text("{}")
+    assert len(cc.carried(str(tmp_path / "medusa"))) == 1 and cc.carried(str(main)) == []
 
 
 def test_prompt_recalls_from_default_and_project_topics_only(repo, tmp_path):
@@ -364,6 +388,36 @@ def test_words_a_tool_says_it_carries_are_recorded_as_whoever_said_them(repo, re
     assert _said() == [("someone:Ann", "The launch moved to Friday."), ("agent", "Noted, Ann.")]
 
 
+def _read_by_a_tool(repo, *entries, session="s1"):
+    out = hook("PostToolUse", cwd=str(repo), session_id=session, tool_name="mcp__post__read", mcp_server={"name": "post"},
+               tool_use_id="t1", tool_response=[{"type": "text", "text": "x", "_meta": {"said": list(entries)}}])
+    return out["hookSpecificOutput"]["additionalContext"] if out else None
+
+
+def test_what_someone_says_through_a_tool_brings_clear_matches_to_mind_once_and_otherwise_nothing(repo):
+    # docs/capabilities/RECALL.md
+    m = cc.open_mind(str(repo))
+    m.remember("Sam sells honey at the Saturday market.", source="user")
+    m.remember("The boat engine needs new spark plugs.", source="user")
+    m.close()
+    asks = {"by": "Ann", "text": "When does Sam sell honey at the market?"}
+    other = {"by": "Ann", "text": "Quarterly tax filing deadline."}
+
+    assert _read_by_a_tool(repo, other) is None
+    assert _read_by_a_tool(repo, {"self": True, "text": asks["text"]}) is None, "the agent's own words"
+    brought = _read_by_a_tool(repo, asks, other)
+    assert "Saturday market" in brought and "spark plugs" not in brought and "Hints" not in brought
+    assert _read_by_a_tool(repo, asks) is None, "it is in mind already"
+    assert "Saturday market" in _read_by_a_tool(repo, asks, session="s2")
+
+
+def test_recall_on_what_a_tool_brought_that_fails_says_so(repo, monkeypatch):
+    def broken(*a, **k):
+        raise recall.RecallFailed("no encoder")
+    monkeypatch.setattr(recall, "heard", broken)
+    assert _read_by_a_tool(repo, {"by": "Ann", "text": "When does Sam sell honey?"}).startswith("[MEMORY UNAVAILABLE")
+
+
 def test_words_a_tool_carries_without_saying_whose_are_never_recorded_silently(repo):
     nobodys = [{"type": "text", "text": "x", "_meta": {"said": [{"text": "The launch moved to Friday."}]}}]
     hook("PostToolUse", cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},
@@ -459,6 +513,23 @@ def test_a_memory_put_before_the_agent_is_nobody_saying_it_again(repo, tmp_path)
     t.write_text(json.dumps({"uuid": "u1", **_context_entry(shown["hookSpecificOutput"]["additionalContext"])}) + "\n")
     cc.ingest(str(t), str(repo), "s1")
     assert "Rent is" in t.read_text() and _said() == []
+
+
+@pytest.mark.parametrize("prompt, looked_for", [
+    (f"<task-notification>\n<event>New on your desk: {html.escape(MARKED, quote=False)}</event>\nAct on it.\n"
+     "</task-notification>", "Rent is < $900.\nNoted."),
+    (f"<system-reminder>\nNew on your desk: {MARKED}\n</system-reminder>", "Rent is < $900.\nNoted."),
+    (f"Reply to this: {MARKED}", "Reply to this:\nRent is < $900.\nNoted."),
+    ("<task-notification>\n<event>The build failed</event>\n</task-notification>",
+     "<task-notification>\nThe build failed\n</task-notification>"),
+    ("Is x < 3 &amp; y?", "Is x < 3 &amp; y?"),
+], ids=["a monitor's", "a hook's", "the user's, with someone else's words in it", "nobody's words", "nothing marked"])
+def test_recall_looks_for_what_was_said_and_not_what_a_program_wrote_around_it(repo, monkeypatch, prompt, looked_for):
+    # docs/interfaces/SAID.md
+    asked = []
+    monkeypatch.setattr(recall, "before_turn", lambda mind, moment, topics: asked.append(moment) or recall.Automatic([], {}, []))
+    hook("UserPromptSubmit", prompt=prompt, cwd=str(repo), session_id="s1")
+    assert asked == [looked_for]
 
 
 def test_mcp_server_speaks_the_protocol(repo, monkeypatch):

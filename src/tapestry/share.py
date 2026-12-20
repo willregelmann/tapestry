@@ -247,17 +247,29 @@ def from_place(mind: "Mind", place: str, carried: list[dict], *, session: str | 
     """Mount each knodule a place carries that the mind doesn't hold yet, under the place's topic,
     and each newer version of one it holds, where it is. Each of `carried` is a file the place
     carries, as the session's side read it: {"path", "knodule"}, or {"path", "error"} when it
-    couldn't. Returns what the session is told: what was mounted, what couldn't be, and what is
-    mounted under the place's topic that the place no longer carries."""
+    couldn't. One the place names rather than holds also has the "name" it is called there, and says
+    it is "behind", and why, when only the copy read last could be had. Returns what the session is
+    told: what was mounted, what couldn't be, where the mind holds a newer version than the place
+    carries, and what is mounted under the place's topic that the place no longer carries."""
     told, carries = [], set()
     for c in carried:
+        if c.get("name"):
+            carries.add(c["name"])
+        if c.get("behind"):
+            told.append(f"The knodule {c.get('path')} couldn't be looked up ({c['behind']}), so this place carries "
+                        "the copy read last.")
         try:
             if c.get("error"):
                 raise Invalid(c["error"])
             k = Knodule.parse(c.get("knodule"))
+            if c.get("name", k.name) != k.name:
+                raise Invalid(f"what is there is the knodule {k.name!r}")
             carries.add(k.name)
             mounted_now = {m["name"]: m["version"] for m in mounted(mind)}
             if k.name in mounted_now and k.version <= mounted_now[k.name]:
+                if k.version < mounted_now[k.name]:
+                    told.append(f"This place carries {k.name} v{k.version}, but v{mounted_now[k.name]} is mounted"
+                                " already, and stays.")
                 continue
             plan = mounting(mind, k, topic=None if k.name in mounted_now else f"{place}/{k.name}")
             mount(mind, k, plan, by="place", session=session, now=now)
@@ -273,6 +285,14 @@ def from_place(mind: "Mind", place: str, carried: list[dict], *, session: str | 
             told.append(f"{m['name']} v{m['version']} is mounted in {m['topic']}, but this place no longer carries"
                         " it. It stays until the user asks to remove it.")
     return told
+
+
+def opened_by_place(mind: "Mind", carried: list[dict]) -> list[str]:
+    """The topics the knodules a place carries are mounted in, wherever each is, which a session
+    there starts with open. One that couldn't be read this time is still carried."""
+    names = {c.get("name") or (c["knodule"].get("name") if isinstance(c.get("knodule"), dict) else None)
+             for c in carried}
+    return [m["topic"] for m in mounted(mind) if m["name"] in names]
 
 
 # -- removing -----------------------------------------------------------------------------

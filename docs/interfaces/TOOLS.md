@@ -57,7 +57,7 @@ Tools are grouped by what they're allowed to do. Exact inputs and outputs belong
 
 ## Invariants
 
-- The agent reaches its mind only through these tools and the recall that arrives each turn.
+- The agent reaches its mind only through these tools and the recall that arrives by itself.
 - It can reach only the mind its session is attached to, and only the general topic plus the topics it names or opens.
 - **The agent's use of a memory is never evidence.** Recalling, repeating or relying on a memory doesn't make it more believed.
 - **Whatever the user asks of their memory, the tools can do:** say what's remembered about something, say why it's believed, correct it, or forget it. A correction from the user supersedes the memory and is never argued with.

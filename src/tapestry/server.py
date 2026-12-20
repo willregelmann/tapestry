@@ -12,6 +12,7 @@ Every hook and every tool a session uses is a POST to /v1/<what> with an access 
     whoami         the key's name, mind and access
     session-start  what a session starts with                       {session, place, place_description}
     before-turn    recall for a prompt                              {session, place, prompt}
+    heard          recall for what a tool brought                   {session, place, words}
     turns          add turns to the session's episode               {session, place, turns: [{key, source, text, ts}]}
     end            end the episode, then start background work      {session, place}
     tool           one agent tool call                              {session, place, name, arguments}
@@ -380,6 +381,12 @@ def _before_turn(a: served.Attached, where: served.Where, body: dict) -> dict:
     return {"text": text or None, "highlights": highlights}
 
 
+def _heard(a: served.Attached, where: served.Where, body: dict) -> dict:
+    text, highlights = a.heard(where, [str(w) for w in body.get("words") or []])
+    trace.get_current_span().set_attribute("tapestry.highlights", highlights)
+    return {"text": text or None, "highlights": highlights}
+
+
 def _tool(a: served.Attached, where: served.Where, body: dict) -> dict:
     trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
     return {"text": a.tool(where, body.get("name") or "", body.get("arguments") or {})}
@@ -392,7 +399,7 @@ def _end(a: served.Attached, where: served.Where, body: dict) -> dict:
 
 # What a session may ask of its mind, by the name each request gives it.
 MOMENTS = {"session-start": lambda a, where, body: {"text": a.session_start(where)},
-           "before-turn": _before_turn,
+           "before-turn": _before_turn, "heard": _heard,
            "turns": lambda a, where, body: a.turns(where, list(body.get("turns") or [])),
            "end": _end, "tool": _tool}
 

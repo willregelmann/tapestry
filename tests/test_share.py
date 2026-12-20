@@ -280,7 +280,8 @@ def test_a_place_mounts_only_a_newer_version_and_never_an_older_one(publisher, m
     mind.topic("atlas", "The atlas project")
     assert share.from_place(mind, "atlas", [_carried(v2)])
     assert share.from_place(mind, "atlas", [_carried(v2)]) == []
-    assert share.from_place(mind, "atlas", [_carried(v1)]) == []
+    told = share.from_place(mind, "atlas", [_carried(v1)])
+    assert len(told) == 1 and "carries garden v1, but v2 is mounted" in told[0]
     assert share.mounted(mind)[0]["version"] == 2 and len(mind.memories(["atlas"])) == 2
 
 

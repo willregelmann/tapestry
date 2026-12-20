@@ -24,10 +24,11 @@ def test_automatic_recall_shows_highlights_and_hints_never_everything_it_found(m
     assert a.more == {"": 8 - recall.HIGHLIGHTS} and "5 more memories match in the general topic" in shown
 
 
-def test_before_a_turn_a_loose_match_is_never_a_highlight(mind):
+def test_a_loose_match_is_never_a_highlight_before_a_turn_or_during_one(mind):
     mind.remember("Sam keeps bees behind the shed and sells the honey in June.", source="user")
     a = recall.before_turn(mind, "when does Sam sell honey", [])
     assert a.highlights == [] and "behind the shed" not in render.automatic(a)
+    assert recall.heard(mind, ["when does Sam sell honey"], []).highlights == []
     assert recall.before_turn(mind, "quarterly tax filing deadline", []).highlights == []
 
 
