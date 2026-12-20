@@ -1,0 +1,716 @@
+{
+  "code-dry-run-flag": [
+    {
+      "id": "near-1",
+      "content": "siltctl's linter allows lines of up to 100 characters."
+    },
+    {
+      "id": "near-2",
+      "content": "siltctl prune prints each snapshot's name and size as it removes it."
+    },
+    {
+      "id": "near-3",
+      "content": "siltctl prune finishes by printing how many snapshots it removed and their total size."
+    },
+    {
+      "id": "near-4",
+      "content": "siltctl list takes -n to set how many snapshots it shows."
+    },
+    {
+      "id": "near-5",
+      "content": "siltctl names each snapshot after the date and time it was taken."
+    },
+    {
+      "id": "near-6",
+      "content": "The user edits code in Neovim."
+    },
+    {
+      "id": "near-7",
+      "content": "siltctl reads its settings from a TOML file in the user's home directory."
+    },
+    {
+      "id": "near-8",
+      "content": "The user writes siltctl's changelog by hand for each release."
+    }
+  ],
+  "code-invoice-cent": [
+    {
+      "id": "near-1",
+      "content": "invoiceTotal in the billing repo rounds each line to a whole cent before adding the lines up."
+    },
+    {
+      "id": "near-2",
+      "content": "In the billing database, invoice_lines has one row for each line on an invoice."
+    },
+    {
+      "id": "near-3",
+      "content": "The billing repo's customers in Switzerland are invoiced in Swiss francs."
+    },
+    {
+      "id": "near-4",
+      "content": "The billing repo's local services are started with docker compose."
+    },
+    {
+      "id": "near-5",
+      "content": "The billing repo's webhook sender was rewritten in June 2026."
+    },
+    {
+      "id": "near-6",
+      "content": "Invoices are emailed to customers as PDFs on the first of the month."
+    },
+    {
+      "id": "near-7",
+      "content": "The user reviews other people's pull requests first thing in the morning."
+    },
+    {
+      "id": "near-8",
+      "content": "The billing repo's CI runs on GitHub Actions."
+    }
+  ],
+  "companion-inez": [
+    {
+      "id": "near-1",
+      "content": "The user and Inez play cribbage when the user visits, and Inez usually wins."
+    },
+    {
+      "id": "near-2",
+      "content": "Inez has a blue armchair that she's had for years."
+    },
+    {
+      "id": "near-3",
+      "content": "The user and their sister Cora fell out in 2023 over a loan."
+    },
+    {
+      "id": "near-4",
+      "content": "Inez spent most of her working life on a farm."
+    },
+    {
+      "id": "near-5",
+      "content": "The user's mother played the piano at home when the user and Cora were children."
+    },
+    {
+      "id": "near-6",
+      "content": "The user works at a public library."
+    },
+    {
+      "id": "near-7",
+      "content": "The user is allergic to penicillin."
+    },
+    {
+      "id": "near-8",
+      "content": "The user is taking an evening class in Spanish."
+    }
+  ],
+  "companion-lisbon": [
+    {
+      "id": "near-1",
+      "content": "Sam doesn't eat meat or fish."
+    },
+    {
+      "id": "near-2",
+      "content": "The user's flight out to Lisbon was booked for the evening of Friday, September 25, 2026."
+    },
+    {
+      "id": "near-3",
+      "content": "The user takes their coffee without sugar."
+    },
+    {
+      "id": "near-4",
+      "content": "The user and Sam both enjoy live music."
+    },
+    {
+      "id": "near-5",
+      "content": "The user and Sam spent a week in Porto in 2023."
+    },
+    {
+      "id": "near-6",
+      "content": "The user has a cat named Biscuit, and a neighbour feeds it when they're away."
+    },
+    {
+      "id": "near-7",
+      "content": "The user works as a landscape architect."
+    },
+    {
+      "id": "near-8",
+      "content": "The user's brother is getting married in June 2027."
+    }
+  ],
+  "companion-marsh-bird": [
+    {
+      "id": "near-1",
+      "content": "The user has seen snipe at Marsh Lane many times."
+    },
+    {
+      "id": "near-2",
+      "content": "The user saw a garganey at Marsh Lane in the spring of 2022."
+    },
+    {
+      "id": "near-3",
+      "content": "The user has been birdwatching at Marsh Lane since 2017."
+    },
+    {
+      "id": "near-4",
+      "content": "The user takes a camera with them when they go birdwatching."
+    },
+    {
+      "id": "near-5",
+      "content": "The user keeps a year list as well as a life list, and starts it again every January."
+    },
+    {
+      "id": "near-6",
+      "content": "The user teaches maths at a secondary school."
+    },
+    {
+      "id": "near-7",
+      "content": "The user's daughter is in her second year at university."
+    },
+    {
+      "id": "near-8",
+      "content": "The user is rereading a series of detective novels."
+    }
+  ],
+  "companion-sore-knee": [
+    {
+      "id": "near-1",
+      "content": "The user ran the Harrow Vale half marathon in 2025 and finished in 2 hours 9 minutes."
+    },
+    {
+      "id": "near-2",
+      "content": "The user sometimes goes swimming in their lunch break."
+    },
+    {
+      "id": "near-3",
+      "content": "The user drinks their coffee black."
+    },
+    {
+      "id": "near-4",
+      "content": "Renske's clinic is a ten-minute walk from the user's office."
+    },
+    {
+      "id": "near-5",
+      "content": "The user's left knee first started hurting in the autumn of 2026."
+    },
+    {
+      "id": "near-6",
+      "content": "The user's sister has a birthday in early March."
+    },
+    {
+      "id": "near-7",
+      "content": "The user is allergic to shellfish."
+    },
+    {
+      "id": "near-8",
+      "content": "The user is learning to play the ukulele."
+    }
+  ],
+  "home-cold-bedroom": [
+    {
+      "id": "near-1",
+      "content": "The user's bedroom has two windows."
+    },
+    {
+      "id": "near-2",
+      "content": "The small back bedroom gets the sun in the morning."
+    },
+    {
+      "id": "near-3",
+      "content": "The user has a little electric heater for the office on cold days."
+    },
+    {
+      "id": "near-4",
+      "content": "The boiler is in a cupboard in the kitchen."
+    },
+    {
+      "id": "near-5",
+      "content": "The user has a work call at 11 on Thursdays."
+    },
+    {
+      "id": "near-6",
+      "content": "The car is due for new tires in the spring."
+    },
+    {
+      "id": "near-7",
+      "content": "The groceries are delivered on Saturday mornings."
+    },
+    {
+      "id": "near-8",
+      "content": "The smoke alarm batteries were changed in October 2026."
+    }
+  ],
+  "home-friday-table": [
+    {
+      "id": "near-1",
+      "content": "Ollie is nine and June is six."
+    },
+    {
+      "id": "near-2",
+      "content": "The bathroom heater comes on at 8:00 at weekends."
+    },
+    {
+      "id": "near-3",
+      "content": "The family went to Carmine's for Ollie's birthday in May 2026."
+    },
+    {
+      "id": "near-4",
+      "content": "Dana's dad worked as a carpenter before he retired."
+    },
+    {
+      "id": "near-5",
+      "content": "There is a speaker in the hallway as well as the one in the kitchen."
+    },
+    {
+      "id": "near-6",
+      "content": "Ollie has football practice on Saturday mornings."
+    },
+    {
+      "id": "near-7",
+      "content": "The washing machine was replaced in August 2026."
+    },
+    {
+      "id": "near-8",
+      "content": "Dana works at a veterinary clinic."
+    }
+  ],
+  "home-sunday-reset": [
+    {
+      "id": "near-1",
+      "content": "The coffee machine doesn't come on by itself at weekends."
+    },
+    {
+      "id": "near-2",
+      "content": "The hall radiator is normally off overnight."
+    },
+    {
+      "id": "near-3",
+      "content": "The user usually leaves for work at 7:45 on weekdays."
+    },
+    {
+      "id": "near-4",
+      "content": "Colm has lived next door since 2019."
+    },
+    {
+      "id": "near-5",
+      "content": "The garden waste bin is emptied once a month, on a Friday."
+    },
+    {
+      "id": "near-6",
+      "content": "The user's mother rings on Wednesday evenings."
+    },
+    {
+      "id": "near-7",
+      "content": "The wifi router is in the cupboard under the stairs."
+    },
+    {
+      "id": "near-8",
+      "content": "The car is due for its service in March 2027."
+    }
+  ],
+  "home-wet-lawn": [
+    {
+      "id": "near-1",
+      "content": "Each sprinkler run lasts 20 minutes."
+    },
+    {
+      "id": "near-2",
+      "content": "The user grows tomatoes in the greenhouse."
+    },
+    {
+      "id": "near-3",
+      "content": "The back door locks itself at 10 every night."
+    },
+    {
+      "id": "near-4",
+      "content": "Pip is a terrier, and the household got her as a puppy in 2024."
+    },
+    {
+      "id": "near-5",
+      "content": "The sprinklers cover the lawn but not the flower beds."
+    },
+    {
+      "id": "near-6",
+      "content": "Jules works from home on Fridays."
+    },
+    {
+      "id": "near-7",
+      "content": "The piano is tuned every September."
+    },
+    {
+      "id": "near-8",
+      "content": "The spare freezer is in the garage."
+    }
+  ],
+  "ops-full-disk": [
+    {
+      "id": "near-1",
+      "content": "reports-1 has a 200 GB disk."
+    },
+    {
+      "id": "near-2",
+      "content": "The PDF renderer on reports-1 writes its logs to /var/log/renderer."
+    },
+    {
+      "id": "near-3",
+      "content": "The disk alert on db-1 pages at 90%."
+    },
+    {
+      "id": "near-4",
+      "content": "reports-1 ran low on disk in March 2026 because of leftover temporary files."
+    },
+    {
+      "id": "near-5",
+      "content": "The PDF renderer on reports-1 was upgraded to version 3 in August 2026."
+    },
+    {
+      "id": "near-6",
+      "content": "The on-call rota changes over on Monday mornings."
+    },
+    {
+      "id": "near-7",
+      "content": "Production hosts can only be reached through the VPN."
+    },
+    {
+      "id": "near-8",
+      "content": "The team holds its incident reviews on Thursdays."
+    }
+  ],
+  "ops-short-export": [
+    {
+      "id": "near-1",
+      "content": "Marguerite asked for a currency column in the billing file in September 2026, and it was added that month."
+    },
+    {
+      "id": "near-2",
+      "content": "The nightly database backup starts at 01:00 UTC."
+    },
+    {
+      "id": "near-3",
+      "content": "The billing export fetches its data one page at a time."
+    },
+    {
+      "id": "near-4",
+      "content": "The billing export is built from customers' usage events."
+    },
+    {
+      "id": "near-5",
+      "content": "Finance uses the billing file to prepare customers' invoices."
+    },
+    {
+      "id": "near-6",
+      "content": "The user is on call every third week."
+    },
+    {
+      "id": "near-7",
+      "content": "The staging environment is rebuilt from scratch every Sunday."
+    },
+    {
+      "id": "near-8",
+      "content": "The team keeps its runbooks in the same repository as the infrastructure code."
+    }
+  ],
+  "other-chapter-nine": [
+    {
+      "id": "near-1",
+      "content": "In the user's novel, Ansel's father was a lighthouse keeper too."
+    },
+    {
+      "id": "near-2",
+      "content": "In the user's novel, Wren first appears in chapter 1."
+    },
+    {
+      "id": "near-3",
+      "content": "The user's earlier book, a collection of short stories, is about 50,000 words long."
+    },
+    {
+      "id": "near-4",
+      "content": "The user sent the opening chapters of their novel to an agency in April 2026."
+    },
+    {
+      "id": "near-5",
+      "content": "The lighthouse in the user's novel stands on a remote rock, far from the shore."
+    },
+    {
+      "id": "near-6",
+      "content": "The user does most of their writing before work in the morning."
+    },
+    {
+      "id": "near-7",
+      "content": "The user belongs to a writing group that meets once a month."
+    },
+    {
+      "id": "near-8",
+      "content": "The user has a whippet named Juno."
+    }
+  ],
+  "other-winter-concert": [
+    {
+      "id": "near-1",
+      "content": "The choir usually rehearses on Thursday evenings at St Bride's."
+    },
+    {
+      "id": "near-2",
+      "content": "The choir served mince pies in the interval of its 2025 winter concert."
+    },
+    {
+      "id": "near-3",
+      "content": "St Bride's has 80 chairs."
+    },
+    {
+      "id": "near-4",
+      "content": "Lev joined the choir in 2021."
+    },
+    {
+      "id": "near-5",
+      "content": "The choir wears black for its concerts."
+    },
+    {
+      "id": "near-6",
+      "content": "The user sings alto."
+    },
+    {
+      "id": "near-7",
+      "content": "The user cycles to work when it isn't raining."
+    },
+    {
+      "id": "near-8",
+      "content": "The choir's yearly membership fee is £60."
+    }
+  ],
+  "home-adds-not-replaces": [
+    {
+      "id": "near-1",
+      "content": "The peace lily in the living room was a present from the user's mother."
+    },
+    {
+      "id": "near-2",
+      "content": "The user has a spider plant in the kitchen, and waters it on Sundays."
+    },
+    {
+      "id": "near-3",
+      "content": "The family stayed on Maui on their trip to Hawaii in March 2026."
+    },
+    {
+      "id": "near-4",
+      "content": "The user's own passport is valid until 2031."
+    },
+    {
+      "id": "near-5",
+      "content": "The user's bedroom faces north."
+    },
+    {
+      "id": "near-6",
+      "content": "The user's kids take swimming lessons on Mondays."
+    },
+    {
+      "id": "near-7",
+      "content": "The living room TV was bought in 2024."
+    },
+    {
+      "id": "near-8",
+      "content": "The user is allergic to bee stings."
+    }
+  ],
+  "home-correction": [
+    {
+      "id": "near-1",
+      "content": "The cleaner comes on Tuesday mornings."
+    },
+    {
+      "id": "near-2",
+      "content": "The trash bins are kept beside the garage."
+    },
+    {
+      "id": "near-3",
+      "content": "The user forgot to put the trash out twice in August 2026."
+    },
+    {
+      "id": "near-4",
+      "content": "Yard waste is collected on the first Monday of the month from April to November."
+    },
+    {
+      "id": "near-5",
+      "content": "The user likes evening reminders to come at 8pm."
+    },
+    {
+      "id": "near-6",
+      "content": "The thermostat is in the upstairs hallway."
+    },
+    {
+      "id": "near-7",
+      "content": "The user's neighbor has a spare key to the house."
+    },
+    {
+      "id": "near-8",
+      "content": "The water heater was replaced in 2022."
+    }
+  ],
+  "home-long-guests": [
+    {
+      "id": "near-1",
+      "content": "The guest room is normally kept at 62°F overnight."
+    },
+    {
+      "id": "near-2",
+      "content": "The trash is collected on Mondays."
+    },
+    {
+      "id": "near-3",
+      "content": "The household's own wifi network is called Fernhouse."
+    },
+    {
+      "id": "near-4",
+      "content": "The user's sister came to stay for a weekend in June 2026."
+    },
+    {
+      "id": "near-5",
+      "content": "The dishwasher was installed in 2023."
+    },
+    {
+      "id": "near-6",
+      "content": "The user plays tennis on Tuesday evenings."
+    },
+    {
+      "id": "near-7",
+      "content": "The gutters were cleaned in October 2026."
+    },
+    {
+      "id": "near-8",
+      "content": "The user keeps the car in the garage over the winter."
+    }
+  ],
+  "personal-quiet-update": [
+    {
+      "id": "near-1",
+      "content": "The user's 10K personal best is 56:40."
+    },
+    {
+      "id": "near-2",
+      "content": "The user ran a charity 5K for the local food bank in May 2026."
+    },
+    {
+      "id": "near-3",
+      "content": "The townhouse on Elm is listed at $389,000."
+    },
+    {
+      "id": "near-4",
+      "content": "The user's contact at Wells Fargo is a loan officer named Priya."
+    },
+    {
+      "id": "near-5",
+      "content": "The user usually does their long run on Saturday mornings."
+    },
+    {
+      "id": "near-6",
+      "content": "The user is allergic to cats."
+    },
+    {
+      "id": "near-7",
+      "content": "The user works as a dental hygienist."
+    },
+    {
+      "id": "near-8",
+      "content": "The user's parents live in Tucson."
+    }
+  ],
+  "work-decision": [
+    {
+      "id": "near-1",
+      "content": "Atlas runs on Fly.io in the Chicago region."
+    },
+    {
+      "id": "near-2",
+      "content": "Changes to atlas's main branch need a review before they're merged."
+    },
+    {
+      "id": "near-3",
+      "content": "An atlas deploy failed in September 2026 because a database migration timed out."
+    },
+    {
+      "id": "near-4",
+      "content": "The user's other project, borealis, deploys from its main branch."
+    },
+    {
+      "id": "near-5",
+      "content": "Atlas is deployed by a GitHub Actions workflow."
+    },
+    {
+      "id": "near-6",
+      "content": "Atlas uses SQLAlchemy to talk to its database."
+    },
+    {
+      "id": "near-7",
+      "content": "The user prefers type hints on every public function."
+    },
+    {
+      "id": "near-8",
+      "content": "Atlas sends its error reports to Sentry."
+    }
+  ],
+  "work-long-rate-limit": [
+    {
+      "id": "near-1",
+      "content": "Ledgerly's auth_middleware looks up the API key before a request reaches the routers."
+    },
+    {
+      "id": "near-2",
+      "content": "Ledgerly's production has two Redis instances, one for sessions and one for the job queue."
+    },
+    {
+      "id": "near-3",
+      "content": "Ledgerly has three plans: free, team and enterprise."
+    },
+    {
+      "id": "near-4",
+      "content": "Ledgerly pins redis-py at 4.6.0."
+    },
+    {
+      "id": "near-5",
+      "content": "Ledgerly's billing worker and exporter both call its public API."
+    },
+    {
+      "id": "near-6",
+      "content": "Ledgerly's invoice numbers start again from 1 every January."
+    },
+    {
+      "id": "near-7",
+      "content": "Ledgerly's database migrations are written with Alembic."
+    },
+    {
+      "id": "near-8",
+      "content": "The user prefers f-strings to str.format in Python code."
+    }
+  ],
+  "work-others-messages": [
+    {
+      "id": "near-1",
+      "content": "The atlas customer demo starts at 2pm."
+    },
+    {
+      "id": "near-2",
+      "content": "Ann gave an atlas customer demo in September 2026."
+    },
+    {
+      "id": "near-3",
+      "content": "Ben looks after the atlas Linux builds."
+    },
+    {
+      "id": "near-4",
+      "content": "The atlas importer was finished in November 2026 and hasn't shipped yet."
+    },
+    {
+      "id": "near-5",
+      "content": "Marcus and the user have worked together on atlas since 2024."
+    },
+    {
+      "id": "near-6",
+      "content": "Atlas's interface is translated into German and French."
+    },
+    {
+      "id": "near-7",
+      "content": "Questions from atlas customers go to a shared support inbox."
+    },
+    {
+      "id": "near-8",
+      "content": "The user is based in Lisbon."
+    }
+  ]
+}

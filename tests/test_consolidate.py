@@ -418,6 +418,18 @@ def test_whoever_draws_reads_and_answers_with_names_and_each_claim_stays_with_wh
         "The demo is on Monday.": "user"}
 
 
+def test_every_memory_a_new_value_makes_out_of_date_is_superseded_not_merely_doubted(mind):
+    # docs/primitives/MEMORY.md: a correction is a new memory that supersedes the old one.
+    heroku, dynos, tests = (mind.remember(c, source="user", topics=["atlas"], at=1.0) for c in (
+        "Atlas deploys to Heroku.", "Atlas runs on two Heroku dynos.", "Atlas runs its tests with pytest."))
+    ep = ended(mind)
+    ep.add_recalled([heroku, dynos, tests], 100.5)
+    consolidate.consolidate(mind, Scripted({"facts": [fact("Atlas deploys to Fly.io.", replaces=[heroku, dynos])]}))
+    new = mind.superseded_by(heroku)
+    assert mind.content(new) == "Atlas deploys to Fly.io." and mind.superseded_by(dynos) == new and mind.current(tests)
+    assert {mind.evidence(m)[-1]["source"] for m in (heroku, dynos)} == {"inference"}
+
+
 def test_a_memory_says_he_or_she_only_of_someone_the_words_say_it_of(mind):
     # docs/primitives/MEMORY.md: a memory claims no more than the words say.
     def run(argv, message):

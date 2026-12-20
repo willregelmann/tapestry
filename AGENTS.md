@@ -10,7 +10,7 @@ The map is our best attempt so far, not settled truth. When a measurement, real 
 
 ## Prompts and Evals
 
-Prefer a structural fix to more words in a prompt. A model asked to judge or draw gets a short, plain instruction; a growing list of cases it must handle is a sign the structure is wrong. Where a yes or no judgment fits, measure Jev beside the Claude model.
+Prefer a structural fix to more words in a prompt. A model asked to judge or draw gets a short, plain instruction; a growing list of cases it must handle is a sign the structure is wrong.
 
 The evals in `bench/` are samples of the memory we want, not the target. Don't tune a prompt, a threshold or a fixture until an eval passes: a change has to make sense for memory in general, and a gain that only shows on the fixtures it was tuned on is overfitting. Results that rest on a few prompts or one run are said to be small.
 

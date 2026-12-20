@@ -1,0 +1,101 @@
+{
+ "home-correction": [
+  "2.user"
+ ],
+ "home-guest-visit": [
+  "1.agent"
+ ],
+ "home-long-guests": [
+  "19.user",
+  "20.agent"
+ ],
+ "ops-long-incident": [
+  "11.user"
+ ],
+ "personal-quiet-update": [
+  "1.user",
+  "2.user",
+  "2.agent"
+ ],
+ "work-long-rate-limit": [
+  "4.user"
+ ],
+ "work-others-messages": [
+  "2.someone:Wren",
+  "3.agent"
+ ],
+ "code-invoice-cent": [
+  "2.agent",
+  "3.agent",
+  "6.agent",
+  "8.agent"
+ ],
+ "companion-inez": [
+  "7.user",
+  "11.user"
+ ],
+ "companion-lisbon": [
+  "3.user",
+  "5.user",
+  "5.agent",
+  "10.user",
+  "11.user"
+ ],
+ "companion-marsh-bird": [
+  "5.user",
+  "6.agent",
+  "7.user",
+  "10.user",
+  "10.agent"
+ ],
+ "companion-sore-knee": [
+  "6.user",
+  "9.user",
+  "9.agent",
+  "11.user"
+ ],
+ "home-cold-bedroom": [
+  "2.user",
+  "3.user",
+  "9.user"
+ ],
+ "home-friday-table": [
+  "9.user"
+ ],
+ "home-sunday-reset": [
+  "1.user",
+  "6.agent"
+ ],
+ "home-wet-lawn": [
+  "3.user",
+  "3.agent",
+  "7.user",
+  "7.agent",
+  "11.user"
+ ],
+ "ops-full-disk": [
+  "2.agent",
+  "4.agent",
+  "8.user",
+  "8.agent",
+  "11.user"
+ ],
+ "ops-short-export": [
+  "2.agent",
+  "7.user",
+  "8.user"
+ ],
+ "other-chapter-nine": [
+  "1.user",
+  "5.user",
+  "5.agent",
+  "12.user"
+ ],
+ "other-winter-concert": [
+  "5.user",
+  "5.agent",
+  "8.user",
+  "10.user",
+  "11.user"
+ ]
+}

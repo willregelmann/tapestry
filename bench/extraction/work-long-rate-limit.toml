@@ -175,55 +175,65 @@ agent = "You're welcome."
 id = "limit"
 fact = "Ledgerly's public API is rate limited to 100 requests per minute per API key."
 topics = ["ledgerly"]
+from = ["4.user", "4.agent"]
 
 [[expect]]
 id = "keyed"
 fact = "Ledgerly's rate limit is keyed on the API key, not the IP address, because many customers share one office NAT."
 said_by = "user"
 topics = ["ledgerly"]
+from = ["4.user"]
 
 [[expect]]
 id = "bucket"
 fact = "Ledgerly's rate limiter is a token bucket kept in Redis."
 topics = ["ledgerly"]
+from = ["2.agent", "3.user", "6.agent"]
 
 [[expect]]
 id = "retry-after"
 fact = "Every 429 from Ledgerly's rate limiter carries a Retry-After header."
 topics = ["ledgerly"]
+from = ["10.user", "10.agent"]
 
 [[expect]]
 id = "svc"
 fact = "Ledgerly's internal service keys start with svc_ and are exempt from rate limiting."
 said_by = "user"
 topics = ["ledgerly"]
+from = ["11.user", "12.user", "12.agent"]
 
 [[expect]]
 id = "staging-redis"
 fact = "Ledgerly's staging has one Redis instance: sessions use database 0, the job queue database 1, and the rate limiter database 2."
 said_by = "agent"
 topics = ["ledgerly"]
+from = ["13.agent"]
 
 [[expect]]
 id = "flaky"
 fact = "test_invoice_export_large is flaky when Ledgerly's suite runs in parallel, and was before the rate limiting change."
 said_by = "agent"
 topics = ["ledgerly"]
+from = ["15.agent"]
 
 [[expect]]
 id = "small-prs"
 fact = "The user wants pull requests kept small, one concern per PR."
 said_by = "user"
+from = ["17.user"]
 
 [[expect]]
 id = "flag"
 fact = "Ledgerly's rate limiting is behind the RATE_LIMIT_ENABLED flag, off by default, to be turned on in production on November 3, 2026."
 topics = ["ledgerly"]
+from = ["18.agent", "19.user", "19.agent"]
 
 [[expect]]
 id = "docs"
 fact = "Ledgerly's rate limit documentation is not written yet; it is tracked as LED-482."
 topics = ["ledgerly"]
+from = ["20.agent", "21.user", "21.agent"]
 
 [[later]]
 prompt = "Our biggest customer says their nightly sync is getting 429s. What limit are they hitting?"

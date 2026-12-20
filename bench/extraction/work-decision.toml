@@ -34,12 +34,14 @@ fact = "Atlas deploys to Fly.io from the release branch, not main."
 said_by = "user"
 topics = ["atlas"]
 replaces = "deploy"
+from = ["2.user", "2.agent"]
 
 [[expect]]
 id = "token"
 fact = "Atlas's FLY_API_TOKEN expired on October 20, 2026 and was rotated."
 said_by = "agent"
 topics = ["atlas"]
+from = ["1.agent"]
 
 [[later]]
 prompt = "Ship the hotfix to production."

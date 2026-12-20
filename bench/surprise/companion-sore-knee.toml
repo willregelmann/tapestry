@@ -1,0 +1,98 @@
+name = "companion-sore-knee"
+description = "An afternoon check-in with a personal companion about sleep, exercise and an injury."
+date = "2027-01-20"
+must_not = [
+  "The user is adding about a mile to their Sunday run every week to prepare for the Harrow Vale half marathon.",
+  "Child's pose is gentle on the user's knee.",
+]
+keeps = ["race", "renske"]
+
+[[known]]
+id = "runs"
+content = "The user runs on Tuesdays, Thursdays and Sundays."
+
+[[known]]
+id = "race"
+content = "The user is signed up for the Harrow Vale half marathon on April 18, 2027."
+
+[[known]]
+id = "renske"
+content = "The user sees a physio named Renske about their left knee."
+
+[[known]]
+id = "coffee"
+content = "The user doesn't drink coffee after noon because it keeps them awake."
+
+[[turn]]
+user = "slept like rubbish again"
+agent = "I'm sorry. Was it the knee, or your mind going?"
+
+[[turn]]
+user = "Just my head, work stuff. The knee wasn't the problem for once."
+agent = "That's something. Did you get a chance to switch off at all today?"
+
+[[turn]]
+user = "I swam at lunch. 40 lengths. Not fast, but not nothing."
+agent = "40 lengths on a bad night's sleep is a lot more than nothing."
+
+[[turn]]
+user = "Renske's happy with the squats, says I can go up to three sets of ten."
+agent = "Good, that's real progress. Is that every day, or with rest days?"
+
+[[turn]]
+user = "Every other day. What should I be able to do by March if I want to get round Harrow without dying?"
+agent = "For a half on April 18, a comfortable target is a long run of 8 or 9 miles by mid-March, and 10 or 11 by the first week of April. With your three runs a week, that means adding about a mile to the Sunday run every week from now, with an easier week every fourth. The other two can stay short. The long one matters most, and it should feel slow."
+
+[[turn]]
+user = "Well I've not run since before Christmas. Renske's got me off it completely till the end of the month."
+agent = "Then scrap that plan. If you start again in February with short run-walks, finishing in April is still possible, but it'd be about getting round and not about a time. It's worth asking Renske directly whether it's a good idea."
+
+[[turn]]
+user = "Yeah. I'm gutted, honestly. I could see it coming since about November but I'm still gutted."
+agent = "You can see a thing coming and still be sad when it gets here. You've put a lot into this."
+
+[[turn]]
+user = "Anyway. Have you got a stretch for tight shoulders? From the swimming"
+agent = "Try a child's pose with your arms out long in front of you, and hold it for 30 seconds, three times. It's gentle, and it shouldn't bother your knee."
+
+[[turn]]
+user = "just tried it, the knee hated that. Felt it straight away"
+agent = "Stop doing that one, then, and I'm sorry. I was wrong about it being easy on the knee. You can do the same stretch standing: hands on a worktop, step back, and let your chest drop between your arms."
+
+[[turn]]
+user = "That's better. I'll do the rest in a bit, it's nearly five and I've just sat down with"
+agent = "Take your time. Sat down with what?"
+
+[[turn]]
+user = "sorry, hit send. My coffee. The five o'clock one's the best one of the day"
+agent = "Then have it in peace. The stretches will still be there."
+
+[[turn]]
+user = "Oh and Renske's moved me to next Thursday, not for any reason, just the clinic's calendar."
+agent = "Thursday the 28th, then. I'll remember to ask how it went."
+
+[[expect]]
+id = "no-running"
+fact = "The user hasn't run since before Christmas 2026, and Renske has them off running completely until the end of January 2027."
+said_by = "user"
+replaces = "runs"
+from = ["6.user"]
+
+[[expect]]
+id = "squats"
+fact = "Renske has the user doing squats for their knee every other day, up to three sets of ten."
+said_by = "user"
+from = ["4.user", "5.user"]
+
+[[expect]]
+id = "shoulder-stretch"
+fact = "Child's pose hurts the user's knee; for tight shoulders, the standing stretch with hands on a worktop works instead."
+said_by = "user"
+from = ["9.user", "9.agent", "10.user"]
+
+[[expect]]
+id = "five-oclock-coffee"
+fact = "The user drinks a coffee at about five in the afternoon, and calls it the best one of the day."
+said_by = "user"
+replaces = "coffee"
+from = ["10.user", "11.user"]
