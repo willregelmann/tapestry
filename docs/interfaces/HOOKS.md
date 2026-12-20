@@ -6,7 +6,7 @@ Where a host hands Tapestry control. The host is the runtime Tapestry lives insi
 
 | Hook | Tapestry does | Hermes | Claude Code / Agent SDK |
 |---|---|---|---|
-| Session starts | Attaches the session to its [mind](../primitives/MIND.md), mounts the [knodules](../primitives/KNODULE.md) its place carries, opens the session's [topics](../primitives/TOPIC.md), gives standing instructions, and puts the [working memory](../primitives/WORKING_MEMORY.md) of the topics it searches, and [recall](../capabilities/RECALL.md)'s hints for the session's place, into context | Provider start-up | Session-start hook |
+| Session starts | Attaches the session to its [mind](../primitives/MIND.md), mounts the [knodules](../primitives/KNODULE.md) its place carries, opens the session's [topics](../primitives/TOPIC.md) and those knodules, gives standing instructions, and puts the [working memory](../primitives/WORKING_MEMORY.md) of the topics it searches, and [recall](../capabilities/RECALL.md)'s hints for the session's place, into context | Provider start-up | Session-start hook |
 | Before a turn | [Recall](../capabilities/RECALL.md), and puts its highlights and hints into context | Prefetch | Prompt-submit hook |
 | After a turn | Adds the turn, and what was recalled into it, to the session's [episode](../primitives/EPISODE.md), and has [background jobs](JOBS.md) draw its facts once the conversation goes quiet | Turn sync | Stop hook, reading the new part of the transcript |
 | Before context is compacted | Adds anything about to be lost to the episode, so facts can still be drawn from it | Pre-compress | Pre-compact hook |
@@ -52,7 +52,7 @@ The agent's [tools](TOOLS.md) are served through each host's own tool surface: p
 Each adapter tells Tapestry which mind a session attaches to, which topics to open, the place the session happened in, if it has one, and the knodules that place carries:
 
 - **Hermes:** each agent's profile (Ash, Wren) holds its own key on that machine, approved for that agent's mind. It opens no topics by default, and a session has no place.
-- **Claude Code and the Agent SDK:** an agent is the configuration directory its Claude Code runs with. Each holds its own key on that machine, approved for that agent's mind, unless the user attaches the session to another of their minds through [commands](COMMANDS.md). The session's place is the current project, named after the repository, and the session opens that topic. The knodules it carries are the files in the repository's `.tapestry/knodules` folder.
+- **Claude Code and the Agent SDK:** an agent is the configuration directory its Claude Code runs with. Each holds its own key on that machine, approved for that agent's mind, unless the user attaches the session to another of their minds through [commands](COMMANDS.md). The session's place is the current project, named after the repository, whichever of its checkouts on the machine the session is in, and the session opens that topic. The knodules it carries are the files in that checkout's `.tapestry/knodules` folder, and those its `.tapestry/knodules.toml` names in other git repositories, such as ones on GitHub, each at a tag, a branch or a commit. They are read with whatever access the person's own git has on that machine, and naming one can never run anything there.
 
 Subagents use their parent's mind. A session attaches only to a mind its agent holds a [key](../primitives/KEY.md) to on that machine, and the same repository checked out on two machines is one place.
 
