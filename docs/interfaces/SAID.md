@@ -39,6 +39,7 @@ A tool that brings messages to the agent lists those it brought. A tool the agen
 
 - **Words marked as someone's are never the user's,** whatever name the mark gives.
 - Words a tool carries without saying, in this form, whose they are aren't recorded, and the agent is told so.
+- [Recall](../capabilities/RECALL.md) before a turn looks for what was said in the prompt, never for the marks or for what a program wrote around them. A program's prompt that holds nobody's words is looked for as it is.
 - An id never hides other words. The same id with another speaker or other words is another thing said.
 - A name is what the tool or the harness says it is. Tapestry takes their word for who spoke, as it takes a source's address for where a page was found.
 - Nothing else in a result, or in what a program wrote, is anyone's words. It never reaches an [episode](../primitives/EPISODE.md).

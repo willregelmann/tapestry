@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tapestry import cli, episode, jobs, mcp_server, render
+from tapestry import cli, episode, jobs, mcp_server, recall, render
 from tapestry.hosts import claude_code as cc
 from tapestry.mind import Mind
 from tests.test_mind import toy_encode
@@ -483,6 +483,23 @@ def test_a_memory_put_before_the_agent_is_nobody_saying_it_again(repo, tmp_path)
     t.write_text(json.dumps({"uuid": "u1", **_context_entry(shown["hookSpecificOutput"]["additionalContext"])}) + "\n")
     cc.ingest(str(t), str(repo), "s1")
     assert "Rent is" in t.read_text() and _said() == []
+
+
+@pytest.mark.parametrize("prompt, looked_for", [
+    (f"<task-notification>\n<event>New on your desk: {html.escape(MARKED, quote=False)}</event>\nAct on it.\n"
+     "</task-notification>", "Rent is < $900.\nNoted."),
+    (f"<system-reminder>\nNew on your desk: {MARKED}\n</system-reminder>", "Rent is < $900.\nNoted."),
+    (f"Reply to this: {MARKED}", "Reply to this:\nRent is < $900.\nNoted."),
+    ("<task-notification>\n<event>The build failed</event>\n</task-notification>",
+     "<task-notification>\nThe build failed\n</task-notification>"),
+    ("Is x < 3 &amp; y?", "Is x < 3 &amp; y?"),
+], ids=["a monitor's", "a hook's", "the user's, with someone else's words in it", "nobody's words", "nothing marked"])
+def test_recall_looks_for_what_was_said_and_not_what_a_program_wrote_around_it(repo, monkeypatch, prompt, looked_for):
+    # docs/interfaces/SAID.md
+    asked = []
+    monkeypatch.setattr(recall, "before_turn", lambda mind, moment, topics: asked.append(moment) or recall.Automatic([], {}, []))
+    hook("UserPromptSubmit", prompt=prompt, cwd=str(repo), session_id="s1")
+    assert asked == [looked_for]
 
 
 def test_mcp_server_speaks_the_protocol(repo, monkeypatch):

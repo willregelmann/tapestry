@@ -271,7 +271,11 @@ def on_session_start(inp: dict) -> dict:
 
 def on_prompt(inp: dict) -> dict | None:
     prompt = (inp.get("prompt") or "").strip()
-    if not prompt or prompt.startswith("/") or TRIVIAL.match(prompt):
+    if not prompt or prompt.startswith("/"):
+        return None
+    # The hook isn't told who sent the prompt, only given it.
+    prompt = said.heard(_printed(prompt), None if _HARNESS_TEXT.match(prompt) else "user")
+    if TRIVIAL.match(prompt):
         return None
     with closing(reached()) as mind:
         text = mind.before_turn(_where(inp), prompt).text
@@ -425,6 +429,12 @@ def _texts(content: Any) -> list[str]:
     return out
 
 
+def _printed(text: str) -> str:
+    """A prompt with what a monitor printed as it printed it: Claude Code escapes that before it puts it
+    in the notification."""
+    return _EVENT.sub(lambda m: html.unescape(m[1]), text)
+
+
 def _put_before(e: dict, key: str) -> list[dict]:
     """What an entry put before the agent, as the turns in it. The user role says nothing about who
     spoke: a program, another session and Claude Code itself prompt in it too. Only a prompt known
@@ -440,8 +450,7 @@ def _put_before(e: dict, key: str) -> list[dict]:
         # Claude Code wraps another session's message in instructions of its own.
         return said.marked(str(origin.get("body") or ""), said.someone(origin.get("name")), key=key)
     if put.get("promptSource") == "system" or origin.get("kind") == "task-notification":
-        # Claude Code escapes what a monitor printed before it puts it in the notification.
-        return said.marked(_EVENT.sub(lambda m: html.unescape(m[1]), "\n".join(texts)), None, key=key)
+        return said.marked(_printed("\n".join(texts)), None, key=key)
     if put.get("isMeta"):
         return []
     return said.marked("\n".join(t for t in texts if not _HARNESS_TEXT.match(t)),
