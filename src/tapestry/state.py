@@ -26,8 +26,9 @@ KEPT = 30 * 86400   # what one session left behind is of no use to another, so i
 
 
 class OpenTopics:
-    """The topics each session opened beyond its place, kept by session in `folder`
-    (docs/primitives/TOPIC.md: opened for one session, never another)."""
+    """The topics each session has open beyond its place, kept by session in `folder`
+    (docs/primitives/TOPIC.md: opened for one session, never another), and which of them its place
+    opened for it, so that one the session closed isn't opened again when it resumes."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
@@ -37,18 +38,30 @@ class OpenTopics:
 
     def get(self, session: str | None, place: str | None) -> list[str]:
         names = [place] if place else []
-        try:
-            extra = json.loads(self._file(session).read_text()) if session else []
-        except (OSError, ValueError):
-            extra = []
-        return names + [n for n in extra if n not in names]
+        return names + [n for n in self._kept(session)["open"] if n not in names]
+
+    def start(self, session: str | None, place: str | None, names: list[str]) -> None:
+        """Open what the session's place opens, each once in the session's life."""
+        given = self._kept(session)["given"]
+        if new := [n for n in names if n not in given]:
+            self._write(session, place, list(dict.fromkeys([*self.get(session, place), *new])), given + new)
 
     def save(self, session: str | None, place: str | None, names: list[str]) -> None:
+        self._write(session, place, names, self._kept(session)["given"])
+
+    def _kept(self, session: str | None) -> dict:
+        try:
+            kept = json.loads(self._file(session).read_text()) if session else []
+        except (OSError, ValueError):
+            kept = []
+        return kept if isinstance(kept, dict) else {"open": kept, "given": []}   # a list: kept before places opened any
+
+    def _write(self, session: str | None, place: str | None, names: list[str], given: list[str]) -> None:
         if not session:
             return
         f = self._file(session)
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(json.dumps([n for n in names if n != place]))
+        f.write_text(json.dumps({"open": [n for n in names if n != place], "given": given}))
         old = time.time() - KEPT
         for other in f.parent.iterdir():
             try:

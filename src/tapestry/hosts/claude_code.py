@@ -7,7 +7,7 @@ Hooks run as short-lived processes, so this module holds no state between calls.
 and what happens when it can't be reached, is `tapestry.reach`'s.
 
 Moments:
-    SessionStart      mounts the knodules the project carries, then standing
+    SessionStart      mounts and opens the knodules the project carries, then standing
                       guidance and recall for the session's place
     UserPromptSubmit  recall for the prompt, as additional context
     Stop / PreCompact / SessionEnd
@@ -39,13 +39,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Iterator
 
-from tapestry import draw, jobs, reach, remote, said, served, unrecorded
+from tapestry import draw, jobs, knodule_git, reach, remote, said, served, unrecorded
 from tapestry.mind import Mind
 from tapestry.reach import Here, There
 from tapestry.served import Attached, Where, unavailable
 from tapestry.state import State
 
-KNODULES = Path(".tapestry") / "knodules"   # where a project keeps the knodules it carries (docs/interfaces/HOOKS.md)
+# Where a project keeps the knodules it carries, and names those kept elsewhere (docs/interfaces/HOOKS.md).
+KNODULES = Path(".tapestry") / "knodules"
+NAMED_KNODULES = Path(".tapestry") / "knodules.toml"
 
 TRIVIAL = re.compile(
     r"^(yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|hi|hey|hello|"
@@ -208,7 +210,8 @@ def reached(*, in_background: bool = False) -> reach.Reach:
 
 
 def carried(cwd: str | None) -> list[dict]:
-    """The knodule files the project containing `cwd` carries, read here, as share.from_place takes them."""
+    """The knodules the project containing `cwd` carries, in files of its own or named in a repository
+    elsewhere, read here, as share.from_place takes them."""
     if not project_topic(cwd):
         return []
     root = _project_root(cwd)
@@ -218,7 +221,7 @@ def carried(cwd: str | None) -> list[dict]:
             files.append({"path": str(f.relative_to(root)), "knodule": json.loads(f.read_text())})
         except (OSError, ValueError) as e:
             files.append({"path": str(f.relative_to(root)), "error": f"it can't be read ({e})"})
-    return files
+    return files + knodule_git.carried(root / NAMED_KNODULES, home() / "knodules")
 
 
 def where(cwd: str | None, session: str | None) -> Where:

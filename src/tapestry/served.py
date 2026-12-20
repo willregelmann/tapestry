@@ -105,7 +105,7 @@ class Attached:
     def session_start(self, where: Where) -> str:
         """What a session starts with: notices, the guide, the topic directory, the working memory
         in view and recall's hints for the session's place. What can't be read is said in the text."""
-        notices = self._failures(where) + self._mount_from_place(where)
+        notices = self._failures(where) + self._mount_from_place(where) + self._open_from_place(where)
         try:
             notices.append(jobs.waiting_notice(self.mind, self._draws(), self._choose))
             text = self._start(where)
@@ -127,6 +127,15 @@ class Attached:
         except Exception as e:
             logger.exception("a place's knodules couldn't be mounted")
             return [f"The knodules this place carries couldn't be mounted ({type(e).__name__}: {e})."]
+
+    def _open_from_place(self, where: Where) -> list[str]:
+        """Open the knodules the session's place carries, which a session that only reads does too."""
+        try:
+            self.state.open_topics.start(where.session, where.place, share.opened_by_place(self.mind, list(where.carries)))
+            return []
+        except Exception as e:
+            logger.exception("a place's knodules couldn't be opened")
+            return [f"The knodules this place carries couldn't be opened ({type(e).__name__}: {e})."]
 
     def _start(self, where: Where) -> str:
         mind, place, opened = self.mind, where.place, self._opened(where)
