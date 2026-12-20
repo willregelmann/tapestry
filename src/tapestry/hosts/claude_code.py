@@ -373,10 +373,11 @@ def _carried(inp: dict) -> list[dict]:
         return []
 
 
-def on_tool_use(inp: dict) -> None:
-    """What was said through a tool, added to the episode after what the transcript holds so far
-    (docs/interfaces/HOOKS.md)."""
-    new = [*_written(inp), *_carried(inp)]
+def on_tool_use(inp: dict) -> dict | None:
+    """What was said through a tool, added to the episode after what the transcript holds so far, and
+    what others said in it recalled on (docs/interfaces/HOOKS.md)."""
+    carried = _carried(inp)
+    new = [*_written(inp), *carried]
     if not new:
         return None
     if not inp.get("session_id"):
@@ -385,7 +386,10 @@ def on_tool_use(inp: dict) -> None:
     now = time.time()
     with closing(reached()) as mind:
         _add(mind, _where(inp), inp.get("transcript_path"), *({**t, "ts": now} for t in new))
-    return None
+        # The agent's own words are in its context, and came from what it had in mind.
+        words = [t["text"] for t in carried if t["source"] != "agent" and not TRIVIAL.match(t["text"])]
+        text = mind.heard(_where(inp), words).text if words else ""
+    return _context("PostToolUse", text) if text else None
 
 
 HANDLERS = {

@@ -44,6 +44,7 @@ RRF_K = 60
 KEYWORD_WEIGHT = 0.5
 
 HIGHLIGHTS = 3
+HEARD = 5            # how many of the things a tool brought are looked for: the last ones
 # How many results recall looks through for further matches to hint at, and the least cosine
 # for one to be hinted at. Measured on the crowded LongMemEval mind: the answer's facts are
 # among the top ten at or above 0.35 for 29 of 30 questions, beside about five others.
@@ -183,8 +184,23 @@ class Automatic:
 def before_turn(mind: "Mind", moment: str, topics: list[str]) -> Automatic:
     """Highlights are clear matches only; a moment nothing clearly matches gets none."""
     hits = search(mind, moment, topics=topics, k=DEPTH)
-    clear = [h for h in hits if h.brought_by is None and h.match == "ok"]
-    return _automatic(mind, moment, topics, hits, clear[:HIGHLIGHTS])
+    return _automatic(mind, moment, topics, hits, _clear(hits)[:HIGHLIGHTS])
+
+
+def _clear(hits: list[Recalled]) -> list[Recalled]:
+    return [h for h in hits if h.brought_by is None and h.match == "ok"]
+
+
+def heard(mind: "Mind", words: list[str], topics: list[str], *, known: Iterable[int] = ()) -> Automatic:
+    """What someone said partway through a turn brings to mind: clear matches only, for each of them on
+    its own, leaving out those in mind already. No hints, which are for a moment with nothing under way."""
+    best: dict[int, Recalled] = {}
+    for moment in words[-HEARD:]:
+        for h in _clear(search(mind, moment, topics=topics, k=DEPTH)):
+            if h.id not in best or h.cosine > best[h.id].cosine:
+                best[h.id] = h
+    new = [h for h in best.values() if h.id not in set(known)]
+    return Automatic(sorted(new, key=lambda h: -h.cosine)[:HIGHLIGHTS])
 
 
 def session_start(mind: "Mind", place_query: str, topics: list[str]) -> Automatic:

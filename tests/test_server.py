@@ -215,6 +215,19 @@ def test_a_machine_recalls_what_another_machine_noted_in_the_same_mind(tmp_path,
                                               prompt="Atlas deploys to Fly.io?")
 
 
+def test_what_someone_says_through_a_tool_brings_to_mind_what_a_served_mind_holds(tmp_path, monkeypatch, srv, repo):
+    # docs/capabilities/RECALL.md, through a key that can write and one that only reads.
+    for name, read_only in (("laptop", False), ("kiosk", True)):
+        use = machine(tmp_path, monkeypatch, srv, name, read_only=read_only)
+        use()
+        if not read_only:
+            tool(repo, "s1", "tapestry_note", content="Atlas deploys to Fly.io.", source="user", topics=[])
+        brought = hook("PostToolUse", session_id=f"on-{name}", cwd=str(repo), tool_name="mcp__post__read",
+                       mcp_server={"name": "post"}, tool_use_id="t1", tool_response=[{"type": "text", "text": "x", "_meta": {
+                           "said": [{"by": "Ann", "text": "Atlas deploys to Fly.io?"}]}}])
+        assert brought.startswith("What was just said") and "Atlas deploys to Fly.io." in brought
+
+
 def test_every_turn_and_entry_names_the_key_it_came_through(tmp_path, monkeypatch, srv, repo):
     laptop, desktop = machine(tmp_path, monkeypatch, srv, "laptop"), machine(tmp_path, monkeypatch, srv, "desktop")
     laptop()

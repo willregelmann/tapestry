@@ -388,6 +388,36 @@ def test_words_a_tool_says_it_carries_are_recorded_as_whoever_said_them(repo, re
     assert _said() == [("someone:Ann", "The launch moved to Friday."), ("agent", "Noted, Ann.")]
 
 
+def _read_by_a_tool(repo, *entries, session="s1"):
+    out = hook("PostToolUse", cwd=str(repo), session_id=session, tool_name="mcp__post__read", mcp_server={"name": "post"},
+               tool_use_id="t1", tool_response=[{"type": "text", "text": "x", "_meta": {"said": list(entries)}}])
+    return out["hookSpecificOutput"]["additionalContext"] if out else None
+
+
+def test_what_someone_says_through_a_tool_brings_clear_matches_to_mind_once_and_otherwise_nothing(repo):
+    # docs/capabilities/RECALL.md
+    m = cc.open_mind(str(repo))
+    m.remember("Sam sells honey at the Saturday market.", source="user")
+    m.remember("The boat engine needs new spark plugs.", source="user")
+    m.close()
+    asks = {"by": "Ann", "text": "When does Sam sell honey at the market?"}
+    other = {"by": "Ann", "text": "Quarterly tax filing deadline."}
+
+    assert _read_by_a_tool(repo, other) is None
+    assert _read_by_a_tool(repo, {"self": True, "text": asks["text"]}) is None, "the agent's own words"
+    brought = _read_by_a_tool(repo, asks, other)
+    assert "Saturday market" in brought and "spark plugs" not in brought and "Hints" not in brought
+    assert _read_by_a_tool(repo, asks) is None, "it is in mind already"
+    assert "Saturday market" in _read_by_a_tool(repo, asks, session="s2")
+
+
+def test_recall_on_what_a_tool_brought_that_fails_says_so(repo, monkeypatch):
+    def broken(*a, **k):
+        raise recall.RecallFailed("no encoder")
+    monkeypatch.setattr(recall, "heard", broken)
+    assert _read_by_a_tool(repo, {"by": "Ann", "text": "When does Sam sell honey?"}).startswith("[MEMORY UNAVAILABLE")
+
+
 def test_words_a_tool_carries_without_saying_whose_are_never_recorded_silently(repo):
     nobodys = [{"type": "text", "text": "x", "_meta": {"said": [{"text": "The launch moved to Friday."}]}}]
     hook("PostToolUse", cwd=str(repo), session_id="s1", tool_name="mcp__post__read", mcp_server={"name": "post"},

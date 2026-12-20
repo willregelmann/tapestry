@@ -7,6 +7,7 @@ The judgment lies with the agent that receives the results, which weighs what ca
 ## Invariants
 
 - **Automatic recall shows highlights and hints, never everything it found.** Highlights are strictly few, each shown in full with its labels. A loose match is never a highlight, and a moment that nothing clearly matches gets none.
+- What someone says to the agent partway through a turn, through a tool, brings memories to mind as a prompt does: highlights only, never one the session has had already, and nothing at all when none clearly bears on it.
 - A hint says where more may be, never what it says, and following it with a lookup shows what it pointed at.
 - **A session never starts as a stranger by default.** Before its first turn, it is shown the topics it can search, the working memory in view, and hints at where memory holds something about its place, from the general topic and the topics the session opens, so the agent starts knowing where to look.
 - A session start shows no highlights. A memory first comes into a session because the conversation clearly bears on it, or because the agent looked for it.
