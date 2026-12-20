@@ -2,7 +2,8 @@
 
 An agent is the configuration directory its Claude Code runs with (docs/interfaces/HOOKS.md), and
 its mind, its sign-in and what is kept beside them follow from that directory. A session's place is
-the project it runs in, named after the repository's root folder, and the session opens that topic.
+the project it runs in, named after the repository's main checkout, whichever worktree the session is in,
+and the session opens that topic.
 Hooks run as short-lived processes, so this module holds no state between calls. Where the mind is,
 and what happens when it can't be reached, is `tapestry.reach`'s.
 
@@ -93,8 +94,8 @@ def ledger() -> unrecorded.Ledger:
 
 
 def project_topic(cwd: str | None) -> str | None:
-    """The topic for the project containing `cwd`: its git root's folder name,
-    lowercased to a valid topic name."""
+    """The topic for the project containing `cwd`: the folder name of its repository's main
+    checkout, lowercased to a valid topic name."""
     if not cwd:
         return None
     path = Path(cwd).resolve()
@@ -102,7 +103,7 @@ def project_topic(cwd: str | None) -> str | None:
         return None
     for p in (path, *path.parents):
         if (p / ".git").exists():
-            return _topic_name(p.name)
+            return _topic_name(_main_checkout(p).name.removesuffix(".git"))
         if p == Path.home():
             break
     return _topic_name(path.name)
@@ -119,6 +120,19 @@ def _project_root(cwd: str) -> Path:
         if (p / ".git").exists():
             return p
     return path
+
+
+def _main_checkout(root: Path) -> Path:
+    """The checkout that the one at `root` is a worktree of, or `root` itself. A worktree's `.git` is a
+    file naming its own folder in the repository, and `commondir` there leads to the repository
+    (https://git-scm.com/docs/gitrepository-layout). A submodule has no `commondir`: it is a
+    repository of its own. One whose worktrees have no main checkout is the repository's folder."""
+    try:
+        own = root / (root / ".git").read_text().removeprefix("gitdir:").strip()
+        shared = (own / (own / "commondir").read_text().strip()).resolve()
+    except (OSError, ValueError):
+        return root
+    return shared.parent if shared.name.startswith(".") else shared
 
 
 STATE_KEPT = 30 * 86400   # what one session left behind is of no use to another, so it is cleared out
@@ -163,7 +177,7 @@ def connect_in_background(url: str) -> None:
 
 def place_description(cwd: str | None) -> str | None:
     proj = project_topic(cwd)
-    return f"The {proj} project ({_project_root(cwd)})" if proj else None
+    return f"The {proj} project ({_main_checkout(_project_root(cwd))})" if proj else None
 
 
 def note_session(instance: str | None, session: str | None) -> None:

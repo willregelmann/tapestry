@@ -88,6 +88,30 @@ def test_project_topic_is_the_git_root(repo):
     assert cc.project_topic(str(repo / "src")) == "atlas"
 
 
+def test_every_worktree_of_a_repository_is_one_place(tmp_path):
+    # docs/interfaces/HOOKS.md: the place is named after the repository.
+    import subprocess
+    git = lambda at, *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=at,
+                                        check=True, capture_output=True)
+    main = tmp_path / "Atlas"
+    main.mkdir()
+    git(main, "init", "-q")
+    git(main, "commit", "-q", "--allow-empty", "-m", "start")
+    git(main, "worktree", "add", "-q", str(tmp_path / "medusa"))
+    git(tmp_path, "clone", "-q", "--bare", str(main), "birch.git")
+    git(tmp_path / "birch.git", "worktree", "add", "-q", str(tmp_path / "rockfish"), "-b", "other")
+    git(main, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(tmp_path / "birch.git"), "lib")
+    (tmp_path / "medusa" / "src").mkdir()
+    place = lambda p: cc.project_topic(str(tmp_path / p))
+    assert place("Atlas") == place("medusa") == place("medusa/src") == "atlas"
+    assert cc.place_description(str(tmp_path / "medusa")) == f"The atlas project ({main})"
+    assert place("rockfish") == "birch" and place("Atlas/lib") == "lib"
+    # What it carries is still what is checked out there.
+    (tmp_path / "medusa" / ".tapestry" / "knodules").mkdir(parents=True)
+    (tmp_path / "medusa" / ".tapestry" / "knodules" / "x.json").write_text("{}")
+    assert len(cc.carried(str(tmp_path / "medusa"))) == 1 and cc.carried(str(main)) == []
+
+
 def test_prompt_recalls_from_default_and_project_topics_only(repo, tmp_path):
     m = cc.open_mind(str(repo))
     m.remember("This project runs its tests with pytest.", source="user", topics=["atlas"])
