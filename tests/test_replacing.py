@@ -106,7 +106,7 @@ def separate(facts, *memories):
         asked.append((system, message, schema))
         out = {"memories": [dict(zip(("id", "still_true", "instead"), m)) for m in memories]} if system == r.SYSTEM else {"facts": facts}
         return json.dumps({"is_error": False, "structured_output": out, "total_cost_usd": 0.5})
-    return r.Separate(ClaudeCode(run=run), turns_per_fact=None), asked
+    return r.Separate(ClaudeCode(run=run)), asked
 
 
 def test_the_separate_drawer_asks_about_replacing_only_afterwards_and_only_of_what_is_new():
@@ -131,5 +131,5 @@ def test_the_occasions_drawer_asks_its_own_question_and_differs_in_nothing_else(
         asked.append(argv[argv.index("--system-prompt") + 1])
         return json.dumps({"is_error": False, "total_cost_usd": 0.5, "structured_output": {"memories": []} if len(asked) > 1 else {
             "facts": [{"content": "Pickup is on Thursdays.", "said_by": "user", "turns": [1], "topics": ["general"]}]}})
-    r.Occasions(ClaudeCode(run=run), turns_per_fact=None).draw(place=None, date="", topics=[], known=[(7, "Pickup is on Tuesdays.")], turns=[(1, "user", "Thursdays now")])
+    r.Occasions(ClaudeCode(run=run)).draw(place=None, date="", topics=[], known=[(7, "Pickup is on Tuesdays.")], turns=[(1, "user", "Thursdays now")])
     assert asked[1] == r.OCCASIONS

@@ -84,19 +84,15 @@ class SplitDrawer(drawing.Drawer):
 
     def _write(self, date: str, turns: list[tuple[int, str, str]]) -> list[dict]:
         """What only reading the conversation gives: each fact, its turns and who said it."""
-        budget = 1 + len(turns) // self.turns_per_fact if self.turns_per_fact else None
-        schema = SCHEMA if budget is None else {**SCHEMA, "properties": {"facts": {
-            **SCHEMA["properties"]["facts"], "maxItems": budget}}}
         message = "\n\n".join([
             f"The conversation took place on {date}." if date else "Each turn is marked with when it was said.",
-            "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns),
-            *([f"Write at most {budget} facts: the ones most worth knowing later. Fewer is fine."] if budget else [])])
-        facts = self.claude.ask(self.system, message, schema).get("facts")
+            "The conversation:\n" + "\n\n".join(f"[{i}] {who}: {text}" for i, who, text in turns)])
+        facts = self.claude.ask(self.system, message, SCHEMA).get("facts")
         self.model = f"{self.claude.model}+{judges.MODEL}"
         self.last = {k: self.claude.last[k] for k in ("cost_usd", "output_tokens")}
         if not isinstance(facts, list):
             raise RuntimeError("claude gave no list of facts")
-        return facts if budget is None else facts[:budget]
+        return facts
 
     def _decide(self, content: str, topics: list[dict], known: list[tuple[int, str]]) -> dict:
         """Where one fact is filed, how fast it goes stale, and what it repeats or replaces."""

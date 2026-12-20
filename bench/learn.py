@@ -62,9 +62,6 @@ class PageDrawer(drawing.Drawer):
 
     prompt = "learn_v1"
 
-    def __init__(self, claude: Claude) -> None:
-        super().__init__(claude, turns_per_fact=None)
-
     def draw_page(self, *, about: str, title: str, date: str, known: list[tuple[int, str]],
                   passages: list[tuple[int, str, str]]) -> list[dict]:
         return self.read(about=about, title=title, date=date, known=known,

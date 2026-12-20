@@ -87,7 +87,7 @@ PAIR_SCHEMA = json.dumps({"type": "object", "required": ["tells"], "properties":
 
 class Separate(drawing.Drawer):
     """Drawing that says nothing of replacing in its own prompt, and asks about it by itself afterwards."""
-    prompt, question = "draw_claude_v4", SYSTEM
+    prompt, question = f"{drawing.Drawer.prompt}+separate", SYSTEM
     _REPLACES = drawing.DRAW_SYSTEM[drawing.DRAW_SYSTEM.index("- replaces:"):drawing.DRAW_SYSTEM.index("- builds_on:")]
     system = drawing.DRAW_SYSTEM.replace(_REPLACES, "").replace("Give nothing else for it then.\n", """\
 Give nothing else for it then. A new \
@@ -124,7 +124,7 @@ conflict with or a change from the known memory.
 
 class Occasions(Separate):
     """The same, with the question also saying that one occasion doesn't undo another."""
-    prompt, question = "draw_claude_v4+occasions", OCCASIONS
+    prompt, question = f"{drawing.Drawer.prompt}+separate+occasions", OCCASIONS
 
 
 DRAWERS = {"one-call": drawing.Drawer, "separate": Separate, "occasions": Occasions}

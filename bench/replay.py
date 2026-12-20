@@ -1,6 +1,6 @@
 """Own-session replay: a copy of a real mind's conversations drawn under each candidate drawer.
 
-    python -m bench.replay [--mind DB] [-n CONVERSATIONS] [--arms haiku haiku/4 sonnet] --out DIR [--log]
+    python -m bench.replay [--mind DB] [-n CONVERSATIONS] [--arms haiku sonnet] --out DIR [--log]
 
 Held out (PLAN.md, Refinement): nothing is tuned on it, it only confirms what the fixtures
 suggest. The owner's mind is never written: each arm draws into its own copy, made with SQLite's
@@ -9,8 +9,7 @@ turns; whatever was already drawn from them is taken back in the copy first, so 
 them from the start. What was drawn goes to --out, outside the repository, for the owner to read;
 the log gets counts only, never content.
 
-Arms are a model, optionally with a budget of a fact per that many turns and an effort: `haiku`,
-`haiku/4`, `haiku/4@low`, `sonnet`.
+Arms are a model, optionally with an effort: `haiku`, `haiku@low`, `sonnet`.
 """
 
 from __future__ import annotations
@@ -34,9 +33,8 @@ SEED = 13
 
 
 def _arm(name: str) -> drawing.Drawer:
-    name, _, effort = name.partition("@")
-    model, _, per = name.partition("/")
-    return drawing.Drawer(ClaudeCode(model, **({"effort": effort} if effort else {})), turns_per_fact=int(per) if per else None)
+    model, _, effort = name.partition("@")
+    return drawing.Drawer(ClaudeCode(model, **({"effort": effort} if effort else {})))
 
 
 class Counted:
@@ -73,7 +71,7 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--mind", type=Path, default=None, help="the mind to copy; the Claude Code user's by default")
     ap.add_argument("-n", type=int, default=5, help="conversations to draw")
-    ap.add_argument("--arms", nargs="+", default=["haiku", "haiku/4", "sonnet"])
+    ap.add_argument("--arms", nargs="+", default=["haiku", "sonnet"])
     ap.add_argument("--out", type=Path, required=True, help="where the copies and what was drawn go; never the repo")
     ap.add_argument("--log", action="store_true", help="append counts, never content, to bench/results.jsonl")
     args = ap.parse_args(argv)
@@ -84,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     enc = embed.Encoder()
     result: dict = {"arms": {}}
     for arm in args.arms:
-        path = args.out / f"{arm.replace('/', '-').replace('@', '-')}.db"
+        path = args.out / f"{arm.replace('@', '-')}.db"
         _copy(args.mind, path)
         mind = Mind(path, encode=enc, model_tag=embed.MODEL_TAG)
         drawer, rows = Counted(_arm(arm)), []
@@ -104,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
                              "topics": sorted(e["note"] for e in ev if e["kind"] == "file"), "content": content})
         finally:
             mind.close()
-        (args.out / f"{arm.replace('/', '-').replace('@', '-')}.json").write_text(json.dumps(rows, indent=1))
+        (args.out / f"{arm.replace('@', '-')}.json").write_text(json.dumps(rows, indent=1))
         by = lambda who: sum(r["said_by"] == who for r in rows)
         result["arms"][arm] = {"conversations": len(chosen), "turns": turns, "facts": len(rows),
                                "per_turn": round(len(rows) / turns, 3) if turns else None,

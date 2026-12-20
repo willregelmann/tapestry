@@ -10,7 +10,7 @@ Deciding what an episode taught, and what each fact builds on, takes judgment, s
 
 - Consolidation only adds memories, evidence and associations, and adjusts association strengths. It never rewrites or deletes a memory, and never alters an episode. A correction it finds is proposed as a new memory that supersedes the old one, through the same checks as any other.
 - **A conversation that taught nothing adds nothing.** Questions, greetings, instructions and replies are not drawn into memories.
-- **What a conversation leaves is strictly limited by its length.** Drawing keeps its gist, as people do, never a record of it: when a conversation taught more than the limit allows, what is most worth knowing later is kept.
+- **What a conversation leaves is its gist, never a record of it.** Drawing keeps what will still be true and still matter later, as people do, and not how far some work had got that day. Nothing worth keeping is left out because the conversation was short or because it taught a lot.
 - **Whoever draws, the same checks.** What a subagent proposes for a reading is kept or refused by the same rules as what the background job draws, and a subagent writes nothing any other way. What it drew can be recalled as soon as it is kept.
 - Only readings are drawn in their session. A conversation is drawn an exchange at a time, once each exchange is over.
 - **A reading is drawn in full, not for its gist.** It was chosen to learn from, so it leaves everything it says that is worth knowing later about what it was read for, and a long source leaves as much for its length as a short one. What it says that is off that subject is not drawn.

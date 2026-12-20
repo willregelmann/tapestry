@@ -411,7 +411,7 @@ def test_whoever_draws_reads_and_answers_with_names_and_each_claim_stays_with_wh
             fact("The demo is on Monday.", said_by="user", turns=[3])]}})
     ended(mind, turns=(("someone:Ann", "The launch is on Friday."), ("someone:User", "Atlas moved to Helsinki."),
                        ("user", "The demo is on Monday.")))
-    consolidate.consolidate(mind, draw.Drawer(ClaudeCode(run=run), turns_per_fact=None))
+    consolidate.consolidate(mind, draw.Drawer(ClaudeCode(run=run)))
     assert "[1] Ann: The launch" in seen[0] and "someone:" not in seen[0]
     assert {mind.content(i): mind.evidence(i)[0]["source"] for i in (1, 2, 3)} == {
         "The launch is on Friday.": "someone:Ann", "Atlas moved to Helsinki.": "someone:User",
@@ -442,24 +442,20 @@ def test_a_memory_says_he_or_she_only_of_someone_the_words_say_it_of(mind):
         return json.dumps({"is_error": False, "structured_output": {"facts": facts}, "total_cost_usd": 0.5})
     ended(mind, turns=(("someone:Marcus", "I read the digest on my phone."),
                        ("someone:Marcus", "Lena starts on Monday. Her desk is upstairs.")))
-    d = draw.Drawer(ClaudeCode(run=run), turns_per_fact=None)
+    d = draw.Drawer(ClaudeCode(run=run))
     consolidate.consolidate(mind, d)
     assert [mind.content(i) for i in (1, 2)] == ["Marcus reads the digest on their phone.",
                                                  "Lena starts on Monday, and her desk is upstairs."]
     assert d.last["cost_usd"] == 1.0    # what drawing took is what all of it took
 
 
-def test_what_a_conversation_leaves_is_strictly_limited_by_its_length():
-    # A fact for every few turns read, and always room for one, whatever the model returns.
+def test_nothing_worth_keeping_is_left_out_for_the_length_of_a_conversation():
+    # docs/capabilities/CONSOLIDATE.md: one turn can teach nine things.
     def run(argv, message):
         return json.dumps({"is_error": False, "structured_output": {
             "facts": [fact(f"Fact {i}.") for i in range(9)]}})
-    d = draw.Drawer(ClaudeCode(run=run), turns_per_fact=4)
-    turns = [(i, "user", "something") for i in range(1, 9)]
-    assert len(d.draw(place=None, date="", topics=[], known=[], turns=turns)["facts"]) == 3
-    assert len(d.draw(place=None, date="", topics=[], known=[], turns=turns[:1])["facts"]) == 1
-    unlimited = draw.Drawer(ClaudeCode(run=run), turns_per_fact=None)
-    assert len(unlimited.draw(place=None, date="", topics=[], known=[], turns=turns)["facts"]) == 9
+    d = draw.Drawer(ClaudeCode(run=run))
+    assert len(d.draw(place=None, date="", topics=[], known=[], turns=[(1, "user", "something")])["facts"]) == 9
 
 
 def test_facts_from_different_turns_of_one_window_are_not_linked(mind):

@@ -44,14 +44,14 @@ Drawing facts from conversations happens in the background, with a model you cho
 In the plugin, installing or `/plugin configure tapestry@tapestry` asks which model (`claude`, `claude-api` or `none`); each choice says what is sent where. Outside the plugin:
 
 ```
-tapestry draw-with claude       # Haiku, through your Claude Code login
-tapestry draw-with claude-api   # Haiku, through the Claude API with ANTHROPIC_API_KEY, billed to that key
+tapestry draw-with claude       # Sonnet, through your Claude Code login
+tapestry draw-with claude-api   # Sonnet, through the Claude API with ANTHROPIC_API_KEY, billed to that key
 tapestry draw-with none         # nothing is sent; only what the agent notes is remembered
 ```
 
 Each command prints exactly what is sent where, and refuses a model that can't run on this machine. If the model you chose stops being able to run, the next session is told that background work is behind.
 
-A mind on a Tapestry server is drawn on the server, with Haiku through the Claude API whenever the server has `ANTHROPIC_API_KEY` set, for every mind on it. The page that approves a machine says whether it does.
+A mind on a Tapestry server is drawn on the server, with Sonnet through the Claude API whenever the server has `ANTHROPIC_API_KEY` set, for every mind on it. The page that approves a machine says whether it does.
 
 ### Learning a subject
 
