@@ -222,3 +222,11 @@ def test_the_api_drawer_is_chosen_only_with_a_key_to_use(home, monkeypatch):
         _chosen(home)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     assert isinstance(_chosen(home).claude, ClaudeApi)
+
+
+def test_a_memory_names_the_model_that_drew_it_not_one_claude_code_called_beside_it():
+    from tapestry.claude import ClaudeCode
+    claude = ClaudeCode("sonnet", run=lambda argv, message: json.dumps({"is_error": False, "structured_output": {"facts": []}, "modelUsage": {
+        "claude-haiku-5-5": {"costUSD": 0.0001}, "claude-sonnet-5-5": {"costUSD": 0.005}}}))
+    claude.ask("s", "m", {})
+    assert claude.model == "claude:claude-sonnet-5-5"

@@ -165,8 +165,11 @@ def _record(mind, ep, drawer, window, fact, known_ids, existing, described, born
     mid = mind.remember(content, source=by, topics=sorted(topics), at=at, episode=ep.id, key=key,
                         volatility=volatility, supersedes=old, superseded_by_judgment_of="inference",
                         associate=[*(m for m, ks in born if ks & set(keys)), *sorted(builds_on),
-                                   *([old] if old else [])],
+                                   *sorted(replaces)],
                         drawn_from=keys, reasoner=drawer.model)
+    for other in sorted(replaces):      # one new fact can make several old ones out of date
+        if mind.current(other):
+            mind.supersede(other, mid, source="inference", at=at, episode=ep.id)
     born.append((mid, set(keys)))
     return ("replaced" if old else "facts"), mid, builds_on
 
