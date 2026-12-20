@@ -90,6 +90,13 @@ def marked(text: str, source: str | None, *, key: str) -> list[dict]:
     return [_turn(who, words, given, f"{key}:{i}" if i else key) for i, (who, words, given) in enumerate(parts)]
 
 
+def heard(text: str, source: str | None) -> str:
+    """What was said in text put before the agent, for recall to look for: the words, without the marks
+    and, when `source` is None, without what a program wrote around them. Text that holds nobody's words
+    is all there is to go by, and comes back whole."""
+    return "\n".join(t["text"] for t in marked(text, source, key="")) or text
+
+
 def unmarked(text: str) -> str:
     """Text with any mark in it made plain, for what Tapestry itself puts before the agent: a memory
     shown again is nobody saying it again."""

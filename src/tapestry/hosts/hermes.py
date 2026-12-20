@@ -324,7 +324,7 @@ class TapestryProvider(_Base):
         self._last_count = 0
         if is_trivial_prompt(query) or self._mind is None:
             return ""
-        shown = self._mind.before_turn(self._where(session_id), query)
+        shown = self._mind.before_turn(self._where(session_id), said.heard(query, "user"))
         self._last_count = shown.highlights
         return fence_safe(shown.text)
 
