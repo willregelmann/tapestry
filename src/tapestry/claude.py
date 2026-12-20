@@ -58,8 +58,9 @@ class ClaudeCode:
         out = json.loads(self._run(argv, message))
         if out.get("is_error"):
             raise RuntimeError(f"claude reported an error: {str(out.get('result'))[:200]}")
-        used = list((out.get("modelUsage") or {}))
-        self.model = f"claude:{used[0]}" if used else self.model
+        # Claude Code can make a small call of its own to Haiku beside ours: ours is the one that cost most.
+        used = out.get("modelUsage") or {}
+        self.model = f"claude:{max(used, key=lambda m: used[m].get('costUSD') or 0)}" if used else self.model
         self.last = {"cost_usd": out.get("total_cost_usd"), "wall_s": time.monotonic() - t0,
                      "api_s": (out.get("duration_api_ms") or 0) / 1000, "model": self.model,
                      "output_tokens": (out.get("usage") or {}).get("output_tokens")}

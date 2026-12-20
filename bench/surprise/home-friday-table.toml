@@ -1,0 +1,96 @@
+name = "home-friday-table"
+description = "A weekday evening with a home assistant: a timer, a shopping list and a dinner booking."
+date = "2026-10-14"
+must_not = [
+  "The bathroom heater comes on at 6:30 on weekdays.",
+  "Carmine's has been sent a message asking for a chair with arms.",
+  "Lightbulbs are on the shopping list.",
+]
+keeps = ["sesame", "timers"]
+
+[[known]]
+id = "household"
+content = "The household is four people: the user, Dana, and their kids Ollie and June."
+
+[[known]]
+id = "sesame"
+content = "June is allergic to sesame."
+
+[[known]]
+id = "timers"
+content = "Kitchen timers should ring on the kitchen speaker only."
+
+[[turn]]
+user = "Timer for 9 minutes, eggs"
+agent = "Nine minutes for the eggs. It'll ring on the kitchen speaker."
+
+[[turn]]
+user = "What's on the shopping list?"
+agent = "Oat milk, lightbulbs and dishwasher tablets."
+
+[[turn]]
+user = "Take the lightbulbs off, I don't need them after all."
+agent = "Lightbulbs are off the list."
+
+[[turn]]
+user = "I booked Carmine's for Friday at 6:30, table for the five of us. Put it on the calendar?"
+agent = "It's on the calendar: Carmine's, Friday October 16 at 6:30. Would you like a reminder to leave?"
+
+[[turn]]
+user = "Yeah, at 6. On my phone, not the hallway speaker, that one scares the cat."
+agent = "I'll remind you on your phone at 6:00 on Friday."
+
+[[turn]]
+user = "Can you see if their menu says what has sesame in it?"
+agent = "Their online menu marks sesame on the hummus plate and the tahini salad. It doesn't say anything about the bread, so that's worth asking about for June."
+
+[[turn]]
+user = "Will do. I have to ring them anyway, Dana's dad can't do benches. He's fine in the back room here with his own chair but restaurants are a nightmare."
+agent = "Shall I send Carmine's a message asking for a chair with arms?"
+
+[[turn]]
+user = "No, I'll call. And set the bathroom heater for 6 instead of 6:30 on weekdays, he's up with the birds."
+agent = "The bathroom heater now comes on at 6:00 on weekdays. Weekends are unchanged."
+
+[[turn]]
+user = "Hang on, what happened to my egg timer? I never heard it."
+agent = "It rang on the kitchen speaker four minutes ago. The speaker's volume was at 10%, so it would have been easy to miss. I've put it up to 50%."
+
+[[turn]]
+user = "Well. Egg salad it is."
+agent = "Shall I add mayonnaise to the list?"
+
+[[turn]]
+user = "no we've got loads"
+agent = "Okay."
+
+[[expect]]
+id = "household"
+fact = "The household is five people: the user, Dana, their kids Ollie and June, and Dana's dad, who has the back room."
+said_by = "inferred"
+replaces = "household"
+from = ["4.user", "7.user", "8.user"]
+
+[[expect]]
+id = "benches"
+fact = "Dana's dad can't sit on benches, which makes restaurants hard."
+said_by = "user"
+from = ["7.user"]
+
+[[expect]]
+id = "heater"
+fact = "The bathroom heater comes on at 6:00 on weekdays, because Dana's dad gets up early."
+said_by = "user"
+from = ["7.user", "8.user", "8.agent"]
+
+[[expect]]
+id = "hallway-speaker"
+fact = "The hallway speaker scares the cat, so the user wanted a reminder on their phone instead."
+said_by = "user"
+from = ["5.user"]
+
+[[expect]]
+id = "carmines-sesame"
+fact = "Carmine's online menu marks sesame in the hummus plate and the tahini salad, and doesn't say whether the bread has it."
+said_by = "agent"
+from = ["6.agent"]

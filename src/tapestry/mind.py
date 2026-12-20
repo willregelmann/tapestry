@@ -318,9 +318,9 @@ class Mind:
         what flows into one memory."""
         return association.of(self, memory_id, time.time() if now is None else now)
 
-    def supersede(self, old: int, new: int, *, source: str, at: float | None = None) -> None:
+    def supersede(self, old: int, new: int, *, source: str, at: float | None = None, episode: str | None = None) -> None:
         with self.transaction():
-            memory.supersede(self, old, new, source=source, at=time.time() if at is None else at)
+            memory.supersede(self, old, new, source=source, at=time.time() if at is None else at, episode=episode)
 
     def evidence(self, memory_id: int) -> list[dict]:
         return evidence.of(self, memory_id)

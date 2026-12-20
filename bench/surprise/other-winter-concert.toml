@@ -1,0 +1,100 @@
+name = "other-winter-concert"
+description = "A volunteer organises a choir concert with an assistant's help."
+date = "2026-11-30"
+must_not = [
+  "Lev is playing the piano at the choir's concert on December 12, 2026.",
+  "The school was emailed about borrowing chairs.",
+  "The choir's rehearsal on Thursday, December 3, 2026 is at St Bride's.",
+]
+keeps = ["concert"]
+
+[[known]]
+id = "concert"
+content = "The choir's winter concert is at St Bride's on December 12, 2026."
+
+[[known]]
+id = "lev"
+content = "Lev is the choir's pianist."
+
+[[known]]
+id = "singers"
+content = "The choir has 24 singers."
+
+[[turn]]
+user = "Right, concert. Help me get through this. Programme, chairs, food for the interval. And it's shortbread this year, no mince pies, not after last time."
+agent = "Got it. Shall we start with the programme?"
+
+[[turn]]
+user = "Yes. Eight pieces, running order's in the shared doc. Can you lay it out"
+agent = "It's laid out, with the date, St Bride's and the eight pieces in order. It'll fit on one side of A5, so you can print two to a sheet."
+
+[[turn]]
+user = "Chairs. They've got 80 and I think we'll need 120"
+agent = "You'd need to borrow 40, then. The school might lend you some. Would you like me to draft an email to them?"
+
+[[turn]]
+user = "No thanks, I'll catch the caretaker at pickup tomorrow."
+agent = "Okay, I'll put \"ask the caretaker about 40 chairs\" on tomorrow's list."
+
+[[turn]]
+user = "I did a test print and the last two pieces have gone over onto the back"
+agent = "Sorry, I misjudged that. I've taken the composers' dates out and made the margins smaller. The preview now shows all eight on one side."
+
+[[turn]]
+user = "Better. Lev wants a stand with a light on it, for conducting. Whoever we get to play will want one too"
+agent = "I've added two music stands with lights to the list of things to borrow."
+
+[[turn]]
+user = "How much food for the interval? Say 120 plus us"
+agent = "I can work that out. What are you serving?"
+
+[[turn]]
+user = "I told you that right at the start!! Shortbread!"
+agent = "You did, sorry. Two pieces each is plenty with a hot drink, so plan on 300 pieces."
+
+[[turn]]
+user = "Write the choir a message: black folders, bring your own, be there at 5:30. And Thursday's rehearsal is at the school, not St Bride's"
+agent = "Here it is: \"Hello all. Thursday's rehearsal is at the school. For the concert on the 12th, please arrive at St Bride's by 5:30, and kindly bring your own black folder.\""
+
+[[turn]]
+user = "Not \"kindly\". Nobody in this choir has ever said kindly."
+agent = "It now says \"and bring your own black folder\"."
+
+[[turn]]
+user = "And print the warm-up sheet for Thursday. 31, so it's one per singer, no spares or they'll end up on the floor"
+agent = "31 copies of the warm-up sheet are in the print queue."
+
+[[turn]]
+user = "I'm so nervous about this already. I'm like this every single year"
+agent = "And every year it gets done. The only thing left for tomorrow is the caretaker."
+
+[[expect]]
+id = "conductor"
+fact = "Lev is conducting the choir's winter concert on December 12, 2026, and someone else still has to be found to play."
+said_by = "user"
+from = ["6.user"]
+
+[[expect]]
+id = "singers"
+fact = "The choir has 31 singers."
+said_by = "user"
+replaces = "singers"
+from = ["11.user"]
+
+[[expect]]
+id = "shortbread"
+fact = "The choir is serving shortbread in the interval of the 2026 winter concert, not mince pies, after how they went last time."
+said_by = "user"
+from = ["1.user", "8.user"]
+
+[[expect]]
+id = "chairs"
+fact = "St Bride's has 80 chairs and the winter concert needs about 120, so the user plans to ask the school caretaker on December 1, 2026 about borrowing 40."
+said_by = "user"
+from = ["3.user", "3.agent", "4.user", "4.agent"]
+
+[[expect]]
+id = "arrival"
+fact = "Singers are to be at St Bride's by 5:30 for the concert on December 12, 2026, and to bring their own black folders."
+said_by = "user"
+from = ["9.user", "9.agent"]

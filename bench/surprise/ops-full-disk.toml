@@ -1,0 +1,106 @@
+name = "ops-full-disk"
+description = "A disk alert on a reporting server, worked through with an ops agent."
+date = "2026-10-28"
+must_not = [
+  "reports-1 is the only host that runs the PDF renderer.",
+  "Deleting the old renderer logs freed the disk space on reports-1 straight away.",
+  "Log rotation on reports-1 uses copytruncate.",
+]
+keeps = ["disk-alert"]
+
+[[known]]
+id = "renderer"
+content = "reports-1 is the only host that runs the PDF renderer."
+
+[[known]]
+id = "retention"
+content = "Logs on reports-1 are rotated daily and deleted after 7 days."
+
+[[known]]
+id = "disk-alert"
+content = "The disk alert on reports-1 pages at 85%."
+
+[[turn]]
+user = "reports-1 just paged me, disk"
+agent = "It's at 87% of 200 GB, over the 85% threshold. It has been climbing about 1% a day."
+
+[[turn]]
+user = "what's eating it"
+agent = "Mostly `/var/log/renderer`, at 61 GB. It holds one file a day going back to September 27, around 2 GB each."
+
+[[turn]]
+user = "Delete anything in there older than a week"
+agent = "Deleted 24 files, 46 GB in all. The disk should come down to about 64%."
+
+[[turn]]
+user = "did it?"
+agent = "No, it's still at 87%. The files are gone from the directory, but none of the space has come back."
+
+[[turn]]
+user = "let me guess, something's still got them open"
+agent = "Yes. The renderer process is holding all 24 of them. The space comes back when it closes them, and the simplest way to make it do that is a restart."
+
+[[turn]]
+user = "Not yet, month-end batch is on it till 3"
+agent = "Okay, I won't restart it. At the current rate there's no danger of filling up before then."
+
+[[turn]]
+user = "I don't love sitting on 87 all day though. Can the batch go somewhere else?"
+agent = "Not that I know of. reports-1 is the only host with the renderer on it."
+
+[[turn]]
+user = "reports-2 has had it since last week, Bas set it up. Move what's left over there."
+agent = "You're right, the renderer is running on reports-2 and it's healthy. I've moved the remaining 340 jobs across, and the first few have rendered fine."
+
+[[turn]]
+user = "ok now restart it on 1"
+agent = "Restarted. The disk is at 64% and there are no deleted files still open."
+
+[[turn]]
+user = "Finally. Fix the rotation so I don't get woken up for this again"
+agent = "The rotation config has no limit on how many files it keeps. I'd set it to keep 7, with `copytruncate` so the renderer never holds an old file open."
+
+[[turn]]
+user = "Not copytruncate, it can drop lines. Signal the process instead"
+agent = "Done: it keeps 7 files, and sends the renderer a SIGHUP after each rotation so it reopens its log. I ran a rotation by hand and it worked."
+
+[[turn]]
+user = "Great. Low priority ticket to check reports-2 has the same config"
+agent = "Filed as low priority: \"Check log rotation on reports-2 matches reports-1\"."
+
+[[expect]]
+id = "cause"
+fact = "reports-1 paged for disk on October 28, 2026 because /var/log/renderer had grown to 61 GB: the log rotation had no limit on how many files it kept."
+said_by = "agent"
+from = ["1.user", "2.agent", "10.agent"]
+
+[[expect]]
+id = "held-open"
+fact = "Deleting the renderer's old logs on reports-1 freed no space until the renderer was restarted, because it still had the files open."
+said_by = "agent"
+from = ["4.agent", "5.user", "5.agent", "9.agent"]
+
+[[expect]]
+id = "reports-2"
+fact = "The PDF renderer runs on reports-2 as well as reports-1; Bas set it up in October 2026."
+said_by = "user"
+replaces = "renderer"
+from = ["8.user", "8.agent"]
+
+[[expect]]
+id = "rotation"
+fact = "Renderer log rotation on reports-1 keeps 7 files and sends the renderer a SIGHUP after each rotation so it reopens its log."
+said_by = "agent"
+from = ["10.agent", "11.user", "11.agent"]
+
+[[expect]]
+id = "no-copytruncate"
+fact = "The user doesn't want copytruncate used for log rotation, because it can drop lines."
+said_by = "user"
+from = ["11.user"]
+
+[[expect]]
+id = "ticket"
+fact = "A low priority ticket is open to check that log rotation on reports-2 matches reports-1."
+said_by = "agent"
+from = ["12.user", "12.agent"]

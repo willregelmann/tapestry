@@ -29,6 +29,7 @@ fact = "Trash is collected on Thursday mornings."
 said_by = "user"
 topics = ["house"]
 replaces = "trash"
+from = ["2.user"]
 
 [[later]]
 prompt = "Is tonight trash night?"

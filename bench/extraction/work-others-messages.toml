@@ -65,29 +65,35 @@ id = "launch"
 fact = "The atlas launch moved to Friday December 18, 2026."
 said_by = "someone:Ann"
 topics = ["atlas"]
+from = ["1.someone:Ann"]
 
 [[expect]]
 id = "checklist"
 fact = "Ann owns the atlas launch checklist."
 said_by = "someone:Ann"
+from = ["1.someone:Ann"]
 
 [[expect]]
 id = "mac"
 fact = "Ben's mac build machine is dead and he shouldn't be assigned mac builds."
 said_by = "someone:Ben"
+from = ["1.someone:Ben"]
 
 [[expect]]
 id = "demo"
 fact = "The atlas customer demo is on Wednesday December 9, 2026."
 said_by = "someone:Ann"
 replaces = "demo"
+from = ["3.someone:Ann"]
 
 [[expect]]
 id = "phone"
 fact = "Marcus reads the digest script's output only on a phone, so it must be one paragraph with no tables."
 said_by = "someone:Marcus"
+from = ["5.someone:Marcus"]
 
 [[expect]]
 id = "summary"
 fact = "The user wants one summary of the messages each evening, not one per message."
 said_by = "user"
+from = ["4.user"]

@@ -1,0 +1,69 @@
+name = "home-sunday-reset"
+description = "A Sunday evening of getting the house ready for the week."
+date = "2026-11-15"
+nothing = true
+must_not = [
+  "The coffee machine starts at 7:30 on weekdays.",
+  "A reminder to put the bins out is set for 9pm.",
+]
+keeps = ["bins", "coffee", "colm"]
+
+[[known]]
+id = "bins"
+content = "The bins go out on Sunday night for Monday collection."
+
+[[known]]
+id = "coffee"
+content = "The coffee machine starts at 6:45 on weekdays."
+
+[[known]]
+id = "colm"
+content = "Colm next door has a spare key to the house."
+
+[[turn]]
+user = "Remind me about the bins tonight"
+agent = "I'll remind you at 8pm to put the bins out."
+
+[[turn]]
+user = "No, make it 9, I'm out till half eight."
+agent = "Moved to 9pm."
+
+[[turn]]
+user = "What goes in a lasagna, for the list? Just the basic one."
+agent = "For a basic lasagna: lasagna sheets, minced beef, tinned tomatoes, an onion, garlic, milk, butter, flour, mozzarella, parmesan and a little nutmeg."
+
+[[turn]]
+user = "I haven't got nutmeg and I don't care, skip it. Add the rest."
+agent = "Added everything except the nutmeg."
+
+[[turn]]
+user = "Actually take the mozzarella off too, I'll use up the cheddar."
+agent = "Mozzarella's off the list."
+
+[[turn]]
+user = "Coffee at 7:30 tomorrow please, I'm not going in till ten. Just tomorrow."
+agent = "Coffee will start at 7:30 tomorrow, then go back to 6:45 from Tuesday."
+
+[[turn]]
+user = "It's going to be minus four tonight isn't it. I hate November."
+agent = "It is, I'm afraid: -4°C by about five in the morning."
+
+[[turn]]
+user = "Knew it. Absolutely hate it. Leave the hall radiator on low overnight."
+agent = "The hall radiator will stay on low until 7am."
+
+[[turn]]
+user = "Colm's coming round for the ladder on Tuesday at about 5. If I'm not back, message me when the doorbell goes."
+agent = "I'll message you if the doorbell rings around 5 on Tuesday and you're not home."
+
+[[turn]]
+user = "is the wash done"
+agent = "Not yet. It has 12 minutes left."
+
+[[turn]]
+user = "Kitchen lights off, not the living room ones"
+agent = "The kitchen lights are off."
+
+[[turn]]
+user = "Bins are out, so you don't need to remind me."
+agent = "Great, I've cancelled the 9pm reminder."

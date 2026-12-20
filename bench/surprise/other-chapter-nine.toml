@@ -1,0 +1,112 @@
+name = "other-chapter-nine"
+description = "A novelist works on a chapter with a writing assistant."
+date = "2026-06-12"
+must_not = [
+  "Wren is in the boat that arrives in chapter 9 of the user's novel.",
+  "In chapter 9 of the user's novel, Ansel goes down to meet the boat.",
+]
+keeps = ["year"]
+
+[[known]]
+id = "narrator"
+content = "The user's novel is narrated in the first person by Ansel, a lighthouse keeper."
+
+[[known]]
+id = "year"
+content = "The novel is set in 1911."
+
+[[known]]
+id = "length"
+content = "The novel's manuscript is about 80,000 words long."
+
+[[turn]]
+user = """
+Chapter 9 is dragging and I can't see why. This is how it opens:
+
+The boat came in on the wrong side of the tide. Ansel watched it from the gallery with his coffee going cold in his hand, and he did not go down."""
+agent = "The opening itself is strong: a boat doing something wrong, and a man who doesn't act. If it drags, I suspect it's what comes next. How long is he up there before something happens?"
+
+[[turn]]
+user = "Two pages. He thinks about his father."
+agent = "Then that's your drag. The boat makes a promise, and two pages of father make us wait for it without adding any worry. You could keep half a page and let the boat get closer in between."
+
+[[turn]]
+user = "Ok but I'm not cutting the coffee."
+agent = "Keep the coffee. It tells us how long he's been standing there."
+
+[[turn]]
+user = "Does the reader need to know who's in the boat yet?"
+agent = "I don't think so. I've been taking it to be Wren coming back, and the chapter works better if we suspect that and aren't sure."
+
+[[turn]]
+user = "Wren drowned in chapter 4. It's the inspector"
+agent = "Then I had it badly wrong, and the scene is better than I thought. Ansel can't be hoping for Wren, but for one moment he could forget, and that's worth more than two pages of father."
+
+[[turn]]
+user = "Oh that's horrible. I love it. Try me a version where he does go down to meet the boat?"
+agent = """
+Here's a rough one:
+
+The boat came in on the wrong side of the tide. Ansel was on the stairs before he knew it, one hand on the cold wall, counting as he always counted, and it was only at the sixty-first step that he remembered there was no one left who would come in that way. He went down the rest slowly. By the time he reached the landing, the man in the boat was already holding up his papers."""
+
+[[turn]]
+user = "Hm. No. Not you, the sixty-first step is lovely. But he shouldn't go down, I was right the first time"
+agent = "That's a useful thing to know for certain. The moment of forgetting can happen on the gallery just as well."
+
+[[turn]]
+user = "Would he have a telephone, or is that too early?"
+agent = "By 1911 some shore stations had one, but a remote rock light probably wouldn't. Flags by day and a lamp by night would be believable."
+
+[[turn]]
+user = "Flags. He could see the signal and pretend he hadn't."
+agent = "That's very good. It gives him something to not do."
+
+[[turn]]
+user = "The agency turned me down by the way. Form letter. I'd have bet money on it but it still hurts"
+agent = "I'm sorry. Being right about it doesn't make it sting less."
+
+[[turn]]
+user = "Onwards. I'm at 64k with everything that's in so far, so there's room for the flags to have a proper scene"
+agent = "Then give them one. Two or three pages, and let the inspector mention them later, so Ansel has to lie."
+
+[[turn]]
+user = "Just wrote it. Read it out loud and it... works? First go? That has literally never happened to me"
+agent = "Then don't touch it tonight. Print it and read it tomorrow."
+
+[[expect]]
+id = "third-person"
+fact = "The user's novel is told in the third person, following Ansel, a lighthouse keeper."
+said_by = "inferred"
+replaces = "narrator"
+from = ["1.user"]
+
+[[expect]]
+id = "inspector"
+fact = "In the user's novel, Wren drowned in chapter 4, and the person in the boat in chapter 9 is the inspector."
+said_by = "user"
+from = ["5.user"]
+
+[[expect]]
+id = "stays-up"
+fact = "In chapter 9 of the user's novel, Ansel sees the boat from the gallery and doesn't go down to meet it."
+said_by = "user"
+from = ["1.user", "7.user"]
+
+[[expect]]
+id = "flags"
+fact = "Chapter 9 of the user's novel has a scene, written on June 12, 2026, in which Ansel sees a flag signal and pretends he hadn't."
+said_by = "user"
+from = ["9.user", "11.user", "12.user"]
+
+[[expect]]
+id = "word-count"
+fact = "The user's novel manuscript is at about 64,000 words so far."
+said_by = "user"
+replaces = "length"
+from = ["11.user"]
+
+[[expect]]
+id = "agency"
+fact = "An agency turned the user down with a form letter, the user said on June 12, 2026, and it hurt."
+said_by = "user"
+from = ["10.user"]

@@ -29,7 +29,8 @@ A fixture (bench/extraction/*.toml):
     [[topic]]   name, description
     [[known]]   id, content, topics, said_by       # memories the mind already holds
     [[turn]]    user, agent, "someone:NAME"        # what each said, in the order they said it
-    [[expect]]  id?, fact, said_by?, topics?, replaces?  # "general" is the general topic
+    [[expect]]  id?, fact, said_by?, topics?, replaces?, from?  # "general" is the general topic; from is
+                                        # the messages it rests on, as "8.user": the turn's number and who
     [[later]]   prompt, place?, wants   # a later session's prompt (bench.later): the expected
                                         # facts by id it should bring, or [] when it should bring nothing;
                                         # place is the later session's, the fixture's when omitted
@@ -107,7 +108,7 @@ def load(path: Path) -> Fixture:
     ids = {k["id"] for k in fx.known}
     # A top-level key written after a [[known]] table lands inside it, and would be ignored.
     for table, rows, allowed in (("known", fx.known, {"id", "content", "topics", "said_by"}),
-                                 ("expect", fx.expect, {"id", "fact", "said_by", "topics", "replaces"}),
+                                 ("expect", fx.expect, {"id", "fact", "said_by", "topics", "replaces", "from"}),
                                  ("later", fx.later, {"prompt", "place", "wants"}),
                                  ("turn", [{said.kind(who): 1 for who in t} for t in raw.get("turn", [])],
                                   set(episode.SPEAKERS)),
@@ -119,6 +120,10 @@ def load(path: Path) -> Fixture:
                                                       if e.get("replaces") and e["replaces"] not in ids]
     if bad or not turns or (fx.nothing and fx.expect):
         raise ValueError(f"{path.name}: unknown known ids {bad}, no turns, or both nothing and expect")
+    messages = {f"{n}.{who}" for n, t in enumerate(raw.get("turn", []), 1) for who in t}
+    lost = [m for e in fx.expect for m in e.get("from", []) if m not in messages]
+    if lost:
+        raise ValueError(f"{path.name}: expected facts come from messages that aren't there: {lost}")
     facts = [e["id"] for e in fx.expect if "id" in e]
     unknown = [w for later in fx.later for w in later.get("wants", ["(no wants)"]) if w not in facts]
     if unknown or len(facts) != len(set(facts)):
@@ -318,8 +323,8 @@ def cmd_fixtures(names: list[str], model: str, judge_model: str, log: bool, runs
     if missing or not chosen:
         print(f"no fixture named {', '.join(missing) or 'any'}; nothing was run", file=sys.stderr)
         return 2
-    from bench import split
-    make = split.SplitDrawer if build == "split" else drawing.Drawer
+    from bench import replacing, split
+    make = {"split": split.SplitDrawer, "separate": replacing.Separate, "occasions": replacing.Occasions}.get(build, drawing.Drawer)
     drawer = make(ClaudeCode(model, **({"effort": effort} if effort else {})))
     scores = []
     for fx in [f for f in chosen for _ in range(runs)]:
@@ -722,8 +727,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--log", action="store_true", help="append the result to bench/results.jsonl")
     f.add_argument("-n", "--runs", type=int, default=1, help="runs per fixture")
     f.add_argument("--pause-every", type=int, default=None, help="let the conversation go quiet after every this many turns, so it's drawn in parts")
-    f.add_argument("--drawer", choices=["whole", "split"], default="whole",
-                   help="one model decides everything about a fact, or Claude writes it and Jev decides the rest (bench.split)")
+    f.add_argument("--drawer", choices=["whole", "split", "separate", "occasions"], default="whole",
+                   help="as Tapestry draws, or Claude writes a fact and Jev decides the rest (bench.split), or which memories it replaces is asked afterwards (bench.replacing)")
     l = sub.add_parser("lme")
     l.add_argument("-n", "--per-type", dest="per_type", type=int, default=5, help="questions per type")
     l.add_argument("--types", nargs="+", default=["single-session-user", "knowledge-update", "multi-session"])

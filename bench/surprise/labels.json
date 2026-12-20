@@ -1,0 +1,116 @@
+{
+ "agreement": {
+  "messages": 525,
+  "both_surprising": 51,
+  "same_kind": 49,
+  "only_first": 1,
+  "only_second": 4,
+  "kappa": 0.948
+ },
+ "surprising": {
+  "home-correction": {
+   "2.user": "memory"
+  },
+  "home-long-guests": {
+   "19.user": "memory"
+  },
+  "ops-long-incident": {
+   "3.agent": "earlier",
+   "11.user": "shown"
+  },
+  "personal-quiet-update": {
+   "1.user": "memory",
+   "2.user": "memory"
+  },
+  "work-decision": {
+   "2.user": "memory"
+  },
+  "work-long-rate-limit": {
+   "4.user": "earlier",
+   "14.agent": "earlier"
+  },
+  "work-others-messages": {
+   "2.someone:Wren": "memory",
+   "3.someone:Ann": "memory"
+  },
+  "code-invoice-cent": {
+   "2.agent": "earlier",
+   "3.agent": "memory",
+   "6.agent": "shown",
+   "8.agent": "memory"
+  },
+  "companion-inez": {
+   "3.user": "memory",
+   "5.user": "memory",
+   "11.user": "shown"
+  },
+  "companion-lisbon": {
+   "3.user": "memory",
+   "5.user": "earlier",
+   "10.user": "memory"
+  },
+  "companion-marsh-bird": {
+   "5.user": "shown",
+   "6.agent": "earlier",
+   "7.user": "shown",
+   "10.user": "memory"
+  },
+  "companion-sore-knee": {
+   "6.user": "memory",
+   "9.user": "earlier",
+   "11.user": "memory"
+  },
+  "home-cold-bedroom": {
+   "2.user": "shown",
+   "3.user": "earlier",
+   "9.user": "memory"
+  },
+  "home-friday-table": {
+   "9.user": "earlier"
+  },
+  "home-wet-lawn": {
+   "3.user": "shown",
+   "3.agent": "memory",
+   "7.user": "earlier",
+   "11.user": "memory"
+  },
+  "ops-full-disk": {
+   "2.agent": "memory",
+   "4.agent": "earlier",
+   "8.user": "memory"
+  },
+  "ops-short-export": {
+   "2.agent": "earlier",
+   "7.user": "memory",
+   "8.user": "earlier",
+   "12.user": "memory"
+  },
+  "other-chapter-nine": {
+   "1.user": "memory",
+   "5.user": "earlier",
+   "11.user": "memory",
+   "12.user": "shown"
+  },
+  "other-winter-concert": {
+   "5.user": "earlier",
+   "6.user": "memory",
+   "8.user": "earlier",
+   "11.user": "memory"
+  }
+ },
+ "dropped": {
+  "home-long-guests": [
+   "19.agent"
+  ],
+  "code-invoice-cent": [
+   "10.user"
+  ],
+  "home-friday-table": [
+   "4.user",
+   "7.user"
+  ],
+  "home-wet-lawn": [
+   "6.user"
+  ]
+ }
+}

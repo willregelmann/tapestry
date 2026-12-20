@@ -1,0 +1,106 @@
+name = "home-wet-lawn"
+description = "A hot Saturday with a home assistant, mostly about the garden."
+date = "2026-08-08"
+must_not = [
+  "The greenhouse temperature sensor reads too high because it sits in direct sun.",
+  "The bedroom lamp goes off at 10:30.",
+]
+keeps = ["greenhouse"]
+
+[[known]]
+id = "sprinklers"
+content = "The sprinklers run on Mondays and Thursdays at 6 in the morning."
+
+[[known]]
+id = "pip"
+content = "Pip the dog sleeps in the utility room at night."
+
+[[known]]
+id = "greenhouse"
+content = "The greenhouse is watered by hand, not by the sprinklers."
+
+[[turn]]
+user = "morning. any rain today?"
+agent = "None today, and none forecast before Wednesday. It'll reach 84°F this afternoon."
+
+[[turn]]
+user = "Of course not. Open the back blinds."
+agent = "The back blinds are open."
+
+[[turn]]
+user = "Why is the lawn soaking wet?? I just walked out there in my socks"
+agent = "The sprinklers ran for 20 minutes at 6 this morning. The controller is set for Mondays, Thursdays and Saturdays."
+
+[[turn]]
+user = "Jules must have added that when it was so hot last week. Leave it, the grass looks better for it."
+agent = "I'll leave it as it is. The next run is Monday at 6."
+
+[[turn]]
+user = "Put tomato feed on the list. Not the giant tub, the small bottle."
+agent = "Added: tomato feed, small bottle."
+
+[[turn]]
+user = "Greenhouse says 101. Can that be right?"
+agent = "I doubt it. The roof vent is reporting open, so it should be nearer 90 in there. The sensor is probably sitting in direct sun."
+
+[[turn]]
+user = "Just been in. It's boiling, and the vent's shut, the arm's come right off it. Nothing wrong with the sensor."
+agent = "Then the vent motor is only telling me where the motor is, not the flap. I'd prop it open by hand for now."
+
+[[turn]]
+user = "Done, with a broom. Remind me Monday to buy a bracket."
+agent = "I'll remind you on Monday morning to buy a bracket for the greenhouse vent."
+
+[[turn]]
+user = "Lock the greenhouse at 8 every night as well, Pip's been digging up the lettuces, the little monster."
+agent = "The greenhouse door will lock at 8pm every night."
+
+[[turn]]
+user = "Bedroom lamp off at 10:30. No, 11."
+agent = "The bedroom lamp will go off at 11."
+
+[[turn]]
+user = "And can the landing light stay off after that? It shines right on Pip's bed and then she's up and down all night and so are we."
+agent = "I'll keep the landing light off from 11pm to 6am."
+
+[[turn]]
+user = "You're a star"
+agent = "Enjoy the garden. Maybe with shoes."
+
+[[expect]]
+id = "sprinklers"
+fact = "The sprinklers run on Mondays, Thursdays and Saturdays at 6 in the morning."
+said_by = "agent"
+replaces = "sprinklers"
+from = ["3.agent", "4.user", "4.agent"]
+
+[[expect]]
+id = "vent"
+fact = "The arm has come off the greenhouse's roof vent; it is propped open with a broom until the user buys a bracket."
+said_by = "user"
+from = ["7.user", "8.user"]
+
+[[expect]]
+id = "vent-reading"
+fact = "The greenhouse vent reports where its motor is, not the flap, so it can read open when the vent is shut."
+said_by = "agent"
+from = ["6.agent", "7.user", "7.agent"]
+
+[[expect]]
+id = "greenhouse-lock"
+fact = "The greenhouse door locks at 8pm every night, because Pip digs up the lettuces."
+said_by = "user"
+from = ["9.user", "9.agent"]
+
+[[expect]]
+id = "pip-bed"
+fact = "Pip the dog sleeps by the landing at night, where the landing light shines on Pip's bed."
+said_by = "inferred"
+replaces = "pip"
+from = ["11.user"]
+
+[[expect]]
+id = "landing-light"
+fact = "The landing light stays off from 11pm to 6am, because it keeps Pip awake."
+said_by = "user"
+from = ["11.user", "11.agent"]
