@@ -5,9 +5,9 @@
     python -m bench.encoders cost NAME [--threads N] [--log]  # size, memory and time, on an idle machine
     python -m bench.encoders with NAME later|run [ARGS...]    # that benchmark, run with the model in use
 
-Each candidate is a tapestry.embed.Model, its pooling, prefixes and longest input taken from its model
-card. Files go to DIR/NAME, outside the repository, and are only ever read as weights and a vocabulary.
-Every command that runs a model runs one in its process, put in use before anything reads its cut-offs.
+Each candidate is a tapestry.embed.Model, its pooling, prefixes and longest input (up to CHUNK) taken
+from its model card. Files go to DIR/NAME, outside the repository, and are only ever read as weights
+and a vocabulary. `with` puts its model in use before anything reads the cut-offs, for that process.
 
 **How cut-offs are set.** Two models' cosines aren't on one scale, so a cut-off can't be carried over.
 What can be is how strict it is: the share of pairs with nothing to do with each other that clear it.
@@ -45,6 +45,9 @@ _HF = "https://huggingface.co/"
 _LEAF = _HF + "MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/"
 _HS = _HF + "hindsight-ai/hs-embed-1/resolve/241c31fa81801ed1fedc5370a008b89d8ccba025/"
 _GEMMA = _HF + "onnx-community/embeddinggemma-2-ONNX/resolve/daa72c51243991dfcaf9f9137d2c573d8f7790c0/"
+# The longest input of any candidate, whose card may allow more. Two of these take 8,192 tokens, but one
+# text that long held 10 GB while it was encoded, and what's before a prompt can be a pasted log.
+CHUNK = 512
 UNSET = Cuts(*[float("nan")] * 6)
 
 CANDIDATES: dict[str, Model] = {
@@ -68,7 +71,7 @@ CANDIDATES: dict[str, Model] = {
                               "ad880bb19889113774d139ca02c20d4eeda936ebefb3e0d647492b20968ce432"),
                "tokenizer.json": (_HS + "tokenizer.json",
                                   "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a")},
-        dim=384, chunk=8192, cuts=Cuts(withhold=0.278, hint=0.433, ok=0.509, resembles=0.609, related=0.796, same=0.926)),
+        dim=384, chunk=CHUNK, cuts=Cuts(withhold=0.278, hint=0.433, ok=0.509, resembles=0.609, related=0.796, same=0.926)),
     # Google, 2026-09, Apache 2.0. The text part alone, 270M parameters: the most a small machine could carry.
     # At 4 bits: the int8 export takes five times as long for a moment on an x86 machine without VNNI.
     "gemma2": Model(
@@ -79,7 +82,7 @@ CANDIDATES: dict[str, Model] = {
                                       "c3975f2d1ab7a1878ae31a7d7a9b7804a827aff3800b60dfceafce21cac3df49"),
                "tokenizer.json": (_GEMMA + "tokenizer.json",
                                   "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4")},
-        dim=768, chunk=8192, output="sentence_embedding",
+        dim=768, chunk=CHUNK, output="sentence_embedding",
         query="task: search result | query: ", passage="title: none | text: ", cuts=Cuts(withhold=0.619, hint=0.688, ok=0.723, resembles=0.801, related=0.893, same=0.954)),
 }
 
