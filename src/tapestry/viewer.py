@@ -283,7 +283,14 @@ class LazyEncoder:
     def __init__(self, load: Callable[[], Callable]) -> None:
         self._load, self._encode = load, None
 
-    def __call__(self, texts):
+    def _loaded(self) -> Callable:
         if self._encode is None:
             self._encode = self._load()
-        return self._encode(texts)
+        return self._encode
+
+    def __call__(self, texts):
+        return self._loaded()(texts)
+
+    def query(self, texts):
+        encode = self._loaded()
+        return getattr(encode, "query", encode)(texts)

@@ -14,16 +14,17 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from tapestry import belief, working
+from tapestry import belief, embed, working
 from tapestry.memory import CURRENT
+from tapestry.recall import vectors
 from tapestry.topic import GENERAL, within
 
 if TYPE_CHECKING:
     from tapestry.mind import Mind
 
-SAME = 0.9        # this close in meaning, two memories very likely say one thing
-RELATED = 0.75    # this close, they are about the same thing and worth a look together
-RESEMBLES = 0.5   # below this a neighbour says nothing about where a memory belongs
+SAME = embed.MODEL.cuts.same            # this close in meaning, two memories very likely say one thing
+RELATED = embed.MODEL.cuts.related      # this close, they are about the same thing and worth a look together
+RESEMBLES = embed.MODEL.cuts.resembles  # below this a neighbour says nothing about where a memory belongs
 NEAR = 5          # neighbours looked at for each memory
 AGREE = 4         # of those, how many must sit in one other topic to call the memory filed apart
 CROWDED = 100     # recall's fixed bar is loose by this many: a random memory clears most of it (PLAN.md, C)
@@ -49,12 +50,12 @@ class _Whole:
     """Every current memory, where it is filed, and the few it most resembles."""
 
     def __init__(self, mind: "Mind") -> None:
-        rows = mind.db.execute("SELECT id, content, created_at, volatility, embedding FROM memories m"
-                               f" WHERE {CURRENT} AND embedding IS NOT NULL ORDER BY id").fetchall()
+        rows = mind.db.execute("SELECT id, content, embedding, embedding_model FROM memories m"
+                               f" WHERE {CURRENT} ORDER BY id").fetchall()
         self.ids = [r[0] for r in rows]
         self.at = {i: n for n, i in enumerate(self.ids)}
         self.text = {r[0]: r[1] for r in rows}
-        self.vectors = (np.vstack([np.frombuffer(r[4], dtype="<f4") for r in rows])
+        self.vectors = (vectors(mind, [(r[2], r[3]) for r in rows])
                         if rows else np.zeros((0, 1), dtype="<f4"))
         self.filed: dict[int, list[str]] = defaultdict(list)
         for mid, name in mind.db.execute("SELECT x.memory_id, t.name FROM memory_topics x"

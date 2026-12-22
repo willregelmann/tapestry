@@ -276,7 +276,7 @@ def test_recall_refuses_to_mix_encoders(tmp_path):
     a.remember("Sam likes tea.", source="user")
     a.close()
     b = Mind(tmp_path / "m.db", encode=toy_encode, model_tag="other-model")
-    with pytest.raises(RecallFailed, match="lack a other-model embedding"):
+    with pytest.raises(RecallFailed, match="lack a other-model embedding.*tapestry reembed"):
         b.recall("tea", topics=[])
     b.close()
 

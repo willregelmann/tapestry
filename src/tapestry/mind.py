@@ -37,6 +37,7 @@ from tapestry.topic import GENERAL, above, topic_name, within
 Encode = Callable[[list[str]], np.ndarray]
 
 SCHEMA_VERSION = 6
+_BATCH = 64   # memories embedded at a time
 
 _SCHEMA = "".join(("""
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -486,9 +487,33 @@ class Mind:
 
     # -- recall -------------------------------------------------------------
 
-    def recall(self, query: str, *, topics: Iterable[str] = (), k: int = 5) -> list[recall.Recalled]:
+    def recall(self, query: str, *, topics: Iterable[str] = (), k: int = 5,
+               a_fact: bool = False) -> list[recall.Recalled]:
         """What the mind holds that bears on `query`, best first (recall.search)."""
-        return recall.search(self, query, topics=topics, k=k)
+        return recall.search(self, query, topics=topics, k=k, a_fact=a_fact)
+
+    def _as_moment(self, text: str) -> np.ndarray:
+        """`text` embedded as something to look for. Some models take that differently from a memory."""
+        return getattr(self._encode, "query", self._encode)([text])[0]
+
+    def reembed(self, *, said: Callable[[int, int], object] = lambda done, of: None) -> int:
+        """Embed again, with this mind's model, every memory whose embedding another one made.
+        Returns how many. Everything is embedded before anything is written, and written in one
+        transaction, so stopping it leaves the mind as it was. A memory that changes hands meanwhile
+        is safe: what it says never changes and its number is never reused, one added with another
+        model is embedded before the write, and one forgotten is left alone."""
+        made: dict[int, np.ndarray] = {}
+        while True:
+            waiting = [(i, text) for i, text in memory.unembedded(self) if i not in made]
+            for n in range(0, len(waiting), _BATCH):
+                batch = waiting[n:n + _BATCH]
+                made.update(zip((i for i, _ in batch), self._encode([text for _, text in batch])))
+                said(len(made), len(made) + len(waiting) - n - len(batch))
+            with self.transaction():
+                left = [i for i, _ in memory.unembedded(self)]
+                if all(i in made for i in left):
+                    memory.embed(self, [(i, made[i]) for i in left])
+                    return len(left)
 
     def close(self) -> None:
         self.db.close()

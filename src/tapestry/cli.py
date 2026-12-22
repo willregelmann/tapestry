@@ -20,6 +20,8 @@
                                        have Markdown files read into a topic, or say a source is gone
     tapestry redraw (CONVERSATION... | --all) [--mind DB] [--yes]
                                        take back what was drawn from conversations, to draw them again
+    tapestry reembed [--mind DB]       embed a mind's memories with the embedding model this version uses, when
+                                       another made what they have; changes nothing else in it
     tapestry knodule list | publish TOPIC FILE --publisher NAME [--follows FILE] | mount FILE [--topic T]
                      | remove NAME   [--mind DB] [--yes]   share a topic as a knodule, or mount one
     tapestry knodule build NAME SOURCE... --out FILE --publisher NAME [--description TEXT] [--base URL] [--quiz]
@@ -90,6 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     rd.add_argument("--all", action="store_true", help="every kept conversation anything was drawn from")
     rd.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     rd.add_argument("--yes", action="store_true", help="don't ask before taking anything back")
+    re = sub.add_parser("reembed", help="embed a mind's memories again with the embedding model this version uses")
+    re.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     cn = sub.add_parser("connect", help="reach this machine's mind on a Tapestry server")
     cn.add_argument("url")
     cn.add_argument("--name", default="", help="what the key is called, e.g. 'Ash (Hermes) on the pi';"
@@ -229,6 +233,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "redraw":
         return _redraw(args)
+    if args.cmd == "reembed":
+        return _reembed(args)
     if args.cmd == "read":
         return _read(args)
     if args.cmd == "view" and not args.mind:
@@ -782,6 +788,34 @@ def _redraw(args) -> int:
             return 0
         finally:
             mind.close()
+
+
+def _reembed(args) -> int:
+    """Embed again every memory another model embedded (docs/interfaces/COMMANDS.md). It waits for
+    nothing: sessions and background work can use the mind meanwhile (Mind.reembed)."""
+    from contextlib import closing
+    from pathlib import Path
+    from tapestry import embed
+    from tapestry.hosts import claude_code as cc
+    from tapestry.mind import Mind
+    _mind_at(args)   # refuses when this machine's mind is on a server
+    path = Path(args.mind) if args.mind else cc.mind_path()
+    if not path.is_file():
+        print(f"tapestry reembed: there is no mind at {path}", file=sys.stderr)
+        return 1
+    said = lambda done, of: print(f"embedded {done} of {of}", file=sys.stderr, flush=True)
+    try:
+        with closing(Mind(path, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)) as mind:
+            n = mind.reembed(said=said)
+    except KeyboardInterrupt:
+        print("\nStopped. Nothing was changed; run it again to start over.", file=sys.stderr)
+        return 130
+    except Exception as e:
+        print(f"tapestry reembed: {type(e).__name__}: {e}; nothing was changed", file=sys.stderr)
+        return 1
+    print(f"{n} memories embedded again with {embed.MODEL_TAG}. Nothing else in {path} was changed." if n else
+          f"Every memory in {path} is already embedded with {embed.MODEL_TAG}. Nothing was changed.")
+    return 0
 
 
 if __name__ == "__main__":
