@@ -70,16 +70,17 @@ CANDIDATES: dict[str, Model] = {
                                   "f34b44a6dc8a0eef651bfa10e8325057530152606a69d9c3b6ae02efb1558f0a")},
         dim=384, chunk=8192, cuts=Cuts(withhold=0.278, hint=0.433, ok=0.509, resembles=0.609, related=0.796, same=0.926)),
     # Google, 2026-09, Apache 2.0. The text part alone, 270M parameters: the most a small machine could carry.
+    # At 4 bits: the int8 export takes five times as long for a moment on an x86 machine without VNNI.
     "gemma2": Model(
-        tag="embeddinggemma-2-int8@d06edd601f85",
-        files={"model.onnx": (_GEMMA + "onnx/model_quantized.onnx",
-                              "d06edd601f851c633a2519304cbeb8dc6170d7ceb61b436625c17fb9b6e74953"),
-               "model_quantized.onnx_data": (_GEMMA + "onnx/model_quantized.onnx_data",
-                                             "278a7ff1248c3618e4bd11a607fc54f7bdc7778854230f3956d3f86bd9db4f3b"),
+        tag="embeddinggemma-2-q4@f9eeba97acdd",
+        files={"model.onnx": (_GEMMA + "onnx/model_q4.onnx",
+                              "f9eeba97acddf139b8ee2ddf04bc30dceafa88de93fadf74d7644e0d61a477a9"),
+               "model_q4.onnx_data": (_GEMMA + "onnx/model_q4.onnx_data",
+                                      "c3975f2d1ab7a1878ae31a7d7a9b7804a827aff3800b60dfceafce21cac3df49"),
                "tokenizer.json": (_GEMMA + "tokenizer.json",
                                   "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4")},
         dim=768, chunk=8192, output="sentence_embedding",
-        query="task: search result | query: ", passage="title: none | text: ", cuts=Cuts(withhold=0.615, hint=0.684, ok=0.719, resembles=0.801, related=0.894, same=0.956)),
+        query="task: search result | query: ", passage="title: none | text: ", cuts=Cuts(withhold=0.619, hint=0.688, ok=0.723, resembles=0.801, related=0.893, same=0.954)),
 }
 
 

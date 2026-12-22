@@ -31,6 +31,9 @@ agent following a good hint would. Arms differ in how associations carry recall 
 built, none, fan (a memory's pull is divided among the links leaving it, past FAN), converge
 (memories reached from several results rank above those reached from one), and both. Scored on
 prompts that want more than one fact, where associations can matter: all of them returned.
+
+Beside both, `ranking` says where the wanted facts come by cosine alone, with no cut-off, topic,
+keyword or association: what is left when only the embedding model differs (bench.encoders).
 """
 
 from __future__ import annotations
@@ -321,6 +324,19 @@ def lookup(mind: Mind, prompt: str, place: str | None, wants: dict[str, set[int]
     return {"wanted": len(wants), "found": sum(1 for ids in wants.values() if ids & got)}
 
 
+def ranking(mind: Mind, pool: Pool, prompts: list[tuple[str, dict[str, set[int]]]]) -> dict:
+    """Where each wanted fact comes among every memory by cosine alone. No cut-off, topic, keyword or
+    association has a say, so it compares two encoders however their scores are spread."""
+    at = {mid: n for n, mid in enumerate(pool.ids)}
+    ranks = []
+    for prompt, wants in prompts:
+        cos = pool.M @ mind._as_moment(prompt)
+        ranks += [1 + int((cos > max(cos[at[i]] for i in ids if i in at)).sum()) for ids in wants.values()
+                  if ids & set(at)]
+    return {"wanted": len(ranks), "among": len(pool.ids), "mrr": round(sum(1 / r for r in ranks) / len(ranks), 3),
+            **{f"top{k}": round(sum(r <= k for r in ranks) / len(ranks), 3) for k in (1, 3, 5, 10)}, "ranks": ranks}
+
+
 def run(mind: Mind, manifest: dict, fixtures: list[extract.Fixture], verbose: bool) -> dict:
     pool = Pool(mind)
     prompts = []
@@ -334,7 +350,8 @@ def run(mind: Mind, manifest: dict, fixtures: list[extract.Fixture], verbose: bo
             prompts.append((fx.name, later["prompt"], place, {w: have[w] for w in later["wants"] if w in have},
                             len(later["wants"]), len([w for w in later["wants"] if w not in have]), subject))
     out: dict = {"prompts": len(prompts), "unrelated": sum(1 for p in prompts if not p[4]),
-                 "wanted_missing": sum(p[5] for p in prompts), "automatic": {}, "lookup": {}}
+                 "wanted_missing": sum(p[5] for p in prompts), "automatic": {}, "lookup": {},
+                 "ranking": ranking(mind, pool, [(p[1], p[3]) for p in prompts if p[3]])}
     for searching in ("boundary", "described", "everything"):
         for bar in ("fixed", "z3", "z4"):
             rows = [(p, automatic(mind, pool, p[1], p[2], p[3], p[6], searching, bar)) for p in prompts]
