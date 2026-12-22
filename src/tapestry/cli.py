@@ -15,6 +15,7 @@
     tapestry connect URL [--name NAME]  reach a mind on a Tapestry server, once you approve this machine
     tapestry disconnect                give up this machine's key, and use the mind on this machine again
     tapestry server run [--port N]     serve minds, sign-in and the viewer (server account | mind | key ...)
+    tapestry server mind encrypt --all  encrypt minds a server holds that aren't yet (server master-key make | rotate)
     tapestry sample [--mind DB] [-n N] [--report]  rate recent highlights: relevant, in context, used, still true?
     tapestry read FILE... --topic T [--base URL] [--mind DB] | --gone ADDRESS...
                                        have Markdown files read into a topic, or say a source is gone
@@ -31,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import sys
 
@@ -109,10 +111,14 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--port", type=int, default=8650)
     svs.add_parser("account", help="the accounts here: one for each GitHub account that signed in")
     ma = svs.add_parser("mind")
-    ma.add_argument("verb", choices=["add", "list"])
+    ma.add_argument("verb", choices=["add", "list", "encrypt"])
     ma.add_argument("name", nargs="?")
     ma.add_argument("--account", default="", help="the GitHub login of the account it belongs to")
     ma.add_argument("--path", default="", help="an existing mind file to bring in, instead of a new one")
+    ma.add_argument("--all", action="store_true", help="encrypt every mind here that isn't yet")
+    mk = svs.add_parser("master-key", help="what wraps the encryption key of every mind here")
+    mk.add_argument("verb", choices=["make", "rotate"])
+    mk.add_argument("file", nargs="?", help="where a new master key goes, outside the server's home")
     ka = svs.add_parser("key", help="list or revoke keys; a key is made only by its person approving it")
     ka.add_argument("verb", choices=["list", "revoke"])
     ka.add_argument("id", nargs="?", help="the key to revoke")
@@ -349,7 +355,18 @@ def _server(args) -> int:
     from pathlib import Path
     from tapestry import server
     home = Path(args.home or os.environ.get("TAPESTRY_SERVER_HOME") or Path.home() / ".tapestry-server")
-    reg = server.Registry(home)
+    if args.action == "master-key" and args.verb == "make":
+        return _make_master_key(args.file, home)
+    try:
+        master = server.master_key(home)
+    except RuntimeError as e:
+        print(f"{e}.", file=sys.stderr)
+        return 1
+    reg = server.Registry(home, master)
+    if args.action == "master-key":
+        return _rotate(reg)
+    if args.action == "mind" and args.verb == "encrypt":
+        return _encrypt(reg, args)
     if args.action == "account":
         for a in reg.accounts():
             print(f"{a['login']}\tgithub {a['github_id']}\t{len(reg.minds(a['id']))} minds")
@@ -357,7 +374,8 @@ def _server(args) -> int:
     if args.action == "mind" and args.verb == "list":
         logins = {a["id"]: a["login"] for a in reg.accounts()}
         for m in reg.minds():
-            print(f"{logins[m['account_id']]}/{m['name']}\t{m['id']}\t{m['path']}")
+            print(f"{logins[m['account_id']]}/{m['name']}\t{m['id']}\t{m['path']}"
+                  f"\t{'encrypted' if m['encrypted'] else 'not encrypted'}")
         return 0
     if args.action == "key" and args.verb == "list":
         logins = {a["id"]: a["login"] for a in reg.accounts()}
@@ -383,10 +401,13 @@ def _server(args) -> int:
             return 2
         try:
             m = reg.add_mind(account["id"], args.name, args.path or None)
-        except ValueError as e:
-            print(f"{e.args[0]}.", file=sys.stderr)
+        except (ValueError, RuntimeError, OSError) as e:
+            print(f"{e}.", file=sys.stderr)
             return 1
-        print(f"Serving {account['login']}'s mind {m['name']!r} ({m['id']}) from {m['path']}")
+        print(f"Serving {account['login']}'s mind {m['name']!r} ({m['id']}) from {m['path']}"
+              f", {'encrypted' if m['encrypted'] else 'not encrypted'}")
+        if args.path and m["encrypted"]:
+            print(f"The file it came from is still at {args.path}, not encrypted. Delete it once you've seen the mind here.")
         return 0
     import asyncio
     import logging
@@ -407,7 +428,15 @@ def _server(args) -> int:
               "commas. https://api.github.com/users/LOGIN shows an account's id.", file=sys.stderr)
         return 1
     why = draw.unavailable("claude-api")
-    served = server.Server(home, drawer=None if why else draw.Drawer(ClaudeApi()))
+    try:
+        served = server.Server(home, drawer=None if why else draw.Drawer(ClaudeApi()), master=master)
+    except RuntimeError as e:
+        print(f"Not serving: {e}.", file=sys.stderr)
+        return 1
+    plain = sum(not m["encrypted"] for m in reg.minds())
+    print("Minds here aren't encrypted: no master key is set." if master is None else
+          "New minds here are encrypted." + (f" {plain} older ones aren't yet: stop this server and run "
+                                             "`tapestry server mind encrypt --all`." if plain else ""), flush=True)
     print("Drawing facts for every mind here with Claude, through the Claude API." if not why else
           f"Drawing no facts: {why}.", flush=True)
     traced = app.export_traces()
@@ -424,6 +453,62 @@ def _server(args) -> int:
     finally:
         served.close()
     return 0
+
+
+def _make_master_key(file: str | None, home) -> int:
+    from pathlib import Path
+    from tapestry import at_rest
+    if not file:
+        print("Name a new file for it: tapestry server master-key make FILE", file=sys.stderr)
+        return 2
+    try:
+        at_rest.make_master_key(Path(file).expanduser(), home)
+    except (RuntimeError, OSError) as e:
+        print(f"No master key was made: {e}.", file=sys.stderr)
+        return 1
+    print(f"A new master key is in {file}, and nowhere else. Keep a copy apart from the server and its backups:\n"
+          "without it, no mind encrypted under it can ever be opened again.")
+    return 0
+
+
+def _rotate(reg) -> int:
+    if reg.master is None or not reg.master.replacing:
+        print("Set the new master key as TAPESTRY_MASTER_KEY and the one it replaces as TAPESTRY_OLD_MASTER_KEY "
+              "(or the files that hold them, with _FILE). Nothing was changed.", file=sys.stderr)
+        return 2
+    try:
+        n = reg.rewrap()
+    except RuntimeError as e:
+        print(f"Nothing was changed: {e}.", file=sys.stderr)
+        return 1
+    print(f"The keys of {n} minds are wrapped by the new master key alone. Unset TAPESTRY_OLD_MASTER_KEY.\n"
+          "Backups of control.db made before now still need the old one.")
+    return 0
+
+
+def _encrypt(reg, args) -> int:
+    """Encrypt the files of minds that aren't, one at a time, and say what became of each."""
+    from pathlib import Path
+    if not (args.all or args.name and args.account):
+        print("Name a mind, or all of them: tapestry server mind encrypt NAME --account LOGIN | --all", file=sys.stderr)
+        return 2
+    try:
+        minds = reg.minds() if args.all else [reg.mind(reg.account_called(args.account)["id"], args.name)]
+    except LookupError as e:
+        print(f"{e.args[0]}.", file=sys.stderr)
+        return 1
+    failed = 0
+    for m in minds:
+        try:
+            done = reg.encrypt(m["id"])
+        except Exception as e:
+            failed += 1
+            print(f"{m['id']} {m['name']!r} was not encrypted: {e}.", file=sys.stderr)
+            continue
+        print(f"{m['id']} {m['name']!r} {'is now encrypted, and its unencrypted file is gone' if done else 'was already encrypted'}")
+        for old in sorted(Path(m["path"]).parent.glob(f"{glob.escape(Path(m['path']).name)}.v*.bak")):
+            print(f"  An older copy of it is still beside it, and may not be encrypted: {old}")
+    return 1 if failed else 0
 
 
 def _view_on_server(srv: dict, *, browse: bool) -> int:

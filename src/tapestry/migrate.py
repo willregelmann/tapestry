@@ -9,7 +9,6 @@ beside it first.
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from typing import TYPE_CHECKING
 
@@ -23,7 +22,7 @@ def to_topics_and_episodes(mind: "Mind") -> None:
     from tapestry.mind import _SCHEMA
     db = mind.db
     dest = mind.path.with_name(f"{mind.path.name}.v2-{int(time.time())}.bak")
-    copy = sqlite3.connect(str(dest))
+    copy = mind.connect(dest, new=True)
     try:
         db.backup(copy)
     finally:

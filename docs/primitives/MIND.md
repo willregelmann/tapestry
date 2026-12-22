@@ -30,4 +30,6 @@ erDiagram
 - When whoever runs Tapestry reads a mind, rather than its owner or an agent holding a key, it is recorded, and the owner can always see that record.
 - Sharing is deliberate and rare. Agents attached to the same mind aren't sharing: they are sessions of one identity. Something passes from one mind to others only through a knodule, and a mind that mounts one records what it says as evidence *from its publisher*. It never takes on the publisher's belief or its confidence.
 - A model asked to judge something sees one mind at a time, and never more of it than the question needs.
+- A mind kept encrypted shares what opens it with no other mind, and what protects that is never kept beside the minds or in any copy of them. Encryption keeps a copy of a mind from being read elsewhere. It never keeps the mind from whoever runs Tapestry, and nothing says it does.
+- **A mind that can't be opened is never replaced by an empty one.** It says why, and is left as it was.
 - A mind that can't be consulted says so. An agent is never shown "nothing relevant" when its mind was never actually searched.

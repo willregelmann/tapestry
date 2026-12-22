@@ -111,15 +111,18 @@ def _run(span: trace.Span, state: State, open_mind, choose) -> str:
 
 
 def when_quiet(path: Path, open_mind: Callable[[], Mind], choose: Callable[[], draw.Drawer | None], *,
-               say: Callable[[str], Any] = lambda out: None, sleep: Callable[[float], Any] = time.sleep) -> None:
+               open_reading: Callable[[], Mind] | None = None, say: Callable[[str], Any] = lambda out: None,
+               sleep: Callable[[float], Any] = time.sleep) -> None:
     """Run once the conversations in progress on the mind at `path` have gone quiet, until none is in
     progress. Nothing else comes after the last thing said in a conversation, so this is what draws it.
 
     One waits for each mind. Whatever was said while another was waiting, that one sees: it lets go
-    before it looks again. The mind isn't held open while waiting."""
+    before it looks again. The mind isn't held open while waiting. `open_reading` opens it to look, when
+    it takes more than its path."""
     state = State(path)
+    open_reading = open_reading or (lambda: Mind.reading(path, encode=None, model_tag=""))
     def look(at: Callable[[Mind], Any]) -> Any:
-        with closing(Mind.reading(path, encode=None, model_tag="")) as mind:
+        with closing(open_reading()) as mind:
             return at(mind)
     try:
         quiet = look(episode.next_quiet)

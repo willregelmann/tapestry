@@ -25,7 +25,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 
 import numpy as np
 
@@ -33,6 +33,9 @@ from tapestry import association, belief, change, evidence, knodule, memory, rec
 from tapestry import episode as episode_, topic as topic_   # plain, they'd be hidden by parameters of the same name
 from tapestry.memory import CURRENT
 from tapestry.topic import GENERAL, above, topic_name, within
+
+if TYPE_CHECKING:
+    from tapestry.at_rest import DataKey
 
 Encode = Callable[[list[str]], np.ndarray]
 
@@ -77,12 +80,14 @@ class Mind:
     via: str | None = None
     reads_only: bool = False   # opened with `reading`: the store refuses every write
 
-    def __init__(self, path: Path | str, *, encode: Encode, model_tag: str) -> None:
+    def __init__(self, path: Path | str, *, encode: Encode, model_tag: str, data_key: DataKey | None = None) -> None:
+        """The mind at `path`, made there if there is none. With a `data_key` its file is encrypted, as a
+        server may keep it (tapestry.at_rest), and must be there already."""
         self.path = Path(path)
         self._encode = encode
         self._model_tag = model_tag
-        self.db = sqlite3.connect(str(self.path), isolation_level=None,
-                                  check_same_thread=False, timeout=30)
+        self._data_key = data_key
+        self.db = self.connect(self.path)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         # Deleted pages are zeroed, so a forgotten memory isn't left readable in the file.
@@ -108,8 +113,18 @@ class Mind:
         evidence.name_keys(self.db)
         episode_.upgrade(self.db)
 
+    def connect(self, path: Path, *, reading: bool = False, new: bool = False) -> sqlite3.Connection:
+        """A connection to this mind's file, or to a copy of it kept beside it, encrypted as this mind is.
+        An encrypted one raises errors of its own library's, so they are caught by the names the
+        connection gives them (`db.OperationalError`), never by `sqlite3`'s."""
+        if self._data_key is not None:
+            from tapestry import at_rest
+            return at_rest.connect(path, self._data_key, reading=reading, new=new)
+        return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro" if reading else str(path), uri=reading,
+                               isolation_level=None, check_same_thread=False, timeout=30)
+
     @classmethod
-    def reading(cls, path: Path | str, *, encode: Encode, model_tag: str) -> "Mind":
+    def reading(cls, path: Path | str, *, encode: Encode, model_tag: str, data_key: DataKey | None = None) -> "Mind":
         """A mind opened only to be looked at (docs/interfaces/VIEWER.md).
 
         The store itself refuses every write, so nothing done through it can change the
@@ -121,12 +136,12 @@ class Mind:
             raise Unreadable(f"there is no mind at {path}")
         self = cls.__new__(cls)
         self.path, self._encode, self._model_tag, self.reads_only = path, encode, model_tag, True
-        self.db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None,
-                                  check_same_thread=False, timeout=30)
+        self._data_key = data_key
+        self.db = self.connect(path, reading=True)
         self.db.execute("PRAGMA query_only=ON")
         try:
             row = self.db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        except sqlite3.DatabaseError as e:
+        except self.db.DatabaseError as e:
             self.db.close()
             raise Unreadable(f"{path} can't be read as a mind ({e})") from e
         have = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master")}
@@ -141,7 +156,7 @@ class Mind:
 
     def refused(self, error: Exception) -> bool:
         """Whether `error` is the store refusing a write because this mind was opened for reading."""
-        return (self.reads_only and isinstance(error, sqlite3.OperationalError)
+        return (self.reads_only and isinstance(error, self.db.OperationalError)
                 and error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_READONLY)   # the low byte is the kind of error
 
     @contextmanager

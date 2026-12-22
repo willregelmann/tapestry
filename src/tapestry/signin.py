@@ -309,9 +309,10 @@ class Pages:
 
     def _page(self, pending: str, client: OAuthClientInformationFull, account: dict, error: str = "") -> Response:
         name = html.escape(_client_name(client))
+        minds = self.registry.minds(account["id"])
         choose = "".join(
             f'<label class="choice"><input type="radio" name="mind" value="{html.escape(m["name"])}" required> '
-            f'<b>{html.escape(m["name"])}</b></label>' for m in self.registry.minds(account["id"]))
+            f'<b>{html.escape(m["name"])}</b></label>' for m in minds)
         choose += ('<label class="choice"><input type="radio" name="mind" value="new" required> A new mind named '
                    '<input name="new_name" placeholder="ash" pattern="[a-z0-9][a-z0-9._\\-]{0,63}" '
                    'aria-label="New mind name"></label>')
@@ -319,6 +320,7 @@ class Pages:
             f'<p><label>Where is this running? <input name="runs_on" maxlength="{LONGEST_RUNS_ON}" required '
             'placeholder="work laptop"></label><br>It tells this key apart from others with the same name.</p>')
         days = int(episode.KEEP // 86400)
+        kept, at_rest = self._kept(minds)
         if client.software_id == SOFTWARE_ID:
             sends = ("conversations", f"""<p>From that machine, this server receives what you, the agent and others say in
 each conversation, and what the agent writes to its own memory files. Of a tool's output, only the words it marks
@@ -333,7 +335,8 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
 <h1>Approve {name}</h1>
 <p>Signed in as <b>{html.escape(account["login"])}</b>. {name} asks for a key to one of your minds.</p>
 <div class="sends" data-sends="{sends[0]}">{sends[1]}
-<p data-drawn="{"claude" if self.draws() else "none"}">Minds on this server aren't encrypted, and whoever runs it can read them. {drawn}</p></div>
+<p data-encrypted="{kept}">{at_rest}</p>
+<p data-drawn="{"claude" if self.draws() else "none"}">{drawn}</p></div>
 {f'<p class="error">{html.escape(error)}</p>' if error else ''}
 <form method="post" action="/approve">
   <input type="hidden" name="request" value="{html.escape(pending)}">
@@ -348,6 +351,16 @@ conversations aren't sent here, so nothing from them is remembered on its own.</
   <button name="decision" value="decline" class="quiet" formnovalidate>Decline</button>
 </form>"""
         return HTMLResponse(_page("Approve a key", body))
+
+    def _kept(self, minds: list[dict]) -> tuple[str, str]:
+        """How this server keeps the minds the page offers, as it stands now: all encrypted, some, or none."""
+        if self.registry.master is None:
+            return "none", "Minds on this server aren't encrypted, and whoever runs it can read them."
+        plain = [f"<b>{html.escape(m['name'])}</b>" for m in minds if not m["encrypted"]]
+        yet = f", except {', '.join(plain)}, which {'isn' if len(plain) == 1 else 'aren'}'t encrypted yet" if plain else ""
+        return "some" if plain else "all", (
+            f"Minds on this server are kept encrypted on its disk{yet}. That protects a copy of a mind's "
+            "file, not the mind from this server: it opens the file to use it, so whoever runs it can still read it.")
 
 
 def _names_its_machine(client: OAuthClientInformationFull) -> bool:
