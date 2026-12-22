@@ -3,11 +3,14 @@
 #   Needs TAPESTRY_BASE_URL, a GitHub OAuth App's TAPESTRY_GITHUB_CLIENT_ID and _SECRET, and
 #   TAPESTRY_GITHUB_ALLOWED_IDS, the ids of the GitHub accounts that may sign in. Each machine then
 #   runs `tapestry connect https://memory.example.org` and its person approves it in the browser.
+#   With TAPESTRY_MASTER_KEY set, new minds are encrypted on the disk and in the backups. Losing it
+#   loses them, and it is in no backup, so keep a copy elsewhere (deploy/RAILWAY.md, Encrypted minds).
+#   Put it in an --env-file outside this repository rather than on a command line.
 services:
   tapestry:
     build: { context: .., dockerfile: deploy/Dockerfile }
     restart: unless-stopped
-    environment: [TAPESTRY_BASE_URL, TAPESTRY_GITHUB_CLIENT_ID, TAPESTRY_GITHUB_CLIENT_SECRET, TAPESTRY_GITHUB_ALLOWED_IDS, ANTHROPIC_API_KEY]
+    environment: [TAPESTRY_BASE_URL, TAPESTRY_GITHUB_CLIENT_ID, TAPESTRY_GITHUB_CLIENT_SECRET, TAPESTRY_GITHUB_ALLOWED_IDS, ANTHROPIC_API_KEY, TAPESTRY_MASTER_KEY, TAPESTRY_OLD_MASTER_KEY]
     volumes: [tapestry-data:/data]
     expose: ["8650"]
   caddy:
@@ -21,6 +24,7 @@ services:
     build: { context: .., dockerfile: deploy/Dockerfile }
     restart: unless-stopped
     user: "10001"
+    environment: [TAPESTRY_MASTER_KEY, TAPESTRY_OLD_MASTER_KEY]
     volumes: [tapestry-data:/data, ./backups:/backups]
     entrypoint: ["python", "-m", "tapestry.backup", "--every", "86400", "--to", "/backups", "--keep", "14"]
 volumes:

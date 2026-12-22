@@ -15,6 +15,7 @@ The pages a person opens in their own browser to sign in to Tapestry, and to app
 - **A key comes to exist only here, by the account's person approving it.** Approving a key for a new mind creates that mind in their account.
 - **The person always says which mind.** The page shows every mind they own and a new one they name there, and none is chosen until they choose it, however few there are.
 - The approval says what will be sent from the agent's machine, how long it is kept, and whether it goes on to a model. It never promises more is remembered than the host can send: a host without Tapestry's hooks gets the tools, and nothing from its conversations is remembered on its own.
+- The approval says whether the minds it offers are kept encrypted, naming any that aren't, and that whoever runs the server can read them either way. It says only what is true of that server as it stands.
 - What the host is given goes to the host alone. No page shows it, and no tool ever does.
 - The person's browser can be on another machine than the agent. They carry the answer back, and the host takes it only as the answer to its own request.
 - A request lapses unless it's approved within a strictly limited time.

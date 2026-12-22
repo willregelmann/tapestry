@@ -12,7 +12,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=9.2.0", "mcp>=2.3,<3", "opentelemetry-sdk>=1.46"]
-server = ["anthropic>=2.20.0", "mcp>=2.3,<3", "opentelemetry-sdk>=1.46", "opentelemetry-exporter-otlp-proto-http>=1.46"]
+server = ["anthropic>=2.20.0", "cryptography>=51", "mcp>=2.3,<3", "opentelemetry-sdk>=1.46", "opentelemetry-exporter-otlp-proto-http>=1.46",
+          "sqlcipher3>=0.7,<0.8"]
 
 [project.scripts]
 tapestry = "tapestry.cli:main"

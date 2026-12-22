@@ -42,9 +42,11 @@ opens only its account's minds in the viewer, and a key only what its agent does
 from __future__ import annotations
 
 import contextvars
+import fcntl
 import hashlib
 import json
 import logging
+import os
 import secrets
 import sqlite3
 import threading
@@ -52,13 +54,16 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import IO, TYPE_CHECKING, Callable
 
 from opentelemetry import trace
 
 from tapestry import jobs, served, sources, tools, viewer
 from tapestry.mind import Mind
 from tapestry.state import State
+
+if TYPE_CHECKING:
+    from tapestry.at_rest import DataKey, MasterKey
 
 logger = logging.getLogger("tapestry.server")
 tracer = trace.get_tracer("tapestry.server")
@@ -67,6 +72,19 @@ NAME = __import__("re").compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 # its token and before it keeps the new one, and the spent one is then all it has.
 SPENT_WORKS_FOR = 2 * 60
 CHOOSE = "Whoever runs this server chooses one for every mind on it, by setting ANTHROPIC_API_KEY."
+
+
+def master_key(home: Path) -> MasterKey | None:
+    """The master key this process was started with, taken out of its environment so that nothing it
+    starts is handed it, or None for a server that encrypts nothing. Raises at_rest.WontOpen for one
+    that can't be used (tapestry.at_rest)."""
+    named = {n: v for n, v in os.environ.items() if n.startswith(("TAPESTRY_MASTER_KEY", "TAPESTRY_OLD_MASTER_KEY"))}
+    if not named:
+        return None
+    from tapestry.at_rest import MasterKey
+    for n in named:
+        del os.environ[n]
+    return MasterKey.from_env(named, home)
 
 
 def _hash(token: str) -> str:
@@ -78,7 +96,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, login TEXT NOT NULL, opened_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS minds (
     id TEXT PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id), name TEXT NOT NULL,
-    path TEXT NOT NULL, created_at REAL NOT NULL, UNIQUE (account_id, name));
+    path TEXT NOT NULL, created_at REAL NOT NULL,
+    -- The encryption key of the mind's file, wrapped by the server's master key (tapestry.at_rest), or
+    -- NULL for a file that isn't encrypted; `encrypting` while the file is being replaced.
+    data_key TEXT, encrypting INTEGER NOT NULL DEFAULT 0, UNIQUE (account_id, name));
 CREATE TABLE IF NOT EXISTS oauth_clients (
     client_id TEXT PRIMARY KEY, info TEXT NOT NULL, registered_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS oauth_requests (
@@ -109,19 +130,27 @@ class Registry:
     """Who holds accounts on this server, and what each owns: its minds, the keys to them, and its
     people's sessions in the viewer (docs/primitives/ACCOUNT.md, KEY.md). Kept in control.db in the
     server's home, apart from the minds. A mind is found by its id; its name is a label, unique
-    only within its account."""
+    only within its account.
 
-    def __init__(self, home: Path) -> None:
-        self.home = home
+    With a master key, each new mind's file is encrypted with a data key of its own, kept here wrapped
+    (tapestry.at_rest). The wrapped key is never part of what a mind or a key is shown as."""
+
+    def __init__(self, home: Path, master: MasterKey | None = None) -> None:
+        self.home, self.master = home, master
         home.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
             db.executescript(SCHEMA)
+            have = {c["name"] for c in db.execute("PRAGMA table_info(minds)")}
+            for col, decl in (("data_key", "TEXT"), ("encrypting", "INTEGER NOT NULL DEFAULT 0")):
+                if col not in have:   # a server from before minds were encrypted
+                    db.execute(f"ALTER TABLE minds ADD COLUMN {col} {decl}")
 
     @contextmanager
     def _db(self):
         db = sqlite3.connect(self.home / "control.db", timeout=10)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA secure_delete=ON")   # a wrapped key that was replaced isn't left in the file
         try:
             with db:
                 yield db
@@ -168,38 +197,151 @@ class Registry:
 
     # -- minds ------------------------------------------------------------------
 
+    @staticmethod
+    def _mind(row) -> dict:
+        m = dict(row)
+        wrapped, encrypting = m.pop("data_key"), m.pop("encrypting")
+        return m | {"encrypted": wrapped is not None and not encrypting}
+
     def minds(self, account_id: int | None = None) -> list[dict]:
         """One account's minds, or every mind here when none is named."""
         with self._db() as db:
             rows = db.execute("SELECT * FROM minds ORDER BY account_id, name") if account_id is None else \
                 db.execute("SELECT * FROM minds WHERE account_id=? ORDER BY name", (account_id,))
-            return [dict(r) for r in rows]
+            return [self._mind(r) for r in rows]
 
     def mind(self, account_id: int, name: str) -> dict:
         with self._db() as db:
             row = db.execute("SELECT * FROM minds WHERE account_id=? AND name=?", (account_id, name)).fetchone()
         if row is None:
             raise LookupError(f"there is no mind called {name!r} here")
-        return dict(row)
+        return self._mind(row)
 
     def add_mind(self, account_id: int, name: str, path: str | None = None) -> dict:
-        """A mind for the account: a new one in the server's home, or a mind file brought in."""
+        """A mind for the account: a new one in the server's home, or a mind file brought in. That file
+        is served where it is, or, with a master key, an encrypted copy of it in the server's home is."""
         with self._db() as db:
-            self._new_mind(db, account_id, name, path)
+            self._make_file(self._new_mind(db, account_id, name, path), path)
         return self.mind(account_id, name)
 
     def _new_mind(self, db, account_id: int, name: str, path: str | None = None):
         if not NAME.match(name):
             raise ValueError(f"a mind's name is lowercase letters, digits, '.', '_' or '-', not {name!r}")
         mind_id = "m_" + secrets.token_hex(8)
-        where = Path(path).expanduser().resolve() if path else self.home / "minds" / f"{mind_id}.db"
+        data_key = self._new_data_key(db)
+        where = Path(path).expanduser().resolve() if path and not data_key else self.home / "minds" / f"{mind_id}.db"
         try:
-            db.execute("INSERT INTO minds (id, account_id, name, path, created_at) VALUES (?, ?, ?, ?, ?)",
-                       (mind_id, account_id, name, str(where), time.time()))
+            db.execute("INSERT INTO minds (id, account_id, name, path, created_at, data_key) VALUES (?, ?, ?, ?, ?, ?)",
+                       (mind_id, account_id, name, str(where), time.time(), data_key))
         except sqlite3.IntegrityError:
             raise ValueError(f"there is already a mind called {name!r}") from None
         self._record(db, account_id, f"Brought in the mind {name!r}" if path else f"Created the mind {name!r}")
         return db.execute("SELECT * FROM minds WHERE id=?", (mind_id,)).fetchone()
+
+    # -- minds encrypted at rest (tapestry.at_rest) ----------------------------------
+
+    def _new_data_key(self, db) -> str | None:
+        """A new mind's data key, wrapped, or None on a server that encrypts none. A master key that
+        doesn't open what is already here never wraps another."""
+        self._check(db)
+        if self.master is None:
+            return None
+        from tapestry.at_rest import DataKey
+        return self.master.wrap(DataKey.new())
+
+    def _make_file(self, row, source: str | None = None) -> None:
+        """An encrypted mind's file, made with its row and last of all, so that one missing later is
+        known to be lost and is never made again empty. A plain mind's is made when it's first opened."""
+        if row["data_key"] is None:
+            return
+        from tapestry import at_rest
+        path, key = Path(row["path"]), self.master.unwrap(row["data_key"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if source:
+            at_rest.bring_in(Path(source).expanduser(), path, key)
+        else:
+            at_rest.connect(path, key, new=True).close()
+
+    def data_key(self, mind_id: str) -> DataKey | None:
+        """What opens a mind's file, or None for one that isn't encrypted. Raises at_rest.WontOpen when
+        it is encrypted and can't be opened here."""
+        with self._db() as db:
+            row = db.execute("SELECT name, data_key, encrypting FROM minds WHERE id=?", (mind_id,)).fetchone()
+        return self._unwrapped(row) if row and row["data_key"] is not None else None
+
+    def _unwrapped(self, row) -> DataKey:
+        from tapestry.at_rest import WontOpen
+        if row["encrypting"]:
+            raise WontOpen(f"encrypting the mind {row['name']!r} was interrupted; nothing is lost, and "
+                           "`tapestry server mind encrypt` finishes it")
+        if self.master is None:
+            raise WontOpen(f"the mind {row['name']!r} is encrypted, and there is no master key here to open it with: "
+                           "set TAPESTRY_MASTER_KEY or TAPESTRY_MASTER_KEY_FILE")
+        try:
+            return self.master.unwrap(row["data_key"])
+        except WontOpen as e:
+            raise WontOpen(f"the mind {row['name']!r} can't be opened: {e}") from None
+
+    def _check(self, db) -> None:
+        for row in db.execute("SELECT name, data_key, 0 AS encrypting FROM minds WHERE data_key IS NOT NULL"):
+            self._unwrapped(row)
+
+    def check(self) -> None:
+        """Raise at_rest.WontOpen unless the master key here opens the data key of every encrypted mind."""
+        with self._db() as db:
+            self._check(db)
+
+    def hold(self, *, alone: bool = False) -> IO:
+        """Hold the minds' files open for use until what this returns is closed: with others who use
+        them, or `alone` to replace one, which is refused while a server or a backup is running."""
+        lock = open(self.home / "in-use.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB if alone else fcntl.LOCK_SH)
+        except BlockingIOError:
+            lock.close()
+            raise RuntimeError(f"a server or a backup is using the minds in {self.home}: stop it first") from None
+        return lock
+
+    def encrypt(self, mind_id: str) -> bool:
+        """Encrypt a mind's file where it is. False when it already was. Its data key is kept before the
+        file is touched, and stays marked until the file is known to be encrypted, so an interruption
+        never leaves a file whose key is gone, and running this again finishes it."""
+        from tapestry import at_rest
+        with self.hold(alone=True), self._db() as db:
+            row = db.execute("SELECT * FROM minds WHERE id=?", (mind_id,)).fetchone()
+            if row["data_key"] is not None and not row["encrypting"]:
+                return False
+            if self.master is None:
+                raise at_rest.WontOpen("there is no master key here: set TAPESTRY_MASTER_KEY or TAPESTRY_MASTER_KEY_FILE")
+            wrapped, path = row["data_key"] or self._new_data_key(db), Path(row["path"])
+            db.execute("UPDATE minds SET data_key=?, encrypting=1 WHERE id=?", (wrapped, mind_id))
+            db.commit()
+            key = self.master.unwrap(wrapped)
+            try:
+                if path.exists():
+                    at_rest.encrypt(path, key)
+                elif State(path).folder.exists():
+                    raise at_rest.WontOpen(f"the mind {row['name']!r} has been used, and there is no file at {path}")
+                else:   # made and never opened, so there is nothing in it yet
+                    self._make_file(dict(row) | {"data_key": wrapped})
+            except Exception:
+                there = path.exists() and path.stat().st_size
+                if at_rest.is_plain(path) if there else row["data_key"] is None:   # no file uses this data key
+                    db.execute("UPDATE minds SET data_key=NULL, encrypting=0 WHERE id=?", (mind_id,))
+                    db.commit()
+                raise
+            db.execute("UPDATE minds SET encrypting=0 WHERE id=?", (mind_id,))
+            self._record(db, row["account_id"], f"Encrypted the file of the mind {row['name']!r}")
+            return True
+
+    def rewrap(self) -> int:
+        """Wrap every data key with the new master key instead of the old: all of them, or none. The
+        files aren't touched. Returns how many there were."""
+        with self._db() as db:
+            rows = db.execute("SELECT id, data_key FROM minds WHERE data_key IS NOT NULL").fetchall()
+            db.executemany("UPDATE minds SET data_key=? WHERE id=?",
+                           [(self.master.rewrap(r["data_key"]), r["id"]) for r in rows])
+            return len(rows)
 
     # -- keys -------------------------------------------------------------------
 
@@ -305,6 +447,8 @@ class Registry:
             db.execute("INSERT INTO oauth_codes VALUES (?, ?, ?, ?)",
                        (_hash(code), n, row["params"], time.time() + code_lifetime))
             self._record(db, account["id"], f"Approved key k{n}: {name} may {access} {target['name']!r}")
+            if new_mind is not None:
+                self._make_file(target)
             return self._key(db.execute(self._KEYS + " WHERE keys.n=?", (n,)).fetchone()), row["params"]
 
     # -- what a client holds for its key --------------------------------------------
@@ -419,9 +563,15 @@ class Served:
 
 class Server:
     def __init__(self, home: Path, *, encode: Callable | None = None, model_tag: str | None = None,
-                 background: bool = True, drawer=None) -> None:
+                 background: bool = True, drawer=None, master: MasterKey | None = None) -> None:
         self.home = home
-        self.registry = Registry(home)
+        self.registry = Registry(home, master)
+        self._using = self.registry.hold()
+        try:
+            self.registry.check()   # a server that can't open a mind it holds says so before anyone asks
+        except Exception:
+            self._using.close()
+            raise
         self._encode, self._model_tag = encode, model_tag
         self._minds: dict[str, Served] = {}
         self._lock = threading.Lock()
@@ -440,11 +590,11 @@ class Server:
         path = Path(row["path"])
         path.parent.mkdir(parents=True, exist_ok=True)
         encode, tag = self._encoder()
-        return Mind(path, encode=encode, model_tag=tag)
+        return Mind(path, encode=encode, model_tag=tag, data_key=self.registry.data_key(row["id"]))
 
     def _open_reading(self, s: Served) -> Mind:
         encode, tag = self._encoder()
-        return Mind.reading(s.mind.path, encode=encode, model_tag=tag)
+        return Mind.reading(s.mind.path, encode=encode, model_tag=tag, data_key=self.registry.data_key(s.id))
 
     def served(self, row: dict) -> Served:
         with self._lock:
@@ -463,6 +613,7 @@ class Server:
                 v.mind.close()
             self._minds.clear()
             self._viewers.clear()
+            self._using.close()
 
     # -- the viewer -------------------------------------------------------------
 
@@ -573,7 +724,7 @@ class Server:
                 start_jobs=lambda when_quiet: self.start_jobs(s, when_quiet=when_quiet) if self.background else None)
             try:
                 return 200, MOMENTS[what](attached, served.Where.named(body), body)
-            except sqlite3.OperationalError as e:
+            except mind.db.OperationalError as e:
                 if not mind.refused(e):
                     raise
                 return 403, {"error": "this key reads only; nothing was recorded"}
@@ -586,11 +737,11 @@ class Server:
         """Background work on this mind, now or once the conversations in progress on it go quiet.
         Another mind's never holds it up. It draws with the server's drawer, and its span sits in
         the trace of the request that started it."""
-        open_mind, choose = (lambda: self._open({"path": s.mind.path})), (lambda: self.drawer)
+        open_mind, choose = (lambda: self._open({"id": s.id, "path": s.mind.path})), (lambda: self.drawer)
         say = lambda out: logger.info("background work on %s: %s", s.id, out)
         def run():
             if when_quiet:
-                jobs.when_quiet(s.mind.path, open_mind, choose, say=say)
+                jobs.when_quiet(s.mind.path, open_mind, choose, open_reading=lambda: self._open_reading(s), say=say)
             else:
                 say(jobs.run(s.state, open_mind, choose))
         self._jobs[s.id] = threading.Thread(target=contextvars.copy_context().run, args=(run,),
