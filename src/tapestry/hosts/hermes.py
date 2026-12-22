@@ -40,7 +40,8 @@ from typing import Any, Callable, Dict, List, Optional
 from tapestry import draw, guide, jobs, knodule_files, remote, render, said
 from tapestry.mind import Mind
 from tapestry.reach import Here, Reach, There
-from tapestry.served import Attached, Where
+from tapestry.moment import Where
+from tapestry.served import Attached
 from tapestry.state import State
 
 logger = logging.getLogger(__name__)

@@ -4,8 +4,9 @@ An agent is the configuration directory its Claude Code runs with (docs/interfac
 its mind, its sign-in and what is kept beside them follow from that directory. A session's place is
 the project it runs in, named after the repository's main checkout, whichever worktree the session is in,
 and the session opens that topic.
-Hooks run as short-lived processes, so this module holds no state between calls. Where the mind is,
-and what happens when it can't be reached, is `tapestry.reach`'s.
+Hooks run as short-lived processes, so this module holds no state between calls, and imports what
+takes time to load only where it is used. A mind on this machine is held between them by a process of
+its own (`hold`). Where the mind is, and what happens when it can't be reached, is `tapestry.reach`'s.
 
 Moments:
     SessionStart      mounts and opens the knodules the project carries, then standing
@@ -26,6 +27,7 @@ Moments:
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import getpass
 import hashlib
 import html
@@ -38,13 +40,17 @@ import time
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Iterator
+from typing import TYPE_CHECKING, Any, Mapping
 
-from tapestry import draw, jobs, knodule_git, reach, remote, said, served, unrecorded
-from tapestry.mind import Mind
-from tapestry.reach import Here, There
-from tapestry.served import Attached, Where, unavailable
+from tapestry import local, reach, remote, said, unrecorded
+from tapestry.moment import Where, unavailable
+from tapestry.reach import There
 from tapestry.state import State
+
+if TYPE_CHECKING:
+    from tapestry.draw import Drawer
+    from tapestry.mind import Mind
+    from tapestry.served import Attached
 
 # Where a project keeps the knodules it carries, and names those kept elsewhere (docs/interfaces/HOOKS.md).
 KNODULES = Path(".tapestry") / "knodules"
@@ -201,26 +207,42 @@ def session_of(instance: str | None) -> str | None:
         return None
 
 
-def open_mind(cwd: str | None = None) -> Mind:
-    from tapestry import embed
+def open_mind(cwd: str | None = None, *, encode: Any = None) -> Mind:
+    from tapestry import embed, served
+    from tapestry.mind import Mind
     path = mind_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    mind = Mind(path, encode=embed.Encoder(), model_tag=embed.MODEL_TAG)
+    mind = Mind(path, encode=encode or embed.Encoder(), model_tag=embed.MODEL_TAG)
     served.ensure_place(mind, project_topic(cwd), place_description(cwd))
     return mind
 
 
-def _attach(mind: Mind) -> Attached:
-    return Attached(mind, state(), name=f"{owner()!r} ({mind_path()})", draws=lambda: jobs.draws(drawer),
-                    start_jobs=_start_jobs)
+def _attach(mind: Mind, env: Mapping[str, str]) -> Attached:
+    """The mind as a session whose environment is `env` uses it."""
+    from tapestry import jobs
+    from tapestry.served import Attached
+    return Attached(mind, state(), name=f"{owner()!r} ({mind_path()})", draws=lambda: jobs.draws(lambda: drawer(env)),
+                    start_jobs=lambda when_quiet: jobs.start(home() / "logs" / "jobs.log", when_quiet=when_quiet, env=env))
 
 
-def reached(*, in_background: bool = False) -> reach.Reach:
-    """This machine's way to the mind its sessions are attached to. What is held for a server is sent
-    by a process of its own, unless this one is already in the background."""
+def hold() -> int:
+    """Hold this machine's mind open for the hooks and tools of every session (`tapestry.holder`)."""
+    from tapestry import holder
+
+    @functools.cache
+    def encoder():
+        from tapestry import embed
+        return embed.Encoder()
+    return holder.hold(mind_path(), lambda: open_mind(encode=encoder()), _attach)
+
+
+def reached(*, in_background: bool = False) -> There:
+    """This machine's way to the mind its sessions are attached to. What is held for it is sent by a
+    process of its own, unless this one is already in the background."""
+    later = reach.now if in_background else lambda send: _detached("send")
     if srv := server():
-        return There(srv, home(), later=reach.now if in_background else lambda send: _detached("send"))
-    return Here(open_mind, _attach, state())
+        return There(srv, home(), later=later)
+    return There(local.mind(mind_path()), home(), later=later, missed=state().unrecorded)
 
 
 def carried(cwd: str | None) -> list[dict]:
@@ -228,6 +250,7 @@ def carried(cwd: str | None) -> list[dict]:
     elsewhere, read here, as share.from_place takes them."""
     if not project_topic(cwd):
         return []
+    from tapestry import knodule_git
     root = _project_root(cwd)
     files = []
     for f in sorted((root / KNODULES).glob("*.json")):
@@ -302,36 +325,34 @@ def _ingest_in_background(inp: dict, *extra: str) -> None:
         ledger().add(f"couldn't start recording {path} ({type(e).__name__}: {e})")
 
 
-def _plugin_option(option: str) -> str:
+def _plugin_option(option: str, env: Mapping[str, str] | None = None) -> str:
     """One of the plugin's settings as it stands now, or "" when unset. Claude Code hands a hook the
     settings its session started with, and other processes none, so what its user settings say now
-    comes first: a session left open can't act on a choice the owner has since changed. The format is
+    comes first: a session left open can't act on a choice the owner has since changed. `env` is the
+    environment of the session it is asked for, when that isn't this process's. The format is
     https://code.claude.com/docs/en/settings-reference#pluginconfigs."""
     try:
         configs = json.loads((config_dir() / "settings.json").read_text())["pluginConfigs"]
         chosen = next(c["options"][option] for plugin, c in configs.items() if plugin.split("@")[0] == "tapestry")
     except (OSError, ValueError, LookupError, TypeError, AttributeError, StopIteration):
-        chosen = os.environ.get(f"CLAUDE_PLUGIN_OPTION_{option.upper()}", "")
+        chosen = (os.environ if env is None else env).get(f"CLAUDE_PLUGIN_OPTION_{option.upper()}", "")
     return str(chosen).strip()
-
-
-def _start_jobs(when_quiet: bool) -> None:
-    jobs.start(home() / "logs" / "jobs.log", when_quiet=when_quiet)
 
 
 NO_CHOICE = "auto"   # a plugin setting with options has to have a value, and this one means nobody chose
 
 
-def chosen_in_settings() -> str | None:
+def chosen_in_settings(env: Mapping[str, str] | None = None) -> str | None:
     """The model the plugin's settings say to draw with, or None when they leave it open."""
-    chosen = _plugin_option("judge")
+    chosen = _plugin_option("judge", env)
     return None if chosen in ("", NO_CHOICE) else chosen
 
 
-def drawer() -> draw.Drawer | None:
+def drawer(env: Mapping[str, str] | None = None) -> Drawer | None:
     """What draws facts for this Claude Code's mind: what the plugin's settings say, or else what
     `tapestry draw-with` chose, which is for everyone else."""
-    return draw.drawer(chosen_in_settings() or draw.choice(home()))
+    from tapestry import draw
+    return draw.drawer(chosen_in_settings(env) or draw.choice(home()))
 
 
 def _is_host_memory(file_path: str) -> bool:

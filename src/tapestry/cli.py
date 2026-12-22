@@ -3,6 +3,8 @@
     tapestry setup                     download and verify the embedding model
     tapestry hook                      handle one Claude Code hook (JSON on stdin)
     tapestry mcp                       run the MCP server on stdio
+    tapestry hold                      hold this machine's mind open for hooks and tools, until it isn't needed
+                                       (they start this themselves)
     tapestry ingest TRANSCRIPT         add a Claude Code transcript to its session's episode
     tapestry send                      send what this machine holds for its memory server
     tapestry recall QUERY [--cwd DIR]  recall from the command line
@@ -55,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("setup")
     sub.add_parser("hook")
     sub.add_parser("mcp")
+    sub.add_parser("hold")
     jb = sub.add_parser("jobs")
     jb.add_argument("--mind", default="", help="a mind other than this Claude Code's, e.g. Hermes'")
     jb.add_argument("--when-quiet", action="store_true",
@@ -164,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
         if out:
             print(out)
         return 0
+    if args.cmd == "hold":
+        from tapestry.hosts import claude_code as cc
+        return cc.hold()
     if args.cmd == "mcp":
         from tapestry.mcp_server import serve
         serve()
@@ -290,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             except remote.Unreachable as e:
                 stands = e
             print(f"Disconnected: {agent} will use the mind kept on this machine.")
-            if held := remote.Outbox(home / "outbox.jsonl").waiting():
+            if held := remote.Outbox(home / "outbox.jsonl").waiting(srv):
                 print(f"{held} turns held for the server weren't sent. Connect to the same mind again to send them.")
             if stands:
                 print(f"This machine's key still stands on {srv['url']}, unless you have already revoked it: {stands}."

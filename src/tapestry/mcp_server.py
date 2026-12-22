@@ -1,7 +1,7 @@
 """A minimal MCP server (stdio, JSON-RPC 2.0) exposing the agent's tools.
 
 Dependency-free on purpose: the protocol surface needed here is four methods.
-The mind is opened lazily on the first tool call, so a missing model or a
+The mind is reached only when a tool is called, so a missing model or a
 broken mind is reported through the tool result, where the agent can see it,
 instead of as a server that silently failed to start.
 """
@@ -28,7 +28,7 @@ class Server:
 
     def call(self, name: str, args: dict) -> str:
         from tapestry.hosts import claude_code as cc
-        # The mind may move to a server, or back, while this runs. Otherwise it stays open between calls.
+        # The mind may move to a server, or back, while this runs. Otherwise the way to it is kept.
         if self._reached is None or cc.server() != self._server:
             if self._reached is not None:
                 self._reached.close()

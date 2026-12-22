@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, TextIO
+from typing import TYPE_CHECKING, Callable, Iterator, TextIO
 
-from machine_signin import SignIn, SignInError
+if TYPE_CHECKING:
+    from machine_signin import SignIn
 
 SCOPE = "tapestry"
 SOFTWARE_ID = "tapestry"
@@ -25,6 +26,10 @@ class Unreachable(Exception):
     """The server couldn't be reached, or refused this machine's key. Nothing was done."""
 
 
+class Unsure(Unreachable):
+    """The mind was asked and no answer came, so whether it was done isn't known."""
+
+
 KNOWN = ("url", "mind_id", "mind", "access")   # what is needed of this machine's key when the server can't be asked
 
 
@@ -32,51 +37,61 @@ def config_file(home: Path) -> Path:
     return home / "remote.json"
 
 
+@contextmanager
+def _signed_in(home: Path) -> Iterator[SignIn]:
+    """This machine's sign-in, with what it can't do raised as Unreachable. Imported only here, because
+    every hook would wait for it and only a machine connected to a server needs it."""
+    from machine_signin import SignIn, SignInError
+    try:
+        yield SignIn(config_file(home))
+    except SignInError as e:
+        raise Unreachable(str(e)) from e
+
+
 def configured(home: Path) -> dict | None:
     """The server this machine reaches its mind on, or None when the mind is on this machine."""
-    known = SignIn(config_file(home)).known
+    if not config_file(home).is_file():
+        return None
+    with _signed_in(home) as signin:
+        known = signin.known
     return {"home": str(home), **{k: v for k, v in known.items() if k in KNOWN}} if known else None
 
 
-def connect(home: Path, url: str, name: str, *, browse: Callable[[str], object] = webbrowser.open,
-            pasted: TextIO | None = None, said: Callable[[str], object] = print, wait: float = WAIT) -> dict:
+def connect(home: Path, url: str, name: str, *, browse: Callable[[str], object], pasted: TextIO | None = None,
+            said: Callable[[str], object] = print, wait: float = WAIT) -> dict:
     """Ask the server for a key for this machine, named `name`, and keep what it gives once the
     person approves it in the browser. Returns what the server says the key is."""
     url = url.rstrip("/")
-    try:
-        SignIn(config_file(home)).connect(url, name=name, scope=SCOPE, resource=f"{url}/mcp", software_id=SOFTWARE_ID,
-                                          browse=browse, pasted=pasted, say=said, wait=wait)
-    except SignInError as e:
-        raise Unreachable(str(e)) from e
+    with _signed_in(home) as signin:
+        signin.connect(url, name=name, scope=SCOPE, resource=f"{url}/mcp", software_id=SOFTWARE_ID,
+                       browse=browse, pasted=pasted, say=said, wait=wait)
     return _learn({"url": url, "home": str(home)})
 
 
 def _learn(server: dict) -> dict:
     """Ask the server what this machine's key is, and keep what it says beside the key, so it is
     still known when the server can't be reached."""
-    try:
-        return SignIn(config_file(Path(server["home"]))).who("/v1/whoami")
-    except SignInError as e:
-        raise Unreachable(str(e)) from e
+    with _signed_in(Path(server["home"])) as signin:
+        return signin.who("/v1/whoami")
 
 
 def disconnect(home: Path) -> None:
     """Give up this machine's key. Raises Unreachable when the server couldn't be told, so the key
     still stands there; the machine has let go of it all the same."""
-    try:
-        SignIn(config_file(home)).disconnect()
-    except SignInError as e:
-        raise Unreachable(str(e)) from e
+    with _signed_in(home) as signin:
+        signin.disconnect()
 
 
 def call(server: dict, what: str, body: dict, *, timeout: float = 20.0) -> dict:
-    """POST one request. Raises Unreachable when it couldn't be made or was refused."""
+    """Make one request of whoever holds the mind: a server, or a process on this machine for a mind
+    kept here (`local.mind`). Raises Unreachable when it couldn't be made or was refused."""
+    if "path" in server:
+        from tapestry import local
+        return local.call(server, what, body, timeout=timeout)
     if "home" not in server:
         raise Unreachable(server.get("why") or "this machine has no key to the memory server")
-    try:
-        return SignIn(config_file(Path(server["home"]))).post(f"/v1/{what}", body, timeout=timeout)
-    except SignInError as e:
-        raise Unreachable(str(e)) from e
+    with _signed_in(Path(server["home"])) as signin:
+        return signin.post(f"/v1/{what}", body, timeout=timeout)
 
 
 # -- turns this machine holds until the server can be reached --------------------------------
@@ -208,5 +223,5 @@ def behind_notice(waiting: int, why: str | None) -> str:
     if not waiting:
         return ""
     return (f"[MEMORY IS BEHIND: {waiting} {'turn' if waiting == 1 else 'turns'} from this machine haven't reached "
-            f"the memory server yet{f' ({why})' if why else ''}. They are kept here and added as soon as it can be "
+            f"the mind yet{f' ({why})' if why else ''}. They are kept here and added as soon as it can be "
             "reached; until then, recall doesn't know what was said in them.]")

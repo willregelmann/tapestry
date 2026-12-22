@@ -13,11 +13,12 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 import traceback
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from opentelemetry import trace
 
@@ -140,11 +141,13 @@ def when_quiet(path: Path, open_mind: Callable[[], Mind], choose: Callable[[], d
         raise
 
 
-def start(log: Path, *extra: str, when_quiet: bool) -> None:
-    """Start `tapestry jobs` detached, to run now or once the conversations in progress go quiet. It
-    decides for itself whether there is anything to do."""
+def start(log: Path, *extra: str, when_quiet: bool, env: Mapping[str, str] | None = None) -> None:
+    """Start `tapestry jobs` detached, to run now or once the conversations in progress go quiet, in
+    the environment of the session it is started for when that isn't this process's. It decides for
+    itself whether there is anything to do."""
     extra = (*extra, "--when-quiet") if when_quiet else extra
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a") as fh:
-        subprocess.Popen([sys.executable, "-m", "tapestry.cli", "jobs", *extra], stdin=subprocess.DEVNULL,
-                         stdout=fh, stderr=fh, start_new_session=True, env=os.environ.copy())
+        job = subprocess.Popen([sys.executable, "-m", "tapestry.cli", "jobs", *extra], stdin=subprocess.DEVNULL,
+                               stdout=fh, stderr=fh, start_new_session=True, env=dict(os.environ if env is None else env))
+    threading.Thread(target=job.wait, daemon=True).start()   # or it stays a zombie while this process lives

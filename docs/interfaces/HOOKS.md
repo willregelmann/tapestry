@@ -67,6 +67,8 @@ Subagents use their parent's mind. A session attaches only to a mind its agent h
   - a sanitizer that deletes certain text from memory content;
   - a runtime that quietly swallows errors raised during recall.
 - A host missing a hook gets a visible fallback, never silent memory loss.
+- A session reaches its mind the same way wherever the mind is, on its own machine or on another. What it is told when it can't, and what becomes of its turns, is the same too.
+- **What Tapestry keeps running on a machine between hooks answers only the person it runs as.** Nobody else on the machine can reach it, and nothing on a network can. It starts when a hook needs it, stops once it's unused, and gives way to a newer version, with nothing for the person to do. A turn or a request that comes just as it starts, stops or fails is still answered, or the session is told that it wasn't.
 - Connecting a host needs no command. A host with no key for its session sends the person to [sign-in](SIGN_IN.md) itself, and until they approve, the session is one that can't reach its mind.
 - The host's built-in memory keeps working. What the agent writes there is the agent's own words in the episode, drawn like anything else it said: never a memory on its own, and never a replacement for what the user said.
 - Moving between hosts or machines loses nothing. The same mind can be attached to from any host, on any machine, by any agent holding a key to it.
