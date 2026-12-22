@@ -31,7 +31,7 @@ Once a mind is open, each primitive's tables are written only by the module of i
 
 | Primitive | Storage |
 |---|---|
-| [Memory](docs/primitives/MEMORY.md) | `memories`: id, content (never edited, by trigger), embedding + model tag, volatility class, superseded_by, created_at. `drawn_from` names the episode turns a memory came from, so forgetting it can take their words |
+| [Memory](docs/primitives/MEMORY.md) | `memories`: id, content (never edited, by trigger), embedding + model tag, volatility class, superseded_by, created_at, with partial indexes for which are current and which were replaced. `drawn_from` names the episode turns a memory came from, so forgetting it can take their words |
 | [Episode](docs/primitives/EPISODE.md) | `episodes`: session id, place, started_at, ended_at, `drawn_through` (the last turn facts were drawn from). `turns`: one row per thing said, by `user`, `agent` or `someone:NAME`, never edited, keyed so a transcript read twice adds it once. `recalled`: which memories were in mind at each moment. `spent_turns` keeps only the keys of turns that expired or were forgotten, so they never come back |
 | [Association](docs/primitives/ASSOCIATION.md) | `associations`: src, dst, strength (0–1), last_used_at. One kind, unlabeled, with no direction: each association is a row each way, and both rows are written or changed together, when a fact is remembered, a knodule mounted, a moment strengthens it, or `change.associate` changes it by hand |
 | [Evidence](docs/primitives/EVIDENCE.md) | `evidence`: memory_id, kind (observe / confirm / contradict / supersede / withdraw / file / unfile), source, strength, episode ref, trigger, reasoner model if any, ts. Only ever added to |
@@ -109,6 +109,21 @@ A model proposes and the mind decides ([Memory](docs/primitives/MEMORY.md)). Dra
 
 ### Recall
 `tapestry.recall` holds both ways in: `search`, which `Mind.recall` calls, and the automatic path. It reads across the primitives and writes nothing.
+
+**One load and one encoding.** A recall reads the mind as it is at one moment (`Mind.snapshot`): the number of every current memory, whether the topics searched show it, and whether its vector can be compared. It reads each vector once, encodes each moment once, and compares what is shown apart from what isn't, so an unopened topic can't change a shown memory's cosine even by rounding. Search is exact: there is no vector index.
+
+**Vectors kept between recalls** (`tapestry.vectors`). A memory's content is never edited and its number is never given to another, so the vector one model made of it never changes and there is nothing to invalidate. What can change, which memories are current and who sees them, is read from the file by every recall, so a change made by any process or connection is seen by the next one. A counter such as `PRAGMA data_version` would have been spent by nearly every turn, since adding a turn and recording what was recalled both write to the mind. Two partial indexes on `memories` (`memories_current`, `memories_replaced`) answer those reads without going past the text and vectors. Only vectors are kept, never text. Every connection a process has to one file shares them, so forgetting through one clears them for all. What another process forgot goes at the next recall, or after ten to twenty minutes without one. All the minds a process has open keep at most 256 MB between them (about 170,000 memories), the least recently used going first, and a mind larger than that is read afresh each time.
+
+Measured on 2026-12-21 (`python -m bench.speed`, `kind: speed` in the log): made-up minds and a stand-in encoder, so model time is left out, on a machine busy with other work, so the ratios say more than the milliseconds. *First* is a prompt in a process that has just opened the mind, *later* one with a turn written since the last, *a lookup* is `recall.search` and *heard* three things said at once. Median of 7, in ms, before → after:
+
+| Memories | First | Later | A lookup | Heard |
+|---|---|---|---|---|
+| 3,000 | 23 → 20 | 27 → 11 | 14 → 10 | 35 → 15 |
+| 10,000 | 108 → 61 | 104 → 36 | 58 → 30 | 171 → 60 |
+| 50,000 | 460 → 259 | 486 → 155 | 270 → 119 | 770 → 230 |
+| 100,000 | 993 → 551 | 1025 → 306 | 535 → 254 | 1499 → 486 |
+
+What is left at 100,000 is mostly the keyword ranking and reading which memories are current and shown. What recall returns is unchanged: `bench.later --mind ideal` scores the same in every arm before and after, and over 215 randomised minds (15 with the real model) the old code and the new gave the same answer to 43,305 recalls, but for 16 where hinted topics tie because one memory is filed in both. Rounding used to order those, and now their names do.
 
 1. Semantic plus FTS5 keyword search over the general topic plus the searched topics finds seed memories, with rankings merged by RRF.
 2. One hop along associations from the seeds, to memories this lookup can see, above a floor of 0.25 after fading (half-life 180 days) and after scaling down whatever flows into one memory past 2.0, counting only visible sources. Up to half as many again as were asked for, each labelled with the memory that brought it. Personalized PageRank waits until one hop is measured.

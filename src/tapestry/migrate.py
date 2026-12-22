@@ -20,6 +20,7 @@ SESSION_PREFIX = "session."
 
 
 def to_topics_and_episodes(mind: "Mind") -> None:
+    from tapestry import memory
     from tapestry.mind import _SCHEMA
     db = mind.db
     dest = mind.path.with_name(f"{mind.path.name}.v2-{int(time.time())}.bak")
@@ -28,6 +29,7 @@ def to_topics_and_episodes(mind: "Mind") -> None:
         db.backup(copy)
     finally:
         copy.close()
+    memory.allow_withdrawal(db)   # the schema's indexes read the column this adds
     db.executescript(_SCHEMA)
     with db:
         db.execute("BEGIN")

@@ -102,7 +102,9 @@ def compare_new(mind: Mind, judge, done: set[int], asked: set[frozenset]) -> Non
     for mid in [i for i in rows if i not in done]:
         others = [i for i in rows if i != mid and frozenset((mid, i)) not in asked]
         if others:
-            M = recall.vectors(mind, [rows[i][1:] for i in (mid, *others)])
+            if any(rows[i][2] != mind._model_tag for i in (mid, *others)):
+                raise recall.RecallFailed("a memory's embedding is missing or another model's")
+            M = np.vstack([np.frombuffer(rows[i][1], dtype="<f4") for i in (mid, *others)])
             cos = M[1:] @ M[0]
             near = [others[i] for i in np.argsort(-cos) if cos[i] >= FLOOR][:K]
             if near:

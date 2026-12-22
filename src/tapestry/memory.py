@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS surfaced (
     times     INTEGER NOT NULL,
     last_at   REAL NOT NULL
 );
+-- What every recall asks of all the memories, answered without reading past their text and vectors:
+-- which are current and whose vectors can be compared, and which replaced which.
+CREATE INDEX IF NOT EXISTS memories_current ON memories(id, embedding_model, embedding IS NULL)
+    WHERE superseded_by IS NULL AND withdrawn_at IS NULL;
+CREATE INDEX IF NOT EXISTS memories_replaced ON memories(superseded_by) WHERE superseded_by IS NOT NULL;
 -- Content is never edited.
 CREATE TRIGGER IF NOT EXISTS memories_no_edit BEFORE UPDATE OF content ON memories
 BEGIN SELECT RAISE(ABORT, 'memory content is never edited; supersede it'); END;
