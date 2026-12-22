@@ -1,9 +1,11 @@
 """How a host reaches the mind its sessions are attached to (docs/interfaces/HOOKS.md).
 
 A host turns each of its hooks into one of five calls, and makes them the same way wherever the
-mind is: `Here` is a mind on this machine, and `There` is one on a Tapestry server. None of them
+mind is. One long-lived process holds a mind, and `There` asks it: a Tapestry server, or the process
+that holds a mind kept on this machine (`tapestry.holder`). `Here` is for a host that is itself such
+a process, as Hermes is, with the mind open and the model loaded for as long as it runs. None of them
 raises because the mind can't be reached. Recall and the tools say so in what they return, and what
-was said is kept, on disk for a server that will be back, or reported as lost.
+was said is kept, on disk until whoever holds the mind can be reached, or reported as lost.
 
     session_start(where)            what a session starts with
     before_turn(where, prompt)      recall for a prompt
@@ -25,12 +27,15 @@ import logging
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator, Union
+from typing import TYPE_CHECKING, Any, Callable, Iterator, Union
 
 from tapestry import remote, unrecorded
-from tapestry.mind import Mind
-from tapestry.served import Attached, Shown, Where, start_without, unavailable
+from tapestry.moment import Shown, Where, start_without, unavailable
 from tapestry.state import State
+
+if TYPE_CHECKING:
+    from tapestry.mind import Mind
+    from tapestry.served import Attached
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +47,7 @@ def now(job: Callable[[], Any]) -> Any:
 
 
 class Here:
-    """A mind on this machine, opened when it is first needed and used by one caller at a time."""
+    """A mind held by this process, opened when it is first needed and used by one caller at a time."""
 
     def __init__(self, open_mind: Callable[[], Mind], attach: Callable[[Mind], Attached], state: State,
                  later: Later = now) -> None:
@@ -127,19 +132,24 @@ def _shut(e: Exception) -> str:
 
 
 class There:
-    """A mind on a Tapestry server. What was said goes through this machine's outbox, so it
-    outlives an outage, and is sent again once the server answers anything."""
+    """A mind held by another process: a Tapestry server, or the one that holds a mind kept on this
+    machine (`local.mind`). What was said goes through this machine's outbox, so it outlives an
+    outage, and is sent again once the mind can be reached."""
 
-    def __init__(self, server: dict, home: Path, later: Later = now) -> None:
+    def __init__(self, server: dict, home: Path, later: Later = now, *,
+                 missed: unrecorded.Ledger | None = None) -> None:
         self._given, self._home, self._later = server, home, later
         self.outbox = remote.Outbox(home / "outbox.jsonl")
-        # Beside the key, because these moments are missing from the mind it reaches.
-        self.unrecorded = unrecorded.Ledger(home / "state" / "unrecorded.jsonl")
+        # Beside the key, because these moments are missing from the mind it reaches. For a mind kept
+        # on this machine that is beside the mind (`State.unrecorded`).
+        self.unrecorded = missed or unrecorded.Ledger(home / "state" / "unrecorded.jsonl")
 
     @property
     def server(self) -> dict:
         """The server, and what is known of this machine's key to it. Read each time, because the key
         can be approved or replaced by another process, and turns may only go to the mind they're for."""
+        if "path" in self._given:
+            return self._given
         return remote.configured(self._home) or self._given
 
     def prepare(self) -> None:
@@ -187,6 +197,8 @@ class There:
     def tool(self, where: Where, name: str, args: dict | None) -> str:
         try:
             return self._ask("tool", {**where.body(), "name": name, "arguments": args or {}})["text"]
+        except remote.Unsure as e:
+            return json.dumps({"error": f"{e}, so whether this was done isn't known. Look before trying it again"})
         except remote.Unreachable as e:
             return json.dumps({"error": f"{e}; nothing was searched or saved"})
 

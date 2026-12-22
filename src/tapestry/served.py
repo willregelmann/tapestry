@@ -1,19 +1,21 @@
 """What a mind does at each moment a host hands over, wherever the mind lives (docs/interfaces/HOOKS.md).
 
-A host on the mind's own machine and the server that serves it both hold an `Attached`, so a
-session behaves the same whichever way it reaches its mind. `tapestry.reach` is how a host gets to
-one. Opening the mind, and what to say when that fails, are left to whoever holds it.
+Whatever holds a mind, a server, the process that holds one on this machine or Hermes, holds it as an
+`Attached`, so a session behaves the same whichever way it reaches its mind. `tapestry.reach` is how
+a host gets to one, and MOMENTS is what may be asked of one from another process. Opening the mind, and what to say when that fails, are left to whoever holds it.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable
+
+from opentelemetry import trace
 
 from tapestry import guide, jobs, recall, render, share, sources, tools, unrecorded, working
 from tapestry.mind import Mind
+from tapestry.moment import Shown, Where, start_without, unavailable
 from tapestry.recall import RecallFailed
 from tapestry.state import State
 
@@ -22,50 +24,8 @@ logger = logging.getLogger(__name__)
 PLACE_QUERY = "Where things stand in {place}: what was decided, what is unfinished, and who I am working with."
 
 
-def unavailable(why: str) -> str:
-    return (f"[MEMORY UNAVAILABLE: {why}. No memories were searched. Don't treat this as "
-            "evidence that memory holds nothing relevant; it wasn't consulted.]")
-
-
-def start_without(why: str) -> str:
-    """What a session starts with when its mind can't be consulted."""
-    return unavailable(why) + "\n\n" + guide.GUIDE
-
-
 READ_ONLY = ("[THIS SESSION READS MEMORY ONLY: its key may read this mind but not write to it, so "
              "nothing said here will be remembered, and noting, correcting or forgetting will be refused.]")
-
-
-@dataclass(frozen=True)
-class Where:
-    """The session a moment belongs to, and the place it happens in, if it has one.
-
-    `records` is off for a session whose turns the host doesn't want kept, such as a subagent's. A
-    host that reaches only the tools has a `conversation` in place of a session: it keeps its open
-    topics and has no episode."""
-    session: str | None
-    place: str | None = None
-    place_description: str | None = None
-    records: bool = True
-    conversation: str | None = None
-    carries: tuple[dict, ...] = ()     # the knodule files the place carries, as share.from_place takes them
-
-    def body(self) -> dict:
-        """As a request to a server names it."""
-        return {"session": self.session, "place": self.place, "place_description": self.place_description,
-                "record": self.records, **({"carries": list(self.carries)} if self.carries else {})}
-
-    @classmethod
-    def named(cls, body: dict) -> "Where":
-        return cls(session=body.get("session"), place=body.get("place"),
-                   place_description=body.get("place_description"), records=body.get("record") is not False,
-                   conversation=body.get("conversation"), carries=tuple(body.get("carries") or ()))
-
-
-class Shown(NamedTuple):
-    """What recall puts before a turn: the text, empty when there is nothing, and how many highlights."""
-    text: str
-    highlights: int = 0
 
 
 def ensure_place(mind: Mind, place: str | None, description: str | None) -> None:
@@ -227,3 +187,32 @@ class Attached:
         return tools.Session(self.mind, self._opened(where), place=where.place, episode=episode,
                              on_change=lambda names: kept.save(at, where.place, names),
                              read=self._read).call(name, args)
+
+
+def _before_turn(a: Attached, where: Where, body: dict) -> dict:
+    text, highlights = a.before_turn(where, body.get("prompt") or "")
+    trace.get_current_span().set_attribute("tapestry.highlights", highlights)
+    return {"text": text or None, "highlights": highlights}
+
+
+def _heard(a: Attached, where: Where, body: dict) -> dict:
+    text, highlights = a.heard(where, [str(w) for w in body.get("words") or []])
+    trace.get_current_span().set_attribute("tapestry.highlights", highlights)
+    return {"text": text or None, "highlights": highlights}
+
+
+def _tool(a: Attached, where: Where, body: dict) -> dict:
+    trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
+    return {"text": a.tool(where, body.get("name") or "", body.get("arguments") or {})}
+
+
+def _end(a: Attached, where: Where, body: dict) -> dict:
+    a.end(where)
+    return {"ended": where.session}
+
+
+# What a session may ask of its mind from another process, by the name each request gives it.
+MOMENTS = {"session-start": lambda a, where, body: {"text": a.session_start(where)},
+           "before-turn": _before_turn, "heard": _heard,
+           "turns": lambda a, where, body: a.turns(where, list(body.get("turns") or [])),
+           "end": _end, "tool": _tool}

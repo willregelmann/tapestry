@@ -33,7 +33,7 @@ def temp_home(tmp_path, monkeypatch):
     # What a hook leaves to a process of its own happens at once, in this one.
     monkeypatch.setattr(cc, "_detached", lambda *argv: cli.main(list(argv)))
     started = []
-    monkeypatch.setattr(jobs, "start", lambda log, *, when_quiet: started.append(when_quiet))
+    monkeypatch.setattr(jobs, "start", lambda log, *, when_quiet, env: started.append(when_quiet))
     return started
 
 
@@ -180,7 +180,7 @@ def test_what_is_said_has_a_job_wait_for_the_conversation_to_go_quiet_where_a_mo
     t = lambda text: hook("Stop", cwd=str(repo), session_id="s1", transcript_path=_transcript(tmp_path, text))
     t("We use ruff for lint.")
     assert temp_home == []
-    monkeypatch.setattr(cc, "drawer", Drawer)
+    monkeypatch.setattr(cc, "drawer", lambda env: Drawer())
     t("We use pytest for tests.")
     t("We use pytest for tests.")                 # nothing new was said
     assert temp_home == [True]
@@ -638,7 +638,7 @@ def test_background_work_follows_the_plugin_setting_as_it_is_now(repo, tmp_path,
     (tmp_path / "claude" / "settings.json").write_text(json.dumps(
         {"pluginConfigs": {"tapestry@tapestry": {"options": {"judge": "none"}}}}))
     seen = []
-    monkeypatch.setattr(jobs, "start", lambda log, when_quiet: seen.append(cc.drawer()))
+    monkeypatch.setattr(jobs, "start", lambda log, when_quiet, env: seen.append(cc.drawer(env)))
     hook("SessionStart", cwd=str(repo), session_id="s1")
     hook("SessionEnd", cwd=str(repo), session_id="s1")
     assert seen == [None]

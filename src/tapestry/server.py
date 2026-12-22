@@ -375,35 +375,6 @@ class Registry:
             db.execute("DELETE FROM sessions WHERE hash=?", (_hash(token),))
 
 
-def _before_turn(a: served.Attached, where: served.Where, body: dict) -> dict:
-    text, highlights = a.before_turn(where, body.get("prompt") or "")
-    trace.get_current_span().set_attribute("tapestry.highlights", highlights)
-    return {"text": text or None, "highlights": highlights}
-
-
-def _heard(a: served.Attached, where: served.Where, body: dict) -> dict:
-    text, highlights = a.heard(where, [str(w) for w in body.get("words") or []])
-    trace.get_current_span().set_attribute("tapestry.highlights", highlights)
-    return {"text": text or None, "highlights": highlights}
-
-
-def _tool(a: served.Attached, where: served.Where, body: dict) -> dict:
-    trace.get_current_span().set_attribute("tapestry.tool", body.get("name") or "")
-    return {"text": a.tool(where, body.get("name") or "", body.get("arguments") or {})}
-
-
-def _end(a: served.Attached, where: served.Where, body: dict) -> dict:
-    a.end(where)
-    return {"ended": where.session}
-
-
-# What a session may ask of its mind, by the name each request gives it.
-MOMENTS = {"session-start": lambda a, where, body: {"text": a.session_start(where)},
-           "before-turn": _before_turn, "heard": _heard,
-           "turns": lambda a, where, body: a.turns(where, list(body.get("turns") or [])),
-           "end": _end, "tool": _tool}
-
-
 @dataclass
 class Served:
     """One mind as this server holds it, used by one request at a time: `mind` for what may write
@@ -555,7 +526,7 @@ class Server:
     def _answer(self, key: dict, what: str, body: dict) -> tuple[int, dict]:
         if what == "whoami":
             return 200, {k: key[k] for k in ("id", "mind_id", "mind", "name", "access")}
-        if what not in MOMENTS:
+        if what not in served.MOMENTS:
             return 404, {"error": f"no such request: {what}"}
         if what in ("turns", "end") and not body.get("session"):
             raise ValueError("an episode belongs to a session, and this request names none")
@@ -572,7 +543,7 @@ class Server:
                 draws=lambda: self.drawer is not None, choose=CHOOSE, read=sources.read_public,
                 start_jobs=lambda when_quiet: self.start_jobs(s, when_quiet=when_quiet) if self.background else None)
             try:
-                return 200, MOMENTS[what](attached, served.Where.named(body), body)
+                return 200, served.MOMENTS[what](attached, served.Where.named(body), body)
             except sqlite3.OperationalError as e:
                 if not mind.refused(e):
                     raise

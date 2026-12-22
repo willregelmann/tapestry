@@ -24,6 +24,8 @@ Each session starts with the topics the agent can search, its working memory, an
 
 The conversation itself is kept as the session's episode, word for word, and is never recalled. Once the conversation goes quiet or its session ends, a model draws the lasting facts it taught, files each in the topic where it matters, links it to the memories it builds on, and lets the words go after a while. The agent can also note a fact at once. Five tools let it search, explain, note (including the user's answer that something is still true), forget and manage topics: `tapestry_recall`, `tapestry_why`, `tapestry_note`, `tapestry_forget` and `tapestry_topics`. Your memory lives in `~/.tapestry/minds/<you>.db`.
 
+While you work, one small background process keeps your mind open and the embedding model loaded, so prompts don't wait for either. Hooks start it, only you can reach it, it listens on no network port, and it stops half an hour after it was last used. What it did is logged beside the mind, in `<you>.db-state/holder.log`.
+
 A project can carry knodules, topics published for other minds to use. Every session working in the project mounts them and starts with them open. Put a knodule's file in `.tapestry/knodules/`, or name one in another git repository in `.tapestry/knodules.toml`:
 
 ```toml

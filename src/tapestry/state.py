@@ -92,6 +92,15 @@ class State:
         return OpenTopics(self.folder / "open")
 
     @property
+    def holder(self) -> Path:
+        """Where whoever holds this mind open for others is found, by nobody but its user (tapestry.holder)."""
+        return self.folder / "holder"
+
+    @property
+    def holder_log(self) -> Path:
+        return self.folder / "holder.log"
+
+    @property
     def samples(self) -> Path:
         """The owner's ratings of what recall highlighted from this mind."""
         return self.folder / "samples.jsonl"
