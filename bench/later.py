@@ -236,7 +236,7 @@ def automatic(mind: Mind, pool: Pool, prompt: str, place: str | None, wants: dic
     qv = mind._encode([prompt])[0]
     hits = mind.recall(prompt, topics=searched, k=recall.DEPTH)
     highlights = _clear(hits, bar, pool.cosines(qv, searched))
-    auto = recall._automatic(mind, prompt, searched, hits, highlights)
+    auto = recall._automatic(mind, prompt, searched, lambda _: highlights)
     if searching == "described":
         auto = recall.Automatic(auto.highlights, auto.more, _described(mind, prompt, searched))
     shown = {h.id for h in highlights}

@@ -29,7 +29,7 @@ from typing import Callable, Iterable, Iterator
 
 import numpy as np
 
-from tapestry import association, belief, change, evidence, knodule, memory, recall
+from tapestry import association, belief, change, evidence, knodule, memory, recall, vectors
 from tapestry import episode as episode_, topic as topic_   # plain, they'd be hidden by parameters of the same name
 from tapestry.memory import CURRENT
 from tapestry.topic import GENERAL, above, topic_name, within
@@ -84,6 +84,7 @@ class Mind:
         self.db = sqlite3.connect(str(self.path), isolation_level=None,
                                   check_same_thread=False, timeout=30)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.vectors = vectors.of(self.path)   # shared with every other connection this process has to the file
         self.db.execute("PRAGMA foreign_keys=ON")
         # Deleted pages are zeroed, so a forgotten memory isn't left readable in the file.
         self.db.execute("PRAGMA secure_delete=ON")
@@ -137,6 +138,7 @@ class Mind:
                              f" (schema {row[0] if row else 'unknown'}, this one reads {SCHEMA_VERSION}). "
                              + ("Look at it with the newer version." if newer else
                                 "Start a session with this version once to bring it up to date, then look again."))
+        self.vectors = vectors.of(path)
         return self
 
     def refused(self, error: Exception) -> bool:
@@ -153,6 +155,17 @@ class Mind:
             return
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            yield
+
+    @contextmanager
+    def snapshot(self) -> Iterator[None]:
+        """What is read inside is the mind at one moment, whatever other connections write meanwhile.
+        Joins a transaction already open."""
+        if self.db.in_transaction:
+            yield
+            return
+        with self.db:
+            self.db.execute("BEGIN")
             yield
 
     def episode(self, session_id: str, place: str | None = None) -> episode_.Episode:
@@ -436,8 +449,9 @@ class Mind:
         memory.forget(self, gone, for_good=words)
 
     def scrub(self) -> None:
-        """Make deleted words unreadable on disk. The write-ahead log keeps old pages until it is
-        checkpointed."""
+        """Make deleted words unreadable on disk, and let go of the vectors kept in this process. The
+        write-ahead log keeps old pages until it is checkpointed."""
+        self.vectors.forget()
         memory.scrub(self)
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -491,4 +505,5 @@ class Mind:
         return recall.search(self, query, topics=topics, k=k)
 
     def close(self) -> None:
+        self.vectors = vectors.Kept()
         self.db.close()

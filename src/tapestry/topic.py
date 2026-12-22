@@ -13,6 +13,7 @@ Once a mind is open, only this module writes these tables, always inside a trans
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from typing import TYPE_CHECKING, Iterable
@@ -151,6 +152,16 @@ def _name(mind: "Mind", topic_id: int) -> str:
 def of(mind: "Mind", memory_id: int) -> set[int]:
     """The topics a memory is filed in."""
     return {t for (t,) in mind.db.execute("SELECT topic_id FROM memory_topics WHERE memory_id=?", (memory_id,))}
+
+
+def names_of(mind: "Mind", memory_ids: list[int]) -> dict[int, list[str]]:
+    """The names of the topics each of these memories is filed in, leaving out any in the general topic."""
+    names: dict[int, list[str]] = {}
+    for mid, name in mind.db.execute(
+            "SELECT x.memory_id, t.name FROM memory_topics x JOIN topics t ON t.id = x.topic_id"
+            " WHERE x.memory_id IN (SELECT value FROM json_each(?))", (json.dumps(memory_ids),)):
+        names.setdefault(mid, []).append(name)
+    return names
 
 
 def filed(mind: "Mind", topic_id: int) -> list[int]:
