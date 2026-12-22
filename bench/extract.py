@@ -393,7 +393,7 @@ def _local_bearing(mind: Mind, message: str, topics: list[dict]) -> dict[str, fl
     """How close each topic is to `message`, with nothing leaving the machine: cosine with the
     topic's description, or with the mean of its current memories, whichever is higher."""
     import numpy as np
-    q = mind._encode([message])[0]
+    q = mind._as_moment(message)
     out = {}
     for t in topics:
         d = float(mind._encode([f"{t['name']}: {t['description'] or t['name']}"])[0] @ q)

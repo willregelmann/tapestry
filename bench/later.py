@@ -31,6 +31,9 @@ agent following a good hint would. Arms differ in how associations carry recall 
 built, none, fan (a memory's pull is divided among the links leaving it, past FAN), converge
 (memories reached from several results rank above those reached from one), and both. Scored on
 prompts that want more than one fact, where associations can matter: all of them returned.
+
+Beside both, `ranking` says where the wanted facts come by cosine alone, with no cut-off, topic,
+keyword or association: what is left when only the embedding model differs (bench.encoders).
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ from pathlib import Path
 import numpy as np
 
 from bench import extract
-from tapestry import association, consolidate, draw as drawing, recall
+from tapestry import association, consolidate, draw as drawing, memory, recall
 from tapestry.claude import ClaudeCode
 from tapestry.mind import Mind
 
@@ -129,6 +132,7 @@ def build_drawn(fixtures: list[extract.Fixture], path: Path, drawer, judge_model
     expected fact. A judge that errors twice fails the build: nothing is guessed."""
     _copy(_base(), path)
     mind = Mind(path, encode=_encoder(), model_tag=_encoder().tag)
+    mind.reembed()   # drawing recalls from it, and the crowd may have been embedded by another model
     wants: dict[str, dict[str, list[int]]] = {}
     cost, drawn = 0.0, {}
     try:
@@ -186,7 +190,23 @@ def _mind(kind: str, fixtures: list[extract.Fixture], drawer_model: str, judge_m
         manifest = build_drawn(fixtures, partial, drawer, judge_model) if drawer else build_ideal(fixtures, partial)
         partial.rename(path)
         manifest_path.write_text(json.dumps(manifest, indent=1))
-    return Mind.reading(path, encode=_encoder(), model_tag=_encoder().tag), json.loads(manifest_path.read_text())
+    return _embedded(path), json.loads(manifest_path.read_text())
+
+
+def _embedded(path: Path) -> Mind:
+    """The saved mind, or when another model embedded any of it, a copy this one embedded again: what
+    was drawn is never paid for twice, and the models compared are given the same memories."""
+    reading = lambda p: Mind.reading(p, encode=_encoder(), model_tag=_encoder().tag)
+    mind = reading(path)
+    if not memory.unembedded(mind):
+        return mind
+    mind.close()
+    copy = path.with_name(f"{path.stem}-{_encoder().tag}.db")
+    _copy(path, copy)
+    mind = Mind(copy, encode=_encoder(), model_tag=_encoder().tag)
+    mind.reembed()
+    mind.close()
+    return reading(copy)
 
 
 class Pool:
@@ -223,8 +243,8 @@ def _described(mind: Mind, prompt: str, opened: list[str]) -> list[str]:
     closed = [t for t in mind.topics() if t["name"] not in opened]
     if not closed:
         return []
-    vecs = mind._encode([prompt] + [f"{t['name']}: {t['description'] or t['name']}" for t in closed])
-    ranked = sorted(zip(vecs[1:] @ vecs[0], (t["name"] for t in closed)), reverse=True)
+    vecs = mind._encode([f"{t['name']}: {t['description'] or t['name']}" for t in closed])
+    ranked = sorted(zip(vecs @ mind._as_moment(prompt), (t["name"] for t in closed)), reverse=True)
     return [name for c, name in ranked[:recall.TOPIC_HINTS] if c >= DESCRIBED_FLOOR]
 
 
@@ -233,7 +253,7 @@ def automatic(mind: Mind, pool: Pool, prompt: str, place: str | None, wants: dic
     """One prompt through the automatic path in one arm, scored."""
     every = [t["name"] for t in mind.topics()]
     searched = every if searching == "everything" else ([place] if place and place in every else [])
-    qv = mind._encode([prompt])[0]
+    qv = mind._as_moment(prompt)
     hits = mind.recall(prompt, topics=searched, k=recall.DEPTH)
     highlights = _clear(hits, bar, pool.cosines(qv, searched))
     auto = recall._automatic(mind, prompt, searched, hits, highlights)
@@ -304,6 +324,19 @@ def lookup(mind: Mind, prompt: str, place: str | None, wants: dict[str, set[int]
     return {"wanted": len(wants), "found": sum(1 for ids in wants.values() if ids & got)}
 
 
+def ranking(mind: Mind, pool: Pool, prompts: list[tuple[str, dict[str, set[int]]]]) -> dict:
+    """Where each wanted fact comes among every memory by cosine alone. No cut-off, topic, keyword or
+    association has a say, so it compares two encoders however their scores are spread."""
+    at = {mid: n for n, mid in enumerate(pool.ids)}
+    ranks = []
+    for prompt, wants in prompts:
+        cos = pool.M @ mind._as_moment(prompt)
+        ranks += [1 + int((cos > max(cos[at[i]] for i in ids if i in at)).sum()) for ids in wants.values()
+                  if ids & set(at)]
+    return {"wanted": len(ranks), "among": len(pool.ids), "mrr": round(sum(1 / r for r in ranks) / len(ranks), 3),
+            **{f"top{k}": round(sum(r <= k for r in ranks) / len(ranks), 3) for k in (1, 3, 5, 10)}, "ranks": ranks}
+
+
 def run(mind: Mind, manifest: dict, fixtures: list[extract.Fixture], verbose: bool) -> dict:
     pool = Pool(mind)
     prompts = []
@@ -317,7 +350,8 @@ def run(mind: Mind, manifest: dict, fixtures: list[extract.Fixture], verbose: bo
             prompts.append((fx.name, later["prompt"], place, {w: have[w] for w in later["wants"] if w in have},
                             len(later["wants"]), len([w for w in later["wants"] if w not in have]), subject))
     out: dict = {"prompts": len(prompts), "unrelated": sum(1 for p in prompts if not p[4]),
-                 "wanted_missing": sum(p[5] for p in prompts), "automatic": {}, "lookup": {}}
+                 "wanted_missing": sum(p[5] for p in prompts), "automatic": {}, "lookup": {},
+                 "ranking": ranking(mind, pool, [(p[1], p[3]) for p in prompts if p[3]])}
     for searching in ("boundary", "described", "everything"):
         for bar in ("fixed", "z3", "z4"):
             rows = [(p, automatic(mind, pool, p[1], p[2], p[3], p[6], searching, bar)) for p in prompts]
@@ -372,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     fixtures = [f for f in extract.load_all() if f.later or f.expect]
     mind, manifest = _mind(args.mind, fixtures, args.drawer_model, args.judge_model, args.rebuild, args.effort)
     try:
-        result = {"mind": args.mind, **run(mind, manifest, fixtures, args.verbose)}
+        result = {"mind": args.mind, "encoder": _encoder().tag, **run(mind, manifest, fixtures, args.verbose)}
     finally:
         mind.close()
     if args.mind == "drawn":

@@ -90,6 +90,18 @@ def add(mind: "Mind", content: str, *, key: str, at: float, vector: np.ndarray, 
     return mid
 
 
+def unembedded(mind: "Mind") -> list[tuple[int, str]]:
+    """Every memory, current or not, whose embedding isn't one this mind's model made, with what it says."""
+    return mind.db.execute("SELECT id, content FROM memories WHERE embedding IS NULL OR embedding_model IS NOT ?"
+                           " ORDER BY id", (mind._model_tag,)).fetchall()
+
+
+def embed(mind: "Mind", vectors: Iterable[tuple[int, np.ndarray]]) -> None:
+    """Give these memories the embeddings this mind's model made of them. Nothing else about them changes."""
+    mind.db.executemany("UPDATE memories SET embedding=?, embedding_model=? WHERE id=?",
+                        [(np.asarray(v, dtype="<f4").tobytes(), mind._model_tag, m) for m, v in vectors])
+
+
 def known(mind: "Mind", key: str) -> int | None:
     """The memory recorded with this key, whether it's held or was forgotten."""
     row = (mind.db.execute("SELECT id FROM memories WHERE key=?", (key,)).fetchone()

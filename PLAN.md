@@ -31,7 +31,7 @@ Once a mind is open, each primitive's tables are written only by the module of i
 
 | Primitive | Storage |
 |---|---|
-| [Memory](docs/primitives/MEMORY.md) | `memories`: id, content (never edited, by trigger), embedding + model tag, volatility class, superseded_by, created_at. `drawn_from` names the episode turns a memory came from, so forgetting it can take their words |
+| [Memory](docs/primitives/MEMORY.md) | `memories`: id, content (never edited, by trigger), embedding + the tag of the model that made it, volatility class, superseded_by, created_at. `drawn_from` names the episode turns a memory came from, so forgetting it can take their words |
 | [Episode](docs/primitives/EPISODE.md) | `episodes`: session id, place, started_at, ended_at, `drawn_through` (the last turn facts were drawn from). `turns`: one row per thing said, by `user`, `agent` or `someone:NAME`, never edited, keyed so a transcript read twice adds it once. `recalled`: which memories were in mind at each moment. `spent_turns` keeps only the keys of turns that expired or were forgotten, so they never come back |
 | [Association](docs/primitives/ASSOCIATION.md) | `associations`: src, dst, strength (0–1), last_used_at. One kind, unlabeled, with no direction: each association is a row each way, and both rows are written or changed together, when a fact is remembered, a knodule mounted, a moment strengthens it, or `change.associate` changes it by hand |
 | [Evidence](docs/primitives/EVIDENCE.md) | `evidence`: memory_id, kind (observe / confirm / contradict / supersede / withdraw / file / unfile), source, strength, episode ref, trigger, reasoner model if any, ts. Only ever added to |
@@ -399,6 +399,43 @@ None of this was caught beforehand: the extraction fixtures are two-turn convers
 - *Not built:* verifying a publisher (needs owner keypairs), and publishing or mounting in the server's viewer. Not measured: how an agent uses a mounted topic, and whether a knodule's memories at 0.70 are believed enough to be used.
 
 **M. How often a memory comes to mind** ([Viewer](docs/interfaces/VIEWER.md)). Schema 5 adds `surfaced`: per memory, how many times recall has brought it to an agent and when it last did, kept after the episodes it happened in have gone. A time is counted where the moment is recorded: each highlight `Episode.add_recalled` records before a prompt (once per moment, however often it is recorded), and each result of the agent's `tapestry_recall` that fit in what it was shown (`render.fitting`). Session start shows hints but no highlights, so it counts nothing. `Mind.surface` counts nothing when the mind was opened for reading, so a read-only key's sessions leave no count. A mind from before the count starts from the moments its kept episodes recorded. Nothing reads it but the viewer, which shows it beside belief and never as belief; forgetting a memory deletes its count.
+
+**N. The embedding model** (`tapestry.embed`, `bench/encoders.py`; 2026-12-22). Everything that belongs to one model is in `embed.Model`: its files by address and sha256, dimensions, longest input, pooling, the prefixes some models want on a moment or a memory, and its cosine cut-offs (`embed.Cuts`), which `recall`, `consolidate.SAME` and `introspect` read. `embed.MODEL` is the one in use, and replacing it is a change to that definition, never a setting: hooks, a server and a background job with different settings would mix two models in one mind. MiniLM's vectors are bit for bit what they were.
+- *A moment and a memory are embedded apart.* `Encoder` takes memories when called and moments through `query`. Whether a fact is one the mind holds is asked with both as memories (`a_fact`): with a model that puts a prefix on moments, a fact asked as a moment never comes near the same fact.
+- *`tapestry reembed`* (`Mind.reembed`) embeds every memory another model embedded, superseded ones included, and writes them all in one transaction, so a mind is never left part one and part the other: stopped halfway (checked with SIGINT and SIGKILL), it is as it was and starts over next time. Sessions can read, note and forget meanwhile. One still on the old version that writes after it finished leaves a mind recall refuses again, and running it again takes seconds. Introspection used to compare whatever vectors it found and now refuses a mixed mind too. At MiniLM's speed 10,000 memories take about 40 seconds; everything is held in memory until the write.
+- *Compared*, all on ONNX Runtime at 2 threads: mdbr-leaf-ir (MongoDB, 2025-08, Apache 2.0, int8), MiniLM's own size, trained for retrieval; hs-embed-1 (Hindsight AI, 2026-10, MIT), made for agents' memory; EmbeddingGemma 2's text part (Google, 2026-09, Apache 2.0, 4 bits), the largest that seemed worth trying. Pooling and prefixes are from their cards, and the example scores on two of the cards came out the same for EmbeddingGemma 2 and within 0.04 for leaf-ir, whose card gives them at full precision. Inputs are held to 512 tokens: two of them take 8,192, but one text that long held 10 GB while it was encoded.
+- *Cut-offs* (`bench.encoders calibrate`): each of MiniLM's is turned into the share of unrelated pairs that clear it, and each model gets the cosine the same share clears, so none gains by being let through more often. 1,070 moments and 5,256 facts from the LongMemEval questions nothing here is scored on (5.6 million pairs of a moment and a fact, 13.8 million of two facts). Set before any model was scored. Half the data moves a cut-off by 0.009 at most. `SAME` rests on the 200 or so closest pairs.
+
+  | Model | withhold | hint | ok | resembles | related | same |
+  |---|---|---|---|---|---|---|
+  | MiniLM (as it was) | 0.15 | 0.35 | 0.45 | 0.5 | 0.75 | 0.9 |
+  | mdbr-leaf-ir | 0.326 | 0.433 | 0.477 | 0.894 | 0.958 | 0.984 |
+  | hs-embed-1 | 0.278 | 0.433 | 0.509 | 0.609 | 0.796 | 0.926 |
+  | EmbeddingGemma 2 | 0.619 | 0.688 | 0.723 | 0.801 | 0.893 | 0.954 |
+
+- *Results.* `bench.later` (ideal, 45 prompts, 47 wanted facts among 247 memories, 9 prompts that want nothing; boundary / fixed) and LongMemEval-S (10 questions of each type, 60 with an answer):
+
+  | | MiniLM | mdbr-leaf-ir | hs-embed-1 | EmbeddingGemma 2 |
+  |---|---|---|---|---|
+  | later: wanted facts highlighted | 0.40 | 0.32 | 0.38 | **0.51** |
+  | later: led to | 0.79 | 0.57 | 0.79 | **0.89** |
+  | later: unwanted highlights a prompt | 0.08 | **0.03** | 0.19 | 0.39 |
+  | later: unrelated prompts with a highlight | 0.11 | 0.11 | 0.11 | 0.11 |
+  | later: MRR of wanted facts by cosine alone | 0.56 | 0.61 | 0.58 | **0.66** |
+  | later: that against MiniLM (95% interval) | | +0.05 (−0.03 to 0.14) | +0.02 (−0.04 to 0.09) | +0.10 (0.02 to 0.19) |
+  | LongMemEval sessions: recall@5 | 0.87 | 0.93 | 0.91 | **0.94** |
+  | LongMemEval sessions: MRR | 0.88 | 0.90 | 0.90 | 0.90 |
+  | shipped fixtures: MRR (basic, supersession) | 0.82, 0.72 | 0.81, 0.79 | 0.81, 0.74 | 0.76, 0.76 |
+  | on disk, with its vocabulary | 23 MB | 24 MB | 187 MB | 207 MB |
+  | memory held, and after a long text | 26, 51 MB | 37, 181 MB | 180, 208 MB | 190, 575 MB |
+  | to load | 0.1s | 0.1s | 1.3s | 1.2s |
+  | a moment (median) | 6 ms | 7 ms | 9 ms | 92 ms |
+  | facts a second | 260 | 260 | 155 | 14 |
+
+  Times and memory are the middle of three runs on a Ryzen 9 3900X, which has no VNNI, with a load average near 2 from other work. On Arm, where the pinned MiniLM file belongs, they will differ.
+- *What it shows.* All three find whole LongMemEval sessions better than MiniLM (recall@5 better on 5 to 8 of 60 questions, worse on 1 at most), but a mind holds facts, not sessions, and on facts before a prompt none earns the change. **leaf-ir** costs what MiniLM does and ranks wanted facts no worse, but brings less at its calibrated cut-offs, which came out strict for these prompts (why isn't known), and it fails `bench.later`'s own floor for facts led to. **hs-embed-1** ranks facts about as MiniLM does with more than twice the unwanted highlights, past that bench's ceiling. **EmbeddingGemma 2** does rank wanted facts better, and its highlights are the only ones that would beat MiniLM's at equal noise: moving each model's bar over the scored prompts, which counts for nothing but says what the bar hides, at 0.08 unwanted a prompt it shows 0.47 of them, MiniLM 0.40, leaf-ir about 0.38 and hs-embed-1 0.34. That is three facts of 47, for fifteen times the time and nine times the disk. As calibrated it goes far past the ceiling for unwanted highlights. A Claude Code hook loads the model for every prompt, so the last two also add over a second to each.
+- *Small, and not measured:* one run each (they are deterministic); 47 facts and 60 questions; English only, where two of these were made for many languages; no drawn mind and no real agent, which need model calls; nothing on Arm. The int8 export of EmbeddingGemma 2 took 277 ms a moment here against 92 ms at 4 bits, so it wasn't scored.
+- *Changing it later* takes a new `embed.MODEL` with cut-offs from the same method, and every mind embedded again: `tapestry reembed` on each machine, with `--mind` for Hermes' minds, each one on a server and those knodules are built in. Until then recall says it failed and names the command. All models share `~/.tapestry/model`, so a runtime from before the change would refuse the new file there, loudly.
 
 ### 6. MVP: one memory across machines
 

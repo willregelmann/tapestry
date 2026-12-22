@@ -17,6 +17,7 @@ Where an owner manages their [minds](../primitives/MIND.md), outside any convers
 | Model | Chooses the model that draws facts in the [background](JOBS.md) for the minds on the owner's own machine, or none, after saying what it would send where |
 | Read | Has sources the owner chose read into a topic of a mind, as the agent's `read` [tool](TOOLS.md) does, or says that a source is gone, so that what only it said is [withdrawn](../primitives/MEMORY.md) |
 | Redraw | Takes back what was drawn from chosen [conversations](../primitives/EPISODE.md), or every one still kept, so the background draws them again. Shows what would go and asks first |
+| Reembed | Makes a mind searchable again after Tapestry changes how it tells what memories mean, by reading every memory's meaning again. Nothing a memory says, and no evidence, changes. The mind can be used meanwhile, and stopping it leaves the mind as it was |
 | Destroy | Deletes a mind completely, on the owner's explicit confirmation |
 | Publish | [Shares](../capabilities/SHARE.md) a topic of a mind as a knodule, or a new version of one, after showing every memory that would go |
 | Build | Makes a knodule, or a newer version of it, from sources the owner chooses: has them read into a mind kept for that knodule alone, draws what they say, and publishes it after showing every memory that would go |

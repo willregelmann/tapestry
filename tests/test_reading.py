@@ -346,7 +346,7 @@ def test_a_command_for_a_mind_on_a_server_says_it_cant_finish_and_changes_nothin
     before = cc.mind_path().read_bytes()
     (tmp_path / "hives.md").write_text("# Keeping bees\n\nA Langstroth hive has movable frames.\n")
     for argv in (["read", str(tmp_path / "hives.md"), "--topic", "bees"], ["read", "--gone", "https://example.org/a"],
-                 ["redraw", "--all", "--yes"], ["knodule", "list"]):
+                 ["redraw", "--all", "--yes"], ["knodule", "list"], ["reembed"]):
         with pytest.raises(SystemExit) as stopped:
             cli.main(argv)
         assert stopped.value.code != 0 and "memory.example.org" in capsys.readouterr().err

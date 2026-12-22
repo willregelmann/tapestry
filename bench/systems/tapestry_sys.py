@@ -25,12 +25,29 @@ def _ts(at: dt.datetime | None) -> float:
     return at.timestamp() if at else time.time()
 
 
+class _Cached:
+    """The encoder, embedding only what neither cache holds."""
+
+    def __init__(self, encoder: embed.Encoder, memories: EmbedCache, queries: EmbedCache) -> None:
+        self._encoder, self._memories, self._queries = encoder, memories, queries
+
+    def __call__(self, texts):
+        return self._memories.encode(texts, self._encoder)
+
+    def query(self, texts):
+        return self._queries.encode(texts, self._encoder.query)
+
+
 class Tapestry:
     name = "tapestry"
 
     def __init__(self) -> None:
         self._enc = embed.Encoder()
         self._cache = EmbedCache(embed.MODEL_TAG)
+        # A model that takes a query differently from a memory gives one text two vectors.
+        apart = embed.MODEL.query != embed.MODEL.passage
+        self._queries = EmbedCache(embed.MODEL_TAG + "-query") if apart else self._cache
+        self._encode = _Cached(self._enc, self._cache, self._queries)
         self._tmp: Path | None = None
         self._open: frozenset[str] = frozenset()
         self._mind: Mind | None = None
@@ -40,9 +57,6 @@ class Tapestry:
     def config(self) -> dict:
         return {"model": embed.MODEL_TAG, "match_withhold": MATCH_WITHHOLD,
                 "match_ok": MATCH_OK, "fusion": "rrf", "stage": 1}
-
-    def _encode(self, texts):
-        return self._cache.encode(texts, self._enc)
 
     def seed(self, memories: list[Memory]) -> None:
         self._reset()
@@ -109,3 +123,5 @@ class Tapestry:
     def close(self) -> None:
         self._reset()
         self._cache.close()
+        if self._queries is not self._cache:
+            self._queries.close()

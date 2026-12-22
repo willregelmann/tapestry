@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Iterable
 
 import numpy as np
 
-from tapestry import association, belief, knodule
+from tapestry import association, belief, embed, knodule
 from tapestry import topic as topic_
 from tapestry.memory import CURRENT
 from tapestry.topic import within
@@ -32,9 +32,10 @@ if TYPE_CHECKING:
     from tapestry.mind import Mind
 
 # Match bands, carried over from mnemonic's measured corpus (BANDS.md) until
-# Stage 0's harness says otherwise. They describe topical match, never truth.
-MATCH_WITHHOLD = 0.15
-MATCH_OK = 0.45
+# Stage 0's harness says otherwise. They describe topical match, never truth, and
+# are the embedding model's own, as HINT_FLOOR is (embed.Cuts).
+MATCH_WITHHOLD = embed.MODEL.cuts.withhold
+MATCH_OK = embed.MODEL.cuts.ok
 RRF_K = 60
 # Weight of the keyword ranking in fusion (semantic is 1.0). Measured on the
 # Stage 0 harness: on short facts keyword ranking only hurts (basic MRR .93 at
@@ -46,10 +47,10 @@ KEYWORD_WEIGHT = 0.5
 HIGHLIGHTS = 3
 HEARD = 5            # how many of the things a tool brought are looked for: the last ones
 # How many results recall looks through for further matches to hint at, and the least cosine
-# for one to be hinted at. Measured on the crowded LongMemEval mind: the answer's facts are
-# among the top ten at or above 0.35 for 29 of 30 questions, beside about five others.
+# for one to be hinted at. Measured on the crowded LongMemEval mind with MiniLM: the answer's facts
+# are among the top ten at or above 0.35 for 29 of 30 questions, beside about five others.
 DEPTH = 10
-HINT_FLOOR = 0.35
+HINT_FLOOR = embed.MODEL.cuts.hint
 # Unopened topics hinted at, best first. A topic is hinted when one of its memories matches the
 # moment past HINT_FLOOR, as a further match would be. Measured on later prompts (bench.later):
 # it led to 81-83% of wanted facts against 64-68% for hints judged from topic descriptions,
@@ -66,6 +67,13 @@ _STOP = frozenset(
 
 class RecallFailed(RuntimeError):
     """Recall couldn't search. Never to be reported as 'nothing found'."""
+
+
+def not_embedded(mind: "Mind", lacking: int) -> RecallFailed:
+    """Why memories another model embedded can't be compared, and what to do about it."""
+    return RecallFailed(f"{lacking} memories lack a {mind._model_tag} embedding, so nothing can be compared"
+                        " with them. On the machine that keeps this mind, run `tapestry reembed`, with --mind"
+                        " FILE for a mind other than Claude Code's")
 
 
 @dataclass(frozen=True)
@@ -95,11 +103,12 @@ def vectors(mind: "Mind", embeddings: list[tuple[bytes | None, str | None]]) -> 
     another model, or missing, can't be compared, so nothing is."""
     lacking = sum(emb is None or tag != mind._model_tag for emb, tag in embeddings)
     if lacking:
-        raise RecallFailed(f"{lacking} memories lack a {mind._model_tag} embedding; run backfill first")
+        raise not_embedded(mind, lacking)
     return np.vstack([np.frombuffer(emb, dtype="<f4") for emb, _ in embeddings])
 
 
-def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5) -> list[Recalled]:
+def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5,
+           a_fact: bool = False) -> list[Recalled]:
     """What the mind holds that bears on `query`, best first, then what those bring to mind.
 
     Candidates are current (not superseded) memories in the general topic or in any
@@ -107,7 +116,8 @@ def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5) 
     Semantic and keyword rankings are fused by reciprocal rank; keyword can admit a
     memory the semantic floor withheld, but never changes its cosine, so the label
     stays honest. Associations from what was found are then followed, only to
-    memories this lookup can see (docs/primitives/ASSOCIATION.md).
+    memories this lookup can see (docs/primitives/ASSOCIATION.md). With `a_fact`,
+    `query` is itself a fact, and its cosines are those between two memories.
     """
     if not query.strip():
         return []
@@ -123,7 +133,7 @@ def search(mind: "Mind", query: str, *, topics: Iterable[str] = (), k: int = 5) 
         if not rows:
             return []
         M = vectors(mind, [(r[3], r[4]) for r in rows])
-        cos = M @ mind._encode([query])[0]
+        cos = M @ (mind._encode([query])[0] if a_fact else mind._as_moment(query))
     except RecallFailed:
         raise
     except Exception as e:
@@ -239,7 +249,7 @@ def bearing(mind: "Mind", query: str, opened: Iterable[str], *, floor: float = H
     if not hidden:
         return []
     try:
-        qv = mind._encode([query])[0]
+        qv = mind._as_moment(query)
     except Exception as e:  # docs/capabilities/RECALL.md: recall that fails says it failed
         raise RecallFailed(f"the query couldn't be encoded ({type(e).__name__}: {e})") from e
     best: dict[str, float] = {}
