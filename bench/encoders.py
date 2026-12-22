@@ -1,9 +1,9 @@
 """Encoders: other embedding models in place of the one in use (tapestry.embed.MODEL).
 
-    python -m bench.encoders fetch NAME... [--models DIR]     # download, checking each file's sha256
-    python -m bench.encoders calibrate [NAME...] [--log]      # each model's cut-offs, by one method
-    python -m bench.encoders cost NAME [--threads N] [--log]  # size, memory and time, on an idle machine
-    python -m bench.encoders with NAME later|run [ARGS...]    # that benchmark, run with the model in use
+    python -m bench.encoders [--models DIR] fetch NAME...            # download, checking each file's sha256
+    python -m bench.encoders [--log] calibrate [NAME...]             # each model's cut-offs, by one method
+    python -m bench.encoders [--log] [--threads N] cost NAME         # size, memory and time, on an idle machine
+    python -m bench.encoders with NAME later|run [ARGS...]           # that benchmark, run with the model in use
 
 Each candidate is a tapestry.embed.Model, its pooling, prefixes and longest input (up to CHUNK) taken
 from its model card. Files go to DIR/NAME, outside the repository, and are only ever read as weights
