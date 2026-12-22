@@ -69,6 +69,13 @@ class RecallFailed(RuntimeError):
     """Recall couldn't search. Never to be reported as 'nothing found'."""
 
 
+def not_embedded(mind: "Mind", lacking: int) -> RecallFailed:
+    """Why memories another model embedded can't be compared, and what to do about it."""
+    return RecallFailed(f"{lacking} memories lack a {mind._model_tag} embedding, so nothing can be compared"
+                        " with them. On the machine that keeps this mind, run `tapestry reembed`, with --mind"
+                        " FILE for a mind other than Claude Code's")
+
+
 @dataclass(frozen=True)
 class Recalled:
     id: int
@@ -96,9 +103,7 @@ def vectors(mind: "Mind", embeddings: list[tuple[bytes | None, str | None]]) -> 
     another model, or missing, can't be compared, so nothing is."""
     lacking = sum(emb is None or tag != mind._model_tag for emb, tag in embeddings)
     if lacking:
-        raise RecallFailed(f"{lacking} memories lack a {mind._model_tag} embedding, so nothing can be compared"
-                           " with them. On the machine that keeps this mind, run `tapestry reembed`, with --mind"
-                           " FILE for a mind other than Claude Code's")
+        raise not_embedded(mind, lacking)
     return np.vstack([np.frombuffer(emb, dtype="<f4") for emb, _ in embeddings])
 
 

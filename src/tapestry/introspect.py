@@ -16,7 +16,7 @@ import numpy as np
 
 from tapestry import belief, embed, working
 from tapestry.memory import CURRENT
-from tapestry.recall import vectors
+from tapestry.recall import not_embedded
 from tapestry.topic import GENERAL, within
 
 if TYPE_CHECKING:
@@ -52,10 +52,12 @@ class _Whole:
     def __init__(self, mind: "Mind") -> None:
         rows = mind.db.execute("SELECT id, content, embedding, embedding_model FROM memories m"
                                f" WHERE {CURRENT} ORDER BY id").fetchall()
+        if lacking := sum(r[2] is None or r[3] != mind._model_tag for r in rows):
+            raise not_embedded(mind, lacking)
         self.ids = [r[0] for r in rows]
         self.at = {i: n for n, i in enumerate(self.ids)}
         self.text = {r[0]: r[1] for r in rows}
-        self.vectors = (vectors(mind, [(r[2], r[3]) for r in rows])
+        self.vectors = (np.vstack([np.frombuffer(r[2], dtype="<f4") for r in rows])
                         if rows else np.zeros((0, 1), dtype="<f4"))
         self.filed: dict[int, list[str]] = defaultdict(list)
         for mid, name in mind.db.execute("SELECT x.memory_id, t.name FROM memory_topics x"
