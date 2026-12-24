@@ -6,13 +6,13 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26",
     "onnxruntime>=1.32.0",
-    "opentelemetry-api>=1.46",
-    "tokenizers>=0.15,<1",
+    "opentelemetry-api>=1.46.2",
+    "tokenizers>=1.0.0,<2",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "mcp>=2.3,<3", "opentelemetry-sdk>=1.46"]
-server = ["anthropic>=2.20.0", "mcp>=2.3,<3", "opentelemetry-sdk>=1.46", "opentelemetry-exporter-otlp-proto-http>=1.46"]
+dev = ["pytest>=9.2.0", "mcp>=2.4.0,<3", "opentelemetry-sdk>=1.46"]
+server = ["anthropic>=2.23.0", "mcp>=2.4.0,<3", "opentelemetry-sdk>=1.46", "opentelemetry-exporter-otlp-proto-http>=1.46.2"]
 
 [project.scripts]
 tapestry = "tapestry.cli:main"
